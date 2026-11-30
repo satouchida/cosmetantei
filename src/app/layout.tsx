@@ -1,18 +1,13 @@
 import type { Metadata, Viewport } from 'next';
-import { Noto_Sans_JP } from 'next/font/google';
 import './globals.css';
 import { SITE_URL } from '@/lib/site';
 
-// デザインシステムの書体。日本語の字形はページで使う分だけ読み込まれるため、先読みはしない
-const notoSansJp = Noto_Sans_JP({
-  subsets: ['latin'],
-  variable: '--font-noto-sans-jp',
-  display: 'swap',
-  preload: false,
-});
+// 書体はウェブフォントを読み込まず、端末の日本語の書体を使う（globals.css の --font-sans）
 
 export const viewport: Viewport = {
   themeColor: '#006a4e',
+  // 明るい配色だけ（暗い配色は作っていない）。only：ブラウザの自動ダークモードで色を変えない（安全の緑・注意の赤の意味が変わるため）
+  colorScheme: 'only light',
 };
 
 const SITE_NAME = 'コスメ探偵 (CosmeTantei)';
@@ -51,7 +46,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ja" className={notoSansJp.variable}>
+    <html lang="ja">
       <body className="antialiased min-h-dvh selection:bg-sage-200 selection:text-sage-950">
         {children}
       </body>

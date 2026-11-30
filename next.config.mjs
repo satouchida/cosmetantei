@@ -5,6 +5,8 @@
  *   読み込む先を増やすときは、ここと test 160 とプライバシーポリシー（外部送信）を一緒に変える。
  *   script-src の 'unsafe-inline' は、Next.js がページに書き込むインラインのスクリプトのため（ページを静的なままにする。ビルド時のハッシュ（計画の Step 2）では外せないことを 2026-11-12 に確かめた）
  * - カメラはバーコードの読み取りでこのサイトだけが使う。マイク・位置情報は使わない
+ * - COOP：ほかのサイトがこのページを開いても、window.opener でこのページに触れない（このサイトが開く
+ *   ショップのページなどへの別タブは allow-popups でそのまま。Turnstile は iframe なので影響しない）
  */
 const isDev = process.env.NODE_ENV === 'development';
 
@@ -47,6 +49,7 @@ const SECURITY_HEADERS = [
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
   { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
 ];
 
 /** @type {import('next').NextConfig} */

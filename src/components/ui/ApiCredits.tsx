@@ -15,8 +15,9 @@ import type { PriceApiCredit } from '@/lib/types';
 export function ApiCredits({ credits, className = '' }: { credits: readonly PriceApiCredit[]; className?: string }) {
   if (credits.length === 0) return null;
   return (
-    // data-allow-small-target：スニペットのリンクは変えられないので、押せる範囲を 44px に広げられない（scripts/check-responsive.mjs）
-    <div data-allow-small-target className={`space-y-1 text-center text-sm text-ink ${className}`}>
+    // data-allow-small-target：スニペットのリンクは変えられないので、押せる範囲を 44px に広げられない（scripts/check-responsive.mjs）。
+    // 代わりに行の間を空ける：リンクの高さは 20px でも、中心から 24px の円がとなりのリンクに重ならない（WCAG 2.5.8 の間隔の例外）
+    <div data-allow-small-target className={`space-y-2 text-center text-sm text-ink ${className}`}>
       {credits.includes('rakuten') && (
         // 英語の文なので読み上げの言語を外側で指定する（スニペットには属性を足さない）
         <div lang="en">

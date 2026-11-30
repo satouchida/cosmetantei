@@ -48,10 +48,10 @@ const COLORS = {
   tint: '#eff5f0',
 };
 
-/** ページの日本語フォント（next/font の Noto Sans JP）。読み込みが終わってから描く */
+/** ページと同じ日本語の書体（globals.css の --font-sans。端末の書体なので、読み込みを待つものは無い） */
 function fontFamily(): string {
   const family = getComputedStyle(document.body).fontFamily;
-  return family || '"Noto Sans JP", "Hiragino Sans", sans-serif';
+  return family || '"Hiragino Sans", "Noto Sans CJK JP", sans-serif';
 }
 
 /** 1文字ずつ測って折り返す（日本語は空白で区切れない）。maxLines を超えた分は「…」 */
@@ -122,7 +122,6 @@ async function loadIcon(): Promise<HTMLImageElement | null> {
 
 /** 画像を描いて PNG にする（読み込み用のデータを入れるなら、PNG の中にも入れる） */
 export async function renderRoutineImage(content: RoutineImageContent): Promise<Blob> {
-  await document.fonts.ready;
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;
   canvas.height = HEIGHT;

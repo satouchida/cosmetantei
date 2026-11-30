@@ -17,12 +17,28 @@ interface ModalDialogProps {
    * onClose を呼ぶ。同意の確認画面のように、閉じずに答えてもらうダイアログに使う
    */
   dismissible?: boolean;
+  /**
+   * 後ろの暗い部分を押して閉じられる（既定は dismissible と同じ）。入力した文を失いやすいダイアログでは false にする
+   */
+  lightDismiss?: boolean;
   children: React.ReactNode;
 }
 
 /** フォーカスを移せる、見えている要素か（visibility: hidden の引き出しの中は移せない） */
 function isFocusable(el: HTMLElement | null): el is HTMLElement {
   return !!el && el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert]');
+}
+
+/** 押した位置がダイアログの枠の外（後ろの暗い部分）か。外を押すと、イベントの対象は <dialog> 自身になる */
+function isOnBackdrop(e: React.MouseEvent<HTMLDialogElement>): boolean {
+  if (e.target !== e.currentTarget) return false;
+  const rect = e.currentTarget.getBoundingClientRect();
+  return e.clientY < rect.top || e.clientY > rect.bottom || e.clientX < rect.left || e.clientX > rect.right;
+}
+
+/** closedby 属性に対応していないブラウザ（Safari）か。そこでは後ろを押したときの閉じ方を自前で行う */
+function lacksClosedBy(): boolean {
+  return !('closedBy' in HTMLDialogElement.prototype);
 }
 
 /**
@@ -36,9 +52,14 @@ export function ModalDialog({
   className = '',
   fallbackFocus,
   dismissible = true,
+  lightDismiss = dismissible,
   children,
 }: ModalDialogProps) {
   const ref = useRef<HTMLDialogElement | null>(null);
+  // 閉じないダイアログは、どのブラウザでも後ろを押して閉じない（Escape と同じ決まり）
+  const canLightDismiss = dismissible && lightDismiss;
+  // 後ろの部分で押し始めたか（ダイアログの中で文字を選び、外で指を離したときは閉じない）
+  const pressedOnBackdropRef = useRef(false);
   // 閉じるときの最新の値を使う（effect は開いたときに1回だけ動く）
   const fallbackRef = useRef(fallbackFocus);
   useEffect(() => {
@@ -68,6 +89,14 @@ export function ModalDialog({
     <dialog
       ref={ref}
       aria-labelledby={labelledBy}
+      // 後ろの部分を押す・Escape で閉じる。ブラウザは cancel を出すので、下の onCancel で親の状態から閉じる
+      closedby={canLightDismiss ? 'any' : undefined}
+      onPointerDown={canLightDismiss ? (e) => {
+        pressedOnBackdropRef.current = isOnBackdrop(e);
+      } : undefined}
+      onClick={canLightDismiss ? (e) => {
+        if (lacksClosedBy() && pressedOnBackdropRef.current && isOnBackdrop(e)) onClose();
+      } : undefined}
       // 閉じないダイアログでは Escape キーそのものを止める（Chrome は、操作の無いまま開いたダイアログを
       // cancel を出さずに閉じるため、onCancel では止められない）
       onKeyDown={dismissible ? undefined : (e) => {

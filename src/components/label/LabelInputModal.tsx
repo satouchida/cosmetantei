@@ -51,7 +51,8 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
   if (!isOpen) return null;
 
   return (
-    <ModalDialog labelledBy="label-input-title" onClose={close} sheet fallbackFocus={fallbackFocus}>
+    // 入力した成分表示を、後ろを押しただけで失わないよう、後ろの部分では閉じない（閉じるボタンと Escape で閉じる）
+    <ModalDialog labelledBy="label-input-title" onClose={close} sheet fallbackFocus={fallbackFocus} lightDismiss={false}>
       <form onSubmit={submit} className="p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

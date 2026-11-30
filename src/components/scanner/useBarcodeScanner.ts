@@ -1,10 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import type { Html5Qrcode } from 'html5-qrcode';
+
+/** 読み取りの部品を読み込めなかった（通信の切断・公開し直しの前の画面など）。カメラや画像のせいではない */
+class ScannerLoadError extends Error {}
+
+/**
+ * html5-qrcode（読み取りの部品。ZXing を含み大きい）は、カメラを起動するときか画像を読むときに初めて読み込む。
+ * 最初の画面の読み込みに入れない（スキャナーを開かない人が多い）
+ */
+const loadScannerLibrary = () =>
+  import('html5-qrcode').catch((cause: unknown) => {
+    throw new ScannerLoadError('html5-qrcode could not be loaded', { cause });
+  });
+
+const LOAD_FAILED_MESSAGE = '読み取りの部品を読み込めませんでした。通信を確認して、もう一度お試しください。';
 
 /** カメラを起動できなかった理由ごとの案内（html5-qrcode は DOMException か、その名前を含む文字列を投げる） */
 function cameraErrorMessage(err: unknown): string {
   const text = err instanceof Error || err instanceof DOMException ? `${err.name} ${err.message}` : String(err);
   const fallback = '写真のアップロードか、番号の入力をご利用ください。';
+  if (err instanceof ScannerLoadError) return `${LOAD_FAILED_MESSAGE}${fallback}`;
   if (/NotAllowed|Permission/i.test(text)) {
     return `カメラの使用が許可されていません。ブラウザの設定でこのサイトにカメラを許可してから、もう一度起動してください。${fallback}`;
   }
@@ -41,6 +56,10 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
   useEffect(() => {
     isOpenRef.current = isOpen;
   }, [isOpen]);
+  // 止めた回数。読み取りの部品を読み込む間に止められたら（閉じた・画像を読み始めた）、待っていた起動や読み取りを続けない
+  const stopCountRef = useRef(0);
+  // カメラの起動が、読み取りの部品の読み込みを待っているか（その間に画像を選ばれたら、読んだ後にカメラを動かし直す）
+  const startPendingRef = useRef(false);
   // カメラの読み取りは、起動したときの描画の関数を持ち続ける。開いている間に親の onScanSuccess が変わっても
   // （前の返答を待っているかどうか等）、番号の入力と同じ最新のものを呼ぶ
   const onScanSuccessRef = useRef(onScanSuccess);
@@ -50,6 +69,7 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
   const readerElementId = 'barcode-reader-viewport';
 
   const stopScanner = async () => {
+    stopCountRef.current += 1;
     // 呼ばれた時点のスキャナーと起動処理を手元に取り、参照を空にする
     // （起動を待っている間に閉じて開き直されても、新しいスキャナーを止めない）
     const scanner = scannerRef.current;
@@ -118,6 +138,18 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
         }
         scannerRef.current = null;
       }
+
+      // 読み込みを待つ間に止められたら（閉じた・画像を読み始めた）、カメラを起動しない
+      const stopCount = stopCountRef.current;
+      startPendingRef.current = true;
+      let library: Awaited<ReturnType<typeof loadScannerLibrary>>;
+      try {
+        library = await loadScannerLibrary();
+      } finally {
+        if (stopCount === stopCountRef.current) startPendingRef.current = false;
+      }
+      if (stopCount !== stopCountRef.current || !isOpenRef.current) return;
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = library;
 
       // JAN/EAN/UPCなど各種バーコードフォーマットを明示的に指定
       const html5Qrcode = new Html5Qrcode(readerElementId, {
@@ -192,9 +224,14 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
 
     // カメラで読み取っている間は画像を読めない（html5-qrcode の制約）。カメラを止め、画像用に作り直す
     // 起動中（許可待ち）も含め、カメラを使っていて失敗していなければ、後で動かし直す
-    const cameraWasRunning = scannerRef.current !== null && !errorMsg;
+    const cameraWasRunning = (scannerRef.current !== null || startPendingRef.current) && !errorMsg;
+    startPendingRef.current = false;
     await stopScanner();
+    const stopCount = stopCountRef.current;
     try {
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await loadScannerLibrary();
+      // 読み込む間に閉じられたら読まない（閉じたときの停止は済んでいる）
+      if (stopCount !== stopCountRef.current || !isOpenRef.current) return;
       const scanner = new Html5Qrcode(readerElementId, {
         formatsToSupport: [
           Html5QrcodeSupportedFormats.EAN_13,
@@ -219,7 +256,11 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
       console.error('File scan error:', err);
       // カメラで読み取っていたなら、もう一度カメラを動かしてから理由を出す（起動で案内が消えるため、後に出す）
       if (cameraWasRunning) await startScanner();
-      setErrorMsg('画像からバーコードを検出できませんでした。より鮮明な画像をお試しいただくか、番号を直接ご入力ください。');
+      setErrorMsg(
+        err instanceof ScannerLoadError
+          ? `${LOAD_FAILED_MESSAGE}番号を直接ご入力いただくこともできます。`
+          : '画像からバーコードを検出できませんでした。より鮮明な画像をお試しいただくか、番号を直接ご入力ください。',
+      );
     } finally {
       setIsProcessingFile(false);
       if (fileInputRef.current) {

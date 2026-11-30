@@ -39,7 +39,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         <img src="/icon.svg" alt="" width={36} height={36} className="w-9 h-9 shrink-0" />
         <div className="min-w-0">
           <h1 className="font-bold text-ink text-lg leading-tight tracking-tight truncate">コスメ探偵</h1>
-          <p className="text-xs text-ink-muted hidden md:block truncate">
+          <p className="text-[0.8125rem] text-ink-muted hidden md:block truncate">
             化粧品選びの参考に、肌荒れの原因になりうる成分の候補を調べます
           </p>
         </div>

@@ -59,7 +59,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       )}
 
       {/* アフィリエイトの表示：会話の最後に置き、スマホでも引き出しを開かずに見えるようにする（入力欄の下に固定すると画面を狭めるので、流れの中に置く） */}
-      <p className="max-w-[720px] mx-auto pt-2 text-xs text-ink-muted text-center">{AFFILIATE_DISCLOSURE}</p>
+      <p className="max-w-[720px] mx-auto pt-2 text-[0.8125rem] text-ink-muted text-center">{AFFILIATE_DISCLOSURE}</p>
 
       <div ref={messagesEndRef} />
     </div>

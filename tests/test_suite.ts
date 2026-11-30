@@ -9933,6 +9933,8 @@ test('160. Content Security Policy: one complete, enforced policy (docs/plans/co
   };
   // 2026-11-12 に Report-Only から移した。Report-Only の方針は残さない
   assert.ok(!all.headers.some((h) => h.key === 'Content-Security-Policy-Report-Only'));
+  // ほかのサイトから開かれても opener で触れられない。このサイトが開く別タブ（ショップ等）はそのまま（security ガイド §3.4）
+  assert.strictEqual(header('Cross-Origin-Opener-Policy'), 'same-origin-allow-popups');
   const entries = header('Content-Security-Policy').split(';').map((d) => {
     const [name, ...sources] = d.trim().split(/\s+/);
     return [name, sources] as const;
