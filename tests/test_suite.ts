@@ -14961,21 +14961,32 @@ test('240. Prices: a listing of another kind (a sunscreen set 「… サンセ�
   const sunSet = '《選べるサンケア3種》【日本公式販売店】 Torriden トリデン ダイブイン マイルドサンクリーム サンセラム サンスティック 日焼け止め';
   const serum50 = 'Torriden(トリデン) ダイブイン セラム 50ml';
   const sunSingle = 'トリデン ダイブイン マイルドサンセラム 日焼け止め 60ml';
+  // live 2026-12-01（2bd45c9 の後）：検索用に種類の語を並べたシートマスクが、美容液の最安値の「本体」になった
+  const mask = '【トリデン ダイブイン マスク】TORRIDEN DIVE IN MASK [HYALURONIC]【正規品】個包装フェイスマスク フェイスマスク パック 人気 マスクシート マスクパック セラム フェイスパック アンプル シートマスク 高保湿密着パック ヒアルロン酸 スキンケア 低刺激';
   const serumUv = '【公式】トリデン ダイブイン セラム 美容液 保湿 UVケア後にも 50ml';
   // Step 1: ほかの種類の商品は出さない。「サンセラム」はセラムの語ではない
   const query = 'トリデン ダイブイン セラム';
   assert.ok(!listingOfKind(sunSet, 'serum', query));
+  assert.ok(!listingOfKind(mask, 'serum', query), 'A sheet mask listing that lists 「セラム」 among its search words');
   assert.ok(listingOfKind(serum50, 'serum', query));
-  assert.ok(listingOfKind(serumUv, 'serum', query), 'A serum that also names UV care keeps its standalone 美容液');
+  assert.ok(listingOfKind(serumUv, 'serum', query), 'A serum listing that also names UV care writes 「ダイブイン セラム」 in order');
   assert.ok(!listingOfKind('トリデン ダイブイン 美容液ファンデ', 'serum', query), '美容液 inside 美容液ファンデ is not the serum word');
-  // 漢字の種類の語は、前後がカタカナでも1つの語（「ブースター美容液」）
+  // ほかの種類に読めても、商品名の語を続けて書いていれば残す（「ブースター美容液 化粧水」は化粧水に読める）
   assert.ok(listingOfKind('トリデン ブースター美容液 化粧水 導入', 'serum', 'トリデン ブースター美容液'));
-  // 調べた商品名の種類の語がほかの語の一部なら（「マイルドサンクリーム」のクリーム）、その種類では落とさない
+  // 調べた商品名の種類の語がほかの語の一部でも（「マイルドサンクリーム」のクリーム）、名前どおりの出品は残す
   assert.ok(listingOfKind('トリデン ダイブイン マイルドサンクリーム 日焼け止め 60ml', 'cream', 'トリデン ダイブイン マイルドサンクリーム'));
   for (const name of ['キュレル 潤浸保湿 UVエッセンス 50g', 'キュレル UVエッセンス SPF30 PA+++ 50g', '花王 キュレル 潤浸保湿 UVエッセンス', 'Curel キュレル UVエッセンス 医薬部外品']) {
     assert.ok(listingOfKind(name, 'sunscreen', 'キュレル 潤浸保湿 UVエッセンス'), name);
   }
   assert.ok(listingOfKind('トリデン ダイブイン 50ml', 'serum', query), 'No kind word: kept');
+  // code-improver review（2回目）：商品名の間に語が入った出品は残す。別の商品（「サンセラム」「セラムマスク」）と、
+  // 種類の語しか無い検索語（「トリデン セラム」）でほかの種類の語を並べた出品は残さない
+  assert.ok(listingOfKind('トリデン ダイブイン 低分子ヒアルロン セラム 50ml UVケア対応', 'serum', query));
+  assert.ok(listingOfKind('トリデン ダイブイン セラム 化粧下地にも 50ml', 'serum', query), 'A makeup word with the name in order');
+  assert.ok(!listingOfKind('トリデン ダイブイン サンセラム 日焼け止め 60ml', 'serum', query));
+  assert.ok(!listingOfKind('トリデン ダイブイン セラムマスク 5枚入り シートマスク', 'serum', query));
+  assert.ok(!listingOfKind(mask, 'serum', 'トリデン セラム'), 'Kind-only query words prove nothing by position');
+  assert.ok(listingOfKind(serum50, 'serum', 'トリデン セラム'), 'A listing with only the serum kind stays');
   // Step 2: 選べる…N種は1つの商品ではない。かっこ・空白で切れた「選べる」と容量の選択は当たらない
   assert.ok(notSingleItem(sunSet, false));
   assert.ok(notSingleItem('トリデン 選べる2種類 セラム', false));
@@ -14999,7 +15010,10 @@ test('240. Prices: a listing of another kind (a sunscreen set 「… サンセ�
     const url = new URL(String(input));
     if (url.hostname === 'openapi.rakuten.co.jp') {
       return Response.json({
-        items: [item(sunSet, 1000, 'sun'), item(sunSingle, 1500, 'sun-single'), item(bottleAndRefill, 4356, 'refill-set'), item(serum50, 2800, 'serum50')],
+        items: [
+          item(sunSet, 1000, 'sun'), item(sunSingle, 1500, 'sun-single'), item(mask, 275, 'mask'),
+          item(bottleAndRefill, 4356, 'refill-set'), item(serum50, 2800, 'serum50'),
+        ],
       });
     }
     if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
@@ -15014,10 +15028,27 @@ test('240. Prices: a listing of another kind (a sunscreen set 「… サンセ�
     clearMemoryCacheForTests();
     // 種類が分からなければ種類では落とさない（1つの日焼け止めは残る。選べるセット・本体と詰替用のセットは落とす）
     const unknownKind = await researchPrices('トリデン ダイブイン セラム');
-    assert.deepStrictEqual(unknownKind.offers.map((o) => o.priceYen), [1500, 2800]);
+    assert.deepStrictEqual(unknownKind.offers.map((o) => o.priceYen), [275, 1500, 2800]);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID']) delete process.env[key];
     clearMemoryCacheForTests();
   }
+});
+
+test('241. The brand THREE (read 「スリー」) is not found inside an ordinary word: 「スリーピングパック」 is a type search, not a THREE product; 「スリー」 as a word, 「THREE」 and typeahead still find THREE; M・A・C (「マック」) is not found in 「マックスファクター」', async () => {
+  const { SEED_INDEX, textHasBrand, suggestBrands } = await import('../src/lib/services/brand-suggest');
+  const { typeSearchRequest } = await import('../src/lib/services/alternatives-service');
+  const three = SEED_INDEX.find((b) => b.entry.name === 'THREE')!;
+  for (const text of ['スリーピングパック', 'ナイト スリーピングマスク', 'スリーブ付きボトル']) assert.ok(!textHasBrand(text, three), text);
+  for (const text of ['THREE バランシング クリーム', 'スリー バランシングクリーム', '【スリー】 エミリエント クレンジング']) assert.ok(textHasBrand(text, three), text);
+  assert.ok(suggestBrands('スリ', SEED_INDEX).some((b) => b.name === 'THREE'), 'Typeahead by the reading');
+  assert.ok(typeSearchRequest('スリーピングパック', undefined));
+  // M・A・C の読み「マック」も同じ（「マックスファクター」を M・A・C にしない）
+  const mac = SEED_INDEX.find((b) => b.entry.name === 'M・A・C')!;
+  assert.ok(!textHasBrand('マックスファクター リップ', mac));
+  assert.ok(textHasBrand('マック リップスティック', mac) && textHasBrand('MAC リップスティック', mac));
+  // ほかのカタカナのブランドは、今までどおり後ろにカタカナが続いてもよい（「ミノンアミノモイスト」）
+  const minon = SEED_INDEX.find((b) => b.entry.name === 'ミノン')!;
+  assert.ok(textHasBrand('ミノンアミノモイスト モイストチャージ ミルク', minon));
 });

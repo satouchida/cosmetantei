@@ -6,7 +6,8 @@ import { ShopId, shopLink, shopOfUrl, SHOPS } from './shops';
 import { toProductSearchQuery } from './page-search';
 import { isPlainLabelText } from '../utils/safe-text';
 import { listingVariant, notSingleItem, variantLabel, withoutListingNoise } from '../search/listing-name';
-import { AlternativeCategory, categoryFromText, hasStandaloneKindWord } from '../analyzer/product-category';
+import { AlternativeCategory, kindsInText, withoutKindWords } from '../analyzer/product-category';
+import { escapeRegExp } from '../utils/regexp';
 
 /**
  * 販売価格の確認（T4）。手順: docs/plans/gemini-role-redesign.md「Phases 3 and 4」、docs/plans/shop-prices.md
@@ -65,16 +66,36 @@ export function offerMatchesQuery(brand: string, productName: string, query: str
   return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
 }
 
+/** 商品名の語の間に入ってよい文字の数（「ダイブイン 低分子ヒアルロン セラム」。検索用に後ろに並べた語までは届かない） */
+const MAX_NAME_GAP = 10;
+
 /**
- * お店の商品が、調べた商品の種類か（美容液の価格に、同じシリーズの日焼け止めのセットを出さない。「セラム」は「サンセラム」にも
- * 含まれるので、語が合うだけでは分からない）。種類が読めない名前と、その種類の語が1つの語としてある名前（「美容液 … UVケア」）は残す。
- * 調べた商品名の種類の語がほかの語の一部（「マイルドサンクリーム」のクリーム）なら、その種類は確かでないので落とさない
+ * お店の商品名に、ブランドの後の商品名の語が、順に、近くに、1つの商品名として書かれているか。後の語の前と、最後の語の後ろが
+ * カタカナに続いていない（「ダイブイン サンセラム」「ダイブイン セラムマスク」は「ダイブイン セラム」ではない）。
+ * 種類の語しか残らない検索語（「トリデン セラム」）では、位置で見分けられないので false
+ */
+function namesProductInOrder(productName: string, productQuery: string): boolean {
+  const words = productQuery.normalize('NFKC').toLowerCase().split(' ').filter(Boolean);
+  const nameWords = words.length > 1 ? words.slice(1) : words;
+  if (nameWords.every((w) => !withoutKindWords(w).trim())) return false;
+  const pattern = nameWords
+    .map((w, i) => `${i > 0 && /^[ァ-ヶー]/.test(w) ? '(?<![ァ-ヶー])' : ''}${escapeRegExp(w)}`)
+    .join(`[\\s\\S]{0,${MAX_NAME_GAP}}?`);
+  const end = /[ァ-ヶー]$/.test(nameWords.at(-1)!) ? '(?![ァ-ヶー])' : '';
+  return new RegExp(pattern + end).test(productName.normalize('NFKC').toLowerCase());
+}
+
+/**
+ * お店の商品が、調べた商品の種類か（美容液の価格に、同じシリーズの日焼け止めのセット・シートマスクを出さない）。
+ * offerMatchesQuery は語がどこかにあればよいので、「セラム」が「サンセラム」や、検索用に並べた語（「マスクパック セラム
+ * フェイスパック」）に当たる。商品名の種類の語が、調べた商品の種類と商品名にある種類（「UVエッセンス」は日焼け止めと美容液）
+ * だけなら残す。ほかの種類の語（メイク・髪の語も）もあれば、商品名の語を1つの商品名として書いているとき（「ダイブイン セラム
+ * … UVケア」「マイルドサンクリーム … 日焼け止め」）だけ残す
  */
 export function listingOfKind(productName: string, kind: AlternativeCategory, productQuery: string): boolean {
-  const name = withoutListingNoise(productName);
-  const listingKind = categoryFromText(name);
-  if (!listingKind || listingKind === kind || hasStandaloneKindWord(name, kind)) return true;
-  return categoryFromText(productQuery) === kind && !hasStandaloneKindWord(productQuery, kind);
+  const ownKinds = new Set([kind, ...kindsInText(productQuery)]);
+  if ([...kindsInText(withoutListingNoise(productName))].every((k) => ownKinds.has(k))) return true;
+  return namesProductInOrder(productName, productQuery);
 }
 
 /** 並べ替え用の価格。税抜と書かれた価格は消費税 10% を足して比べる */

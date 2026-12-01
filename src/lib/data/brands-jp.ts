@@ -5,6 +5,8 @@
  * - kana: 名前と読みが違うとき（漢字・英字のブランド）の読み。ひらがな・カタカナどちらでもよい（照合で同じになる）
  * - aliases: 英字表記・別の書き方。製品の brand 欄にこれらのどれかがあれば、そのブランドの製品とみなす
  * - maker: 会社名でもあるブランド。brand 欄が「花王 / キュレル」なら、表示はブランドの「キュレル」にする
+ * - kanaWholeWord: 読みが普通の語の頭でもある（「スリー」→「スリーピング」）。文章・brand 欄の中の読みは、後ろにカタカナが
+ *   続かないときだけ当てる。入力途中の候補（読みで始まるブランド）は今までどおり
  * - 載っていないブランドも、調べた製品のブランド名から候補に出る（src/lib/services/brand-suggest.ts）
  */
 
@@ -13,6 +15,7 @@ export interface BrandEntry {
   kana?: string;
   aliases?: string[];
   maker?: true;
+  kanaWholeWord?: true;
 }
 
 export const BRANDS_JP: BrandEntry[] = [
@@ -70,7 +73,8 @@ export const BRANDS_JP: BrandEntry[] = [
   { name: 'ポーラ', aliases: ['POLA'], maker: true },
   { name: 'オルビス', aliases: ['ORBIS'] },
   { name: 'ディセンシア', aliases: ['DECENCIA'] },
-  { name: 'THREE', kana: 'スリー' },
+  // 「スリーピングパック」「スリーブ」を THREE の製品にしない
+  { name: 'THREE', kana: 'スリー', kanaWholeWord: true },
   // ロート製薬
   { name: 'ロート製薬', kana: 'ろーとせいやく', aliases: ['ROHTO', 'ロート'], maker: true },
   { name: '肌ラボ', kana: 'はだらぼ', aliases: ['Hada Labo', 'ハダラボ'] },
@@ -154,7 +158,8 @@ export const BRANDS_JP: BrandEntry[] = [
   { name: 'ジバンシイ', aliases: ['GIVENCHY'] },
   { name: 'ゲラン', aliases: ['GUERLAIN'] },
   { name: 'NARS', kana: 'ナーズ' },
-  { name: 'M・A・C', kana: 'マック', aliases: ['MAC'] },
+  // 「マックスファクター」を M・A・C の製品にしない
+  { name: 'M・A・C', kana: 'マック', aliases: ['MAC'], kanaWholeWord: true },
   { name: 'ボビイ ブラウン', aliases: ['BOBBI BROWN', 'ボビイブラウン'] },
   { name: 'ローラ メルシエ', aliases: ['laura mercier', 'ローラメルシエ'] },
   { name: 'ドゥ・ラ・メール', aliases: ['DE LA MER', 'La Mer', 'ドゥラメール'] },

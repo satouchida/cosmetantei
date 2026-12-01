@@ -1,6 +1,7 @@
 import { AMBIGUOUS_BRAND_SPELLINGS, BRANDS_JP } from '../data/brands-jp';
 import { NAME_ALIASES } from '../data/name-aliases';
 import { Product } from '../types';
+import { escapeRegExp } from '../utils/regexp';
 
 /**
  * 製品名の照合（入力途中の候補表示とチャットの製品検索。docs/walkthroughs/2026-10-15-typeahead.md）
@@ -140,7 +141,6 @@ export function queryNamesBrand(product: Product, query: string): boolean {
   return brand.length >= minLength && searchKey(query).includes(brand);
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** 略し方ごとの書き換え（written を語の頭で探す正規表現） */
 const NAME_ALIAS_RULES = NAME_ALIASES.map((a) => ({

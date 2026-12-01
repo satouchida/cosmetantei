@@ -66,6 +66,15 @@ export function isMakeupName(name: string): boolean {
   return kindFromText(name) === 'makeup';
 }
 
+/**
+ * 文章にある種類の語の種類すべて（メイク用品・髪の物は 'makeup'）。categoryFromText は一覧の順で1つだけ選ぶので、検索用に
+ * 種類の語を並べたお店の商品名（「… マスクパック セラム フェイスパック」）がほかの種類の語も含むかは、こちらで見る
+ */
+export function kindsInText(text: string): Set<AlternativeCategory | 'makeup'> {
+  const t = text.normalize('NFKC');
+  return new Set(CATEGORY_WORDS.filter(([pattern]) => pattern.test(t)).map(([, kind]) => kind));
+}
+
 export function categoryFromText(text: string): AlternativeCategory | undefined {
   const kind = kindFromText(text);
   return kind === 'makeup' ? undefined : kind;
@@ -229,9 +238,6 @@ const SUB_KIND_LABELS_JA: Partial<Record<AlternativeCategory, Partial<Record<Sub
   },
 };
 
-/** 文章の中の語をすべて見る・消すための、g 付きの写し */
-const globalCopy = (pattern: RegExp) => new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`);
-
 /**
  * 種類・下位の種類の語を消すための、g 付きの写し。長い語を切らない順：「ファンデーション」（「ファンデ」で消すと「ーション」が
  * 残る）、種類の語（「シートマスク」を下位の種類の「シート」で切らない）、下位の種類の語。文頭から読む BODY_ONLY・FACE_ONLY は、
@@ -243,32 +249,11 @@ const KIND_WORD_PATTERNS: readonly RegExp[] = [
   ...Object.values(SUB_KIND_WORDS).flatMap((words) => words.map(([pattern]) => pattern)),
 ]
   .filter((pattern) => !pattern.source.startsWith('^'))
-  .map(globalCopy);
+  .map((pattern) => new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`));
 
 /** 文章（NFKC）から種類・下位の種類の語を空白に置き換える（種類で探す依頼に、商品名らしい語が残るかを見るため） */
 export function withoutKindWords(text: string): string {
   return KIND_WORD_PATTERNS.reduce((rest, pattern) => rest.replace(pattern, ' '), text);
-}
-
-const KATAKANA_CHAR = /[ァ-ヶー]/;
-
-/**
- * 文章に、その種類の語が1つの語として書かれているか。お店の商品名の種類がほかの種類に読めても（「美容液 … UVケア」は
- * 日焼け止めの語が先に当たる）、その種類の商品かを確かめるため
- * - カタカナで始まる・終わる語は、そちら側にカタカナが続けば別の語の一部（「サンセラム」「セラムファンデ」のセラム）
- * - 漢字の語は前後がカタカナでもよい（「ブースター美容液」「美容液ローション」）。ただし「美容液ファンデ」は美容液ではない
- */
-export function hasStandaloneKindWord(text: string, kind: AlternativeCategory): boolean {
-  const t = text.normalize('NFKC');
-  return CATEGORY_WORDS.filter(([, k]) => k === kind).some(([pattern]) =>
-    [...t.matchAll(globalCopy(pattern))].some((m) => {
-      const word = m[0];
-      const after = t.slice(m.index + word.length);
-      const startsOk = !KATAKANA_CHAR.test(word[0]) || !KATAKANA_CHAR.test(t[m.index - 1] ?? '');
-      const endsOk = KATAKANA_CHAR.test(word.at(-1) ?? '') ? !KATAKANA_CHAR.test(after[0] ?? '') : !after.startsWith('ファンデ');
-      return startsOk && endsOk;
-    })
-  );
 }
 
 /** 探している物の名前（下位の種類があればその名前、無ければ種類の名前） */

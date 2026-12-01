@@ -131,15 +131,21 @@ function wordHasKatakanaKey(word: string, k: string): boolean {
   return false;
 }
 
+/** 読みが普通の語の頭でもあるブランド（kanaWholeWord）の、読みのキーか */
+function isWholeWordKey(brand: IndexedBrand, k: string): boolean {
+  return !!brand.entry.kanaWholeWord && !!brand.entry.kana && searchKey(brand.entry.kana) === k;
+}
+
 /**
  * brand 欄にこのキーがあるか。
  * 英字のキーは語の単位で（続く語をつなげてもよい）：「est」が「Estée Lauder」、「pair」が「Repair」に当たらないように。
  * 日本語は空白なしで書くので、2文字以上なら含まれていればよい。ただしカタカナだけのキーは、ほかのカタカナの語の途中では当てない：
- * 2文字は語の中で前後がカタカナでないとき、3文字以上は前がカタカナでないとき（runHasKatakanaKey）
+ * 2文字は語の中で前後がカタカナでないとき、3文字以上は前がカタカナでないとき（runHasKatakanaKey）。
+ * wholeWord のキー（kanaWholeWord の読み）は、長さにかかわらず前後がカタカナでないとき
  */
-function fieldHasKey(field: BrandField, k: string): boolean {
+function fieldHasKey(field: BrandField, k: string, wholeWord = false): boolean {
   if (field.key === k) return true;
-  if (isShortKatakana(k)) return field.kanaWords.some((w) => wordHasKatakanaKey(w, k));
+  if (isShortKatakana(k) || (wholeWord && isKatakanaKey(k))) return field.kanaWords.some((w) => wordHasKatakanaKey(w, k));
   if (isKatakanaKey(k)) return k.length >= 2 && runHasKatakanaKey(field.kanaRun, k);
   if (!isAscii(k)) return k.length >= 2 && field.key.includes(k);
   if (k.length < 3) return false;
@@ -169,12 +175,12 @@ function textField(text: string): BrandField {
 /** 文字列（お店の商品のブランド名・商品名）がこのブランドのものか。照らし方は brand 欄と同じ */
 export function textHasBrand(text: string, brand: IndexedBrand): boolean {
   const field = textField(text);
-  return !!field.key && brand.keys.some((k) => fieldHasKey(field, k));
+  return !!field.key && brand.keys.some((k) => fieldHasKey(field, k, isWholeWordKey(brand, k)));
 }
 
 function productIsOfBrand(product: Product, brand: IndexedBrand): boolean {
   const field = brandField(product);
-  return !!field.key && brand.keys.some((k) => fieldHasKey(field, k));
+  return !!field.key && brand.keys.some((k) => fieldHasKey(field, k, isWholeWordKey(brand, k)));
 }
 
 /** brand 欄が一覧のどれかのブランドか（brand 欄の文字列ごとに覚える。一覧は変わらないので古くならない） */

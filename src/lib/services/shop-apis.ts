@@ -1,6 +1,7 @@
 import 'server-only';
 import { isRakuten24, readShopConfig, ShopId, shopOfUrl } from './shops';
 import { reserveSpend } from '../server/spend-cap';
+import { escapeRegExp } from '../utils/regexp';
 
 /**
  * お店の公式 API で価格を調べる（楽天市場・Yahoo!ショッピング）。手順: docs/plans/shop-prices.md
@@ -93,7 +94,6 @@ function readableText(html: string): string {
     .replace(/\s+/g, ' ');
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** 値をそのまま・URL の形（%xx、空白の +、URLSearchParams の形）・HTML の形で探し、大文字小文字を問わず伏せる。値が無ければ全部伏せる */
 function redact(text: string, values: string[] | null): string {
