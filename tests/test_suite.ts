@@ -12971,13 +12971,15 @@ test('198. A request naming only a product type (「美容液ファンデ」) fi
   assert.deepStrictEqual(kind('香料フリーの美容液ファンデ'), { category: 'foundation', subKind: 'serum_foundation', avoid: 1 });
   // ブランドのある文章（一覧のブランドも、保存した製品のブランドも）、長い文章（商品名・文）、種類の無い文章は使わない
   assert.strictEqual(typeSearchRequest('キュレル 美容液ファンデ', undefined), null);
-  // 一覧に無いブランドでも、保存した製品のブランドなら（Web で調べて保存した製品）
+  // 一覧に無いブランドでも、保存した製品のブランドなら（Web で調べて保存した製品）。カタカナのブランドは名前らしい語なので
+  // 保存していなくても使わない（テスト 239）。ひらがなのブランドで、保存した製品のブランドを見ることを確かめる
   const { COSMETICS_DATABASE } = await import('../src/lib/data/cosmetics-db');
-  assert.ok(typeSearchRequest('ルミナリエッタ クッションファンデ', undefined), 'not a brand yet');
-  const saved = { id: 'web_test198', brand: 'ルミナリエッタ', name: 'モイスト クッションファンデ', ingredients: ['水'] } as (typeof COSMETICS_DATABASE)[number];
+  assert.strictEqual(typeSearchRequest('ルミナリエッタ クッションファンデ', undefined), null);
+  assert.ok(typeSearchRequest('るみなりえ クッションファンデ', undefined), 'not a brand yet');
+  const saved = { id: 'web_test198', brand: 'るみなりえ', name: 'モイスト クッションファンデ', ingredients: ['水'] } as (typeof COSMETICS_DATABASE)[number];
   COSMETICS_DATABASE.push(saved);
   try {
-    assert.strictEqual(typeSearchRequest('ルミナリエッタ クッションファンデ', undefined), null);
+    assert.strictEqual(typeSearchRequest('るみなりえ クッションファンデ', undefined), null);
   } finally {
     COSMETICS_DATABASE.splice(COSMETICS_DATABASE.indexOf(saved), 1);
   }
@@ -14922,4 +14924,100 @@ test('238. A shop name with a keyword list after 「|」 (「ベース ルミネ
   assert.strictEqual(withoutSearchTags('やさしい うるおい ミルク | 乳液 100ml (顔用) 保湿'), 'やさしい うるおい ミルク | 乳液 100ml (顔用) 保湿');
   // 「/」の区切りは名前の一部（「肌ラボ / 極潤」）なので、このルールでは切らない
   assert.strictEqual(withoutSearchTags('肌ラボ / 極潤 化粧水 保湿 乾燥 敏感'), '肌ラボ / 極潤 化粧水 保湿 乾燥 敏感');
+});
+
+test('239. A product name with a brand the app does not know is not a type search: 「ルシード 薬用アドバンスドリペアスキンクリーム」 looks up the product instead of showing 3 other creams; ルシード is a listed brand, and a name-like word left after the type-search words also means a product name (live 2026-11-24)', async () => {
+  const { typeSearchRequest } = await import('../src/lib/services/alternatives-service');
+  const { SEED_INDEX, textHasBrand } = await import('../src/lib/services/brand-suggest');
+  // Step 1: ルシード（マンダム）は一覧のブランド
+  assert.ok(SEED_INDEX.some((b) => textHasBrand('ルシード 薬用アドバンスドリペアスキンクリーム', b)));
+  assert.ok(SEED_INDEX.some((b) => textHasBrand('LUCIDO 薬用 リペアクリーム', b)));
+  for (const name of ['ルシード 薬用アドバンスドリペアスキンクリーム', 'ルシード 薬用 リペアクリーム']) {
+    assert.strictEqual(typeSearchRequest(name, undefined), null, name);
+  }
+  // Step 2: 一覧に無いブランドでも、種類で探す依頼の語を消して名前らしい語が残れば商品名
+  for (const name of ['ハダモア 濃密リペアクリーム', 'セタフィル モイスチャライジングクリーム', 'ヒルドイド クリーム', 'ゼオスキン 美容液 EX2']) {
+    assert.strictEqual(typeSearchRequest(name, undefined), null, name);
+  }
+  // 種類で探す依頼はそのまま（コードの例、B3 の種類、成分・形・下位の種類・肌の悩み・選び方の語）
+  const typeSearches = [
+    '美容液ファンデ', 'クッションファンデ', 'ファンデーションを探して', 'リキッドファンデーション', 'エタノール無添加の化粧水',
+    '敏感肌向けの化粧水', '低刺激のクリーム', '無香料の乳液', 'シリコン不使用の化粧水', 'SPF50の日焼け止め', 'ノンケミカルの日焼け止め',
+    'アルコールフリーの化粧水', 'ノンアルコール化粧水', 'ニキビ肌用の化粧水', 'オイルフリーの乳液', 'ノンコメドジェニックの化粧水',
+    'セラミド配合の美容液', 'ヒアルロン酸入りの化粧水', 'ヒアルロン酸化粧水', 'プラセンタ配合の美容液', 'ハトムギエキス配合の化粧水',
+    'メンズ用の化粧水', 'プチプラの化粧水', '30代向けの美容液', 'ハンドクリーム', 'ボディクリーム', 'クレンジングバーム', '泡洗顔',
+    'オールインワンジェル', 'BBクリーム', 'シートマスク', 'スキンコンディショナー', 'ミスト化粧水', 'ウォータープルーフの日焼け止め',
+    'トーンアップ下地の日焼け止め', 'シカクリーム', 'CICAクリーム', 'ベビーローション', 'パウダーファンデーション',
+    // code-improver review: 種類の語の一部になる語・よく使う修飾の語・数の語
+    'ポイントメイクリムーバー', 'ポイントメイク落とし', 'ナイトクリーム', 'リッチクリーム', 'モイスチャークリーム',
+    'アンチエイジング美容液', 'アクネケア化粧水', '2wayファンデ', '24h保湿の美容液', 'ホワイトニング美容液',
+  ];
+  for (const text of typeSearches) assert.ok(typeSearchRequest(text, undefined), text);
+});
+
+test('240. Prices: a listing of another kind (a sunscreen set 「… サンセラム … 日焼け止め」 for a serum) is not shown, a 「選べる…3種」 assortment and a bottle-plus-refill set are not single items; a serum listing that also says 「UVケア」 stays (live 2026-11-24)', async () => {
+  const { listingOfKind, researchPrices } = await import('../src/lib/services/price-service');
+  const { notSingleItem } = await import('../src/lib/search/listing-name');
+  const sunSet = '《選べるサンケア3種》【日本公式販売店】 Torriden トリデン ダイブイン マイルドサンクリーム サンセラム サンスティック 日焼け止め';
+  const serum50 = 'Torriden(トリデン) ダイブイン セラム 50ml';
+  const sunSingle = 'トリデン ダイブイン マイルドサンセラム 日焼け止め 60ml';
+  const serumUv = '【公式】トリデン ダイブイン セラム 美容液 保湿 UVケア後にも 50ml';
+  // Step 1: ほかの種類の商品は出さない。「サンセラム」はセラムの語ではない
+  const query = 'トリデン ダイブイン セラム';
+  assert.ok(!listingOfKind(sunSet, 'serum', query));
+  assert.ok(listingOfKind(serum50, 'serum', query));
+  assert.ok(listingOfKind(serumUv, 'serum', query), 'A serum that also names UV care keeps its standalone 美容液');
+  assert.ok(!listingOfKind('トリデン ダイブイン 美容液ファンデ', 'serum', query), '美容液 inside 美容液ファンデ is not the serum word');
+  // 漢字の種類の語は、前後がカタカナでも1つの語（「ブースター美容液」）
+  assert.ok(listingOfKind('トリデン ブースター美容液 化粧水 導入', 'serum', 'トリデン ブースター美容液'));
+  // 調べた商品名の種類の語がほかの語の一部なら（「マイルドサンクリーム」のクリーム）、その種類では落とさない
+  assert.ok(listingOfKind('トリデン ダイブイン マイルドサンクリーム 日焼け止め 60ml', 'cream', 'トリデン ダイブイン マイルドサンクリーム'));
+  for (const name of ['キュレル 潤浸保湿 UVエッセンス 50g', 'キュレル UVエッセンス SPF30 PA+++ 50g', '花王 キュレル 潤浸保湿 UVエッセンス', 'Curel キュレル UVエッセンス 医薬部外品']) {
+    assert.ok(listingOfKind(name, 'sunscreen', 'キュレル 潤浸保湿 UVエッセンス'), name);
+  }
+  assert.ok(listingOfKind('トリデン ダイブイン 50ml', 'serum', query), 'No kind word: kept');
+  // Step 2: 選べる…N種は1つの商品ではない。かっこ・空白で切れた「選べる」と容量の選択は当たらない
+  assert.ok(notSingleItem(sunSet, false));
+  assert.ok(notSingleItem('トリデン 選べる2種類 セラム', false));
+  assert.ok(!notSingleItem('【選べる 国内正規品】トリデン ダイブイン セラム 1本/2本', false));
+  assert.ok(!notSingleItem('トリデン ダイブイン セラム 40ml / 50ml / 70ml 選択', false));
+  // Step 3: 本体と詰替用のセットは1個ではない。詰替用だけは1個
+  const bottleAndRefill = '【日本公式販売店】Torriden トリデン ダイブイン セラム 80ml 大容量 リフィル50ml セット 美容液';
+  assert.ok(notSingleItem(bottleAndRefill, false));
+  assert.ok(notSingleItem('トリデン ダイブイン セラム 50ml 詰替用付き', false));
+  assert.ok(!notSingleItem('トリデン ダイブイン セラム 詰替用 80ml', false));
+  assert.ok(!notSingleItem('トリデン ダイブイン セラム 50ml (詰替用は別売り)', false));
+  assert.ok(notSingleItem('トリデン ダイブイン セラム 50ml リフィルつき', false));
+  assert.ok(!notSingleItem('トリデン ダイブイン セラム 詰替用 付属のノズルで使えます', false), '付属 is not 付き');
+
+  // 価格の検索：種類を渡すと、ほかの種類・セットは出さない。種類が分からなければ今までどおり
+  const item = (itemName: string, itemPrice: number, path: string) => ({
+    itemName, itemPrice, itemUrl: `https://item.rakuten.co.jp/torriden/${path}/`, shopName: 'トリデン公式', taxFlag: 0, availability: 1,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') {
+      return Response.json({
+        items: [item(sunSet, 1000, 'sun'), item(sunSingle, 1500, 'sun-single'), item(bottleAndRefill, 4356, 'refill-set'), item(serum50, 2800, 'serum50')],
+      });
+    }
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+  try {
+    const serum = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(serum.offers.map((o) => o.priceYen), [2800]);
+    clearMemoryCacheForTests();
+    // 種類が分からなければ種類では落とさない（1つの日焼け止めは残る。選べるセット・本体と詰替用のセットは落とす）
+    const unknownKind = await researchPrices('トリデン ダイブイン セラム');
+    assert.deepStrictEqual(unknownKind.offers.map((o) => o.priceYen), [1500, 2800]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID']) delete process.env[key];
+    clearMemoryCacheForTests();
+  }
 });

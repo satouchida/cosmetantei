@@ -19,6 +19,7 @@ import {
   typeSearchRequest,
 } from '@/lib/services/alternatives-service';
 import { toPriceSearchQuery } from '@/lib/services/price-service';
+import { categoryFromText } from '@/lib/analyzer/product-category';
 import { getClientIp } from '@/lib/server/rate-limit';
 import { currentSpendLimit } from '@/lib/server/usage';
 import { spendLimitMessage } from '@/lib/spend-limit';
@@ -109,7 +110,8 @@ async function alternativesResponse(req: AlternativeRequest) {
 /** D. 価格（T4）。検索語は文章から取り出した商品名だけ。楽天・Yahoo! の API だけで調べ、保存しない */
 export async function priceInquiryReply({ gate, userText, request }: IntentContext) {
   if (gate?.intent !== 'price_inquiry') return null;
-  return priceReply(toPriceSearchQuery(userText), getClientIp(request.headers));
+  const query = toPriceSearchQuery(userText);
+  return priceReply(query, getClientIp(request.headers), query ? categoryFromText(query) : undefined);
 }
 
 /** 名前の検索で見せる製品の数と、種類で絞る前に取る数 */

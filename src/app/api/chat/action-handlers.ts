@@ -5,6 +5,7 @@ import { analyzeProduct } from '@/lib/analyzer/ingredient-analyzer';
 import { isPlaceholderIngredient } from '@/lib/analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '@/lib/analyzer/alternative-gate';
 import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
+import { productCategory } from '@/lib/analyzer/product-category';
 import { Product } from '@/lib/types';
 import { explainCulprits, summarizeProductAnalysis, summarizeProductResults } from '@/lib/services/chat-replies';
 import { alternativeQuickReplies, alternativeRequestFromProduct, findAlternatives, summarizeAlternatives } from '@/lib/services/alternatives-service';
@@ -252,7 +253,7 @@ export async function priceLookupReply({ action, selectedProduct, sentProduct, r
       quickReplies: ['🔍 別のコスメを調べる'],
     });
   }
-  return priceReply(productSearchQuery(priced), getClientIp(request.headers));
+  return priceReply(productSearchQuery(priced), getClientIp(request.headers), productCategory(priced));
 }
 
 /** 2c. 使えるコスメのうち、今も使っている製品の組み合わせチェック（ボタン操作。ルールだけで判定し、Gemini は呼ばない） */

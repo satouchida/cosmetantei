@@ -16,8 +16,10 @@ import {
   SubKind,
   subKindFit,
   subKindFromText,
+  withoutKindWords,
 } from '../analyzer/product-category';
-import { FORM_LABELS_JA, formFromText, FormProfile, formProfile, mostCommonForm, ProductForm } from '../analyzer/product-form';
+import { FORM_LABELS_JA, formFromText, FormProfile, formProfile, mostCommonForm, ProductForm, withoutFormWords } from '../analyzer/product-form';
+import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findShopAlternatives, shopFormWord, shopSearchLabel, ShopAlternativeResult, ShopSearchCounts } from './shop-alternatives';
 import { coveredIngredientGroups, findIngredientsInText, inIngredientGroup, INGREDIENT_GROUP_WORDS, standaloneGroupWord } from './chat-replies';
 import { researchAlternativeCandidates } from './web-research';
@@ -676,16 +678,75 @@ export function alternativeRequest(text: string, routine: UserRoutineState | und
 const MAX_TYPE_SEARCH_LENGTH = 30;
 
 /**
+ * 種類で探す依頼に使う、カタカナ・英字の語のうち、成分・種類・形の語ではないもの（肌の悩み・選び方・使う人・使う場所・容器・
+ * 書き方の長い形）。名前らしい語（NAME_LIKE）はカタカナ・英字の語だけなので、ひらがな・漢字の語（敏感肌・低刺激・薬用・
+ * 保湿・美白・向け・用）はここに要らない。種類・形の語の後に消す（「スキン」で「スキンコンディショナー」を切らない）
+ */
+const TYPE_SEARCH_WORDS = [
+  // 種類の一覧に無い種類・形の語
+  'リキッド', 'ブースター', 'ピーリング', 'スクラブ', 'ゴマージュ', 'マスク',
+  // 使う人・使う場所・使う時
+  'メンズ', 'ベビー', 'キッズ', 'ボディ', 'カラダ', 'フェイシャル', 'フェイス', 'メイク', 'デリケート', 'ゾーン', 'ナイト', 'スリーピング',
+  // 肌の悩み・肌の書き方
+  'ニキビ', 'アクネ', 'アトピー', 'オイリー', 'インナードライ', 'ドライ', 'アンチエイジング', 'エイジングケア', 'エイジング', 'スキンケア',
+  'スキン', 'ケア', 'センシティブ',
+  // 選び方・成分の書き方（成分DBの成分ではない語）
+  'プチプラ', 'デパコス', 'ドラコス', 'ドラッグストア', 'ドラスト', 'コスパ', 'コスメ', 'アイテム', 'ブランド', 'ランキング',
+  'オススメ', 'プレゼント', 'ギフト', 'ノンコメドジェニック', 'コメドジェニック', 'ノンケミカル', 'ノンオイル', 'オイル',
+  'ウォーター', 'ウオーター', 'オーガニック', 'ナチュラル', 'ボタニカル', 'ヴィーガン', 'ビーガン', 'ミネラル', 'シカ',
+  'シンプル', 'マイルド', 'モイスチャー', 'モイスト', 'リッチ', 'ライト', 'タイプ', 'ブライトニング', 'ホワイトニング', 'ホワイト',
+  'トーンアップ', 'カバー', 'ツヤ', 'マット', 'クリア', 'カット', 'ノンフレグランス', 'フレグランス', 'ベスト', 'ビービー', 'シーシー',
+  // 容器・大きさ
+  'ポンプ', 'チューブ', 'ボトル', 'リフィル', 'レフィル', 'サイズ', 'トライアル', 'ミニ', 'セット',
+  'cica', 'oil', 'free', 'non', 'vegan', 'organic', 'uv', 'spf',
+].sort((a, b) => b.length - a.length);
+const TYPE_SEARCH_WORD = new RegExp(TYPE_SEARCH_WORDS.join('|'), 'g');
+/**
+ * 成分DBの名前どおりでない成分の書き方：配合・入りと書いた語（「プラセンタ配合」）と、酸・エキス・油で終わるカタカナの語
+ * （「ヒアルロン酸」。成分DBは「ヒアルロン酸Na」）
+ */
+const INGREDIENT_PHRASE = new RegExp(`[ァ-ヶーa-z0-9]+(?:が|を)?(?:${POSITIVE.source})|[ァ-ヶー]+(?:酸|エキス|油)`, 'g');
+/** 頼み方の語（「香料フリー」「セラミド配合」のフリー・配合） */
+const REQUEST_WORD = new RegExp(`${NEGATION.source}|${POSITIVE.source}|無添加`, 'g');
+/** 数のある、名前ではない語（「30代」「1000円」「50ml」「2way」「3in1」「24h」。SPF・PA は形の語として消す） */
+const COUNT_WORD = /\d+\s*(?:代|円|ml|mg|g|枚|本|個|%|歳|way|in\s*\d+|h(?![a-z]))/g;
+/** 商品名らしい語：カタカナ3文字以上・英字3文字以上の続き、英字と数字が続く語（「EX2」） */
+const NAME_LIKE = /[ァ-ヶ][ァ-ヶー]{2,}|[a-z]{3,}|[a-z]\d|\d[a-z]/;
+
+/**
+ * 種類で探す依頼の語（成分・成分のまとまり・避けたい語・種類・形・頼み方・TYPE_SEARCH_WORDS・数の語）を消しても、商品名らしい
+ * 語が残るか（「ルシード 薬用アドバンスドリペアスキンクリーム」の「ルシード」「アドバンスドリペア」）。残れば、一覧に無い
+ * ブランドの商品名で、種類で探す依頼ではない
+ */
+function hasProductNameWord(text: string): boolean {
+  let rest = text.normalize('NFKC').toLowerCase();
+  const ingredientNames = findIngredientsInText(text, { includeNegated: true })
+    .flatMap((k) => [...k.nameJa.split(/[/／（）()]/), ...k.aliases])
+    .flatMap((name) => [name.normalize('NFKC').toLowerCase().trim(), normalizeIngredientName(name)])
+    .filter((name) => name.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  const avoidWords = [...INGREDIENT_GROUP_WORDS.map((g) => g.word), ...unknownAvoidWords(text)];
+  for (const word of [...ingredientNames, ...avoidWords]) rest = rest.replaceAll(word, ' ');
+  // 種類の語の一部になる語は先に消す（「ポイントメイクリムーバー」の「メイクリムーバー」を先に消すと「ポイント」が残る）
+  rest = rest.replace(/ポイントメイク/g, ' ').replace(INGREDIENT_PHRASE, ' ');
+  rest = withoutFormWords(withoutKindWords(rest));
+  rest = rest.replace(REQUEST_WORD, ' ').replace(TYPE_SEARCH_WORD, ' ').replace(COUNT_WORD, ' ');
+  return NAME_LIKE.test(rest);
+}
+
+/**
  * 種類で探す依頼（「美容液ファンデ」「クッションファンデ」「ファンデーションを探して」「エタノール無添加の化粧水」）。
  * 種類が分かり、ブランド（一覧のブランドと、保存した製品のブランド）を書いていない短い文章だけ。名前で探して見つからなかった
  * ときに、その種類の、強い刺激成分（と、書いた成分・登録した肌荒れしたコスメの原因候補の成分）を含まない商品を探すのに使う。
- * ブランドのある文章は、ブランドの製品を探しているので使わない
+ * ブランドのある文章は、ブランドの製品を探しているので使わない。一覧に無いブランドの商品名（種類の語のほかに名前らしい語が
+ * 残る文章）も使わない
  */
 export function typeSearchRequest(text: string, routine: UserRoutineState | undefined): AlternativeRequest | null {
   if (text.normalize('NFKC').trim().length > MAX_TYPE_SEARCH_LENGTH) return null;
   if (!alternativeRequestFromText(text)?.category) return null;
   if (SEED_INDEX.some((b) => textHasBrand(text, b))) return null;
   if (buildBrandIndex(COSMETICS_DATABASE).some((b) => textHasBrand(text, b))) return null;
+  if (hasProductNameWord(text)) return null;
   return alternativeRequest(text, routine);
 }
 

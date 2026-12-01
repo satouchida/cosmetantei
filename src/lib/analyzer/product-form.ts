@@ -63,6 +63,19 @@ const SPF = /SPF\s*(\d{1,3})/i;
 const PA = /PA\s*(\+{1,4})/i;
 const WATERPROOF = /ウォータープルーフ|ウオータープルーフ|water\s?proof|耐水/i;
 
+/** 形・SPF・PA・ウォータープルーフの語を消すための、g 付きの写し（SPF・PA は数ごと） */
+const FORM_WORD_PATTERNS: readonly RegExp[] = [
+  ...FORM_WORDS.map(([pattern]) => pattern),
+  /SPF\s*\d{1,3}\+?/i,
+  /PA\s*\+{1,4}/i,
+  WATERPROOF,
+].map((pattern) => new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`));
+
+/** 文章（NFKC）から形の語を空白に置き換える（種類で探す依頼に、商品名らしい語が残るかを見るため） */
+export function withoutFormWords(text: string): string {
+  return FORM_WORD_PATTERNS.reduce((rest, pattern) => rest.replace(pattern, ' '), text);
+}
+
 /** 名前・文章の形 */
 export function formFromText(text: string): ProductForm | undefined {
   const t = text.normalize('NFKC');

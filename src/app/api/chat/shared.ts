@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Product, UserRoutineState } from '@/lib/types';
 import { GateDecision } from '@/lib/services/chat-gate';
 import { researchPrices, summarizePriceResult } from '@/lib/services/price-service';
+import { AlternativeCategory } from '@/lib/analyzer/product-category';
 import { isRateLimited, RATE_LIMIT_MESSAGE_JA } from '@/lib/server/rate-limit';
 
 /** ボタン操作の種類（ブラウザが送る action） */
@@ -57,8 +58,8 @@ export async function firstReply<C extends ChatContext>(ctx: C, handlers: ChatHa
 /** Web リサーチが使う有料の呼び出し（これが上限で断られたときだけ、「見つからなかった」の代わりに上限を伝える） */
 export const RESEARCH_BUCKETS = ['web_search', 'gemini'] as const;
 
-/** 価格を調べて返す（T4）。query は商品名だけ。商品名が無ければ入力を案内する */
-export async function priceReply(query: string | null, clientIp: string) {
+/** 価格を調べて返す（T4）。query は商品名だけ。商品名が無ければ入力を案内する。kind は商品の種類（分かれば。ほかの種類の商品を出さない） */
+export async function priceReply(query: string | null, clientIp: string, kind?: AlternativeCategory) {
   // 価格の検索は楽天・Yahoo! の API を何回か呼ぶ（API の回数の決まりがある）ので、ほかの操作より少ない回数に制限する
   if (await isRateLimited('price', clientIp)) {
     return NextResponse.json({ reply: RATE_LIMIT_MESSAGE_JA }, { status: 429 });
@@ -69,7 +70,7 @@ export async function priceReply(query: string | null, clientIp: string) {
       quickReplies: ['🔍 商品名で検索する'],
     });
   }
-  const priceResult = await researchPrices(query);
+  const priceResult = await researchPrices(query, kind);
   return NextResponse.json({
     reply: summarizePriceResult(priceResult),
     priceResult,

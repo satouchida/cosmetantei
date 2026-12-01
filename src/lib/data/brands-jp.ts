@@ -82,6 +82,7 @@ export const BRANDS_JP: BrandEntry[] = [
   // マンダム・常盤薬品・第一三共ヘルスケア・持田ヘルスケア・小林製薬・ライオン・富士フイルムほか
   { name: 'ビフェスタ', aliases: ['Bifesta'] },
   { name: 'ギャツビー', aliases: ['GATSBY'] },
+  { name: 'ルシード', aliases: ['LUCIDO'] },
   { name: 'ノブ', aliases: ['NOV'] },
   { name: 'エクセル', aliases: ['excel'] },
   { name: 'なめらか本舗', kana: 'なめらかほんぽ' },

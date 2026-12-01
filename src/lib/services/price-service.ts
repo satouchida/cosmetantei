@@ -5,7 +5,8 @@ import { rakutenOffers, ShopOfferCandidate, yahooOffers } from './shop-apis';
 import { ShopId, shopLink, shopOfUrl, SHOPS } from './shops';
 import { toProductSearchQuery } from './page-search';
 import { isPlainLabelText } from '../utils/safe-text';
-import { listingVariant, notSingleItem, variantLabel } from '../search/listing-name';
+import { listingVariant, notSingleItem, variantLabel, withoutListingNoise } from '../search/listing-name';
+import { AlternativeCategory, categoryFromText, hasStandaloneKindWord } from '../analyzer/product-category';
 
 /**
  * 販売価格の確認（T4）。手順: docs/plans/gemini-role-redesign.md「Phases 3 and 4」、docs/plans/shop-prices.md
@@ -64,6 +65,18 @@ export function offerMatchesQuery(brand: string, productName: string, query: str
   return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
 }
 
+/**
+ * お店の商品が、調べた商品の種類か（美容液の価格に、同じシリーズの日焼け止めのセットを出さない。「セラム」は「サンセラム」にも
+ * 含まれるので、語が合うだけでは分からない）。種類が読めない名前と、その種類の語が1つの語としてある名前（「美容液 … UVケア」）は残す。
+ * 調べた商品名の種類の語がほかの語の一部（「マイルドサンクリーム」のクリーム）なら、その種類は確かでないので落とさない
+ */
+export function listingOfKind(productName: string, kind: AlternativeCategory, productQuery: string): boolean {
+  const name = withoutListingNoise(productName);
+  const listingKind = categoryFromText(name);
+  if (!listingKind || listingKind === kind || hasStandaloneKindWord(name, kind)) return true;
+  return categoryFromText(productQuery) === kind && !hasStandaloneKindWord(productQuery, kind);
+}
+
 /** 並べ替え用の価格。税抜と書かれた価格は消費税 10% を足して比べる */
 function comparablePrice(offer: PriceOffer): number {
   return offer.taxIncluded === false ? Math.floor(offer.priceYen * 1.1) : offer.priceYen;
@@ -90,9 +103,10 @@ async function collectOffers(productQuery: string): Promise<SourceOutcome[]> {
 
 /**
  * 決まったお店で商品を探し、確かめた価格を安い順に返す。
- * productQuery は toProductSearchQuery / toPriceSearchQuery を通した商品名であること
+ * productQuery は toProductSearchQuery / toPriceSearchQuery を通した商品名であること。
+ * kind は調べる商品の種類（分かれば）。ほかの種類の商品は出さない（listingOfKind）
  */
-export async function researchPrices(productQuery: string): Promise<PriceResult> {
+export async function researchPrices(productQuery: string, kind?: AlternativeCategory): Promise<PriceResult> {
   const result: PriceResult = {
     productQuery,
     status: 'unavailable',
@@ -124,6 +138,7 @@ export async function researchPrices(productQuery: string): Promise<PriceResult>
       if (!isPlainLabelText(name) || (c.shop && !isPlainLabelText(c.shop))) continue;
       if (notSingleItem(name, false)) continue;
       if (!offerMatchesQuery(c.brand, name, productQuery)) continue;
+      if (kind && !listingOfKind(name, kind, productQuery)) continue;
       const variant = listingVariant(name);
       // API の商品名は宣伝文句で長いことがある。確かめたあとで表示用に短くする
       if (name.length > MAX_PRODUCT_NAME_LENGTH) name = `${name.slice(0, MAX_PRODUCT_NAME_LENGTH - 1)}…`;
