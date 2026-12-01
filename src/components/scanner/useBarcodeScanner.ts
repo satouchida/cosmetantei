@@ -15,6 +15,39 @@ const loadScannerLibrary = () =>
 
 const LOAD_FAILED_MESSAGE = '読み取りの部品を読み込めませんでした。通信を確認して、もう一度お試しください。';
 
+/**
+ * カメラを止めて、枠を空にする（Safari で、閉じた後もカメラ使用中の表示が残った）。
+ * - start() は映像が流れ始める前に終わり、isScanning は流れ始めてから（video の playing で）true になる。
+ *   isScanning を見ずに、いつも stop() を試す（動いていなければ stop() が投げるだけ）
+ * - その間の stop() は、トラックを止めた後の片付けで投げることがある。html5-qrcode が止め損ねても
+ *   カメラを使い続けないよう、映像のトラックを直接止める（video の srcObject は外さない。外すと
+ *   html5-qrcode の再生待ちと onabort が例外を出す）
+ * - 枠は、起動したときに持っておいた要素を空にする。clear() は id で探すので、閉じて開き直した
+ *   新しいダイアログの枠（同じ id）を空にしてしまう
+ */
+async function releaseCamera(scanner: Html5Qrcode, reader: HTMLElement | null) {
+  const video = reader?.querySelector('video') ?? null;
+  const stream = video?.srcObject instanceof MediaStream ? video.srcObject : null;
+  // stop() はトラックをストリームから外してから止めるので、先に手元に取っておく
+  const tracks = stream?.getTracks() ?? [];
+  try {
+    await scanner.stop();
+  } catch {
+    // 動いていない・片付けの途中で失敗した（トラックは下で必ず止める）
+  }
+  for (const track of tracks) track.stop();
+  if (reader) {
+    reader.replaceChildren();
+  } else {
+    // カメラを使わない画像の読み取り用：止める映像はない
+    try {
+      scanner.clear();
+    } catch {
+      // 空にできなくても次の起動で作り直す
+    }
+  }
+}
+
 /** カメラを起動できなかった理由ごとの案内（html5-qrcode は DOMException か、その名前を含む文字列を投げる） */
 function cameraErrorMessage(err: unknown): string {
   const text = err instanceof Error || err instanceof DOMException ? `${err.name} ${err.message}` : String(err);
@@ -47,6 +80,8 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
   // カメラの映像が出始めたか（起動待ちの案内を消す）
   const [cameraReady, setCameraReady] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  // カメラの映像を入れた枠。閉じるとダイアログごと外れて id では探せないので、起動したときに持っておく
+  const readerRef = useRef<HTMLElement | null>(null);
   // 起動中（カメラ許可待ちなど）に閉じられた場合も確実にカメラを止めるため、起動処理を保持する
   const startPromiseRef = useRef<Promise<unknown> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -73,20 +108,15 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
     // 呼ばれた時点のスキャナーと起動処理を手元に取り、参照を空にする
     // （起動を待っている間に閉じて開き直されても、新しいスキャナーを止めない）
     const scanner = scannerRef.current;
+    const reader = readerRef.current;
     const starting = startPromiseRef.current;
     scannerRef.current = null;
+    readerRef.current = null;
     startPromiseRef.current = null;
-    // 起動処理の完了を待ってから止める（待たないと isScanning が false のままカメラが残る）
+    // 起動処理の完了を待ってから止める（待たないと、まだ起動していないとみなされてカメラが残る）
     await starting?.catch(() => {});
     if (!scanner) return;
-    try {
-      if (scanner.isScanning) {
-        await scanner.stop();
-      }
-      scanner.clear();
-    } catch {
-      // ignore stop errors
-    }
+    await releaseCamera(scanner, reader);
   };
 
   // カメラを起動できなかった（「もう一度起動する」を出す）
@@ -126,21 +156,17 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
       return;
     }
 
+    // 前のスキャナーを止める間や、読み取りの部品を読み込む間に止められたら（閉じた・画像を読み始めた）、カメラを起動しない
+    const stopCount = stopCountRef.current;
     try {
       if (scannerRef.current) {
-        try {
-          if (scannerRef.current.isScanning) {
-            await scannerRef.current.stop();
-          }
-          scannerRef.current.clear();
-        } catch {
-          // ignore
-        }
+        const previous = scannerRef.current;
+        const previousReader = readerRef.current;
         scannerRef.current = null;
+        readerRef.current = null;
+        await releaseCamera(previous, previousReader);
       }
 
-      // 読み込みを待つ間に止められたら（閉じた・画像を読み始めた）、カメラを起動しない
-      const stopCount = stopCountRef.current;
       startPendingRef.current = true;
       let library: Awaited<ReturnType<typeof loadScannerLibrary>>;
       try {
@@ -166,6 +192,7 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
       });
 
       scannerRef.current = html5Qrcode;
+      readerRef.current = element;
 
       const starting = html5Qrcode.start(
         { facingMode: 'environment' },
