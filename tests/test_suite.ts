@@ -15052,3 +15052,41 @@ test('241. The brand THREE (read 「スリー」) is not found inside an ordinar
   const minon = SEED_INDEX.find((b) => b.entry.name === 'ミノン')!;
   assert.ok(textHasBrand('ミノンアミノモイスト モイストチャージ ミルク', minon));
 });
+
+test('242. A product named only by its kind (キュレルの「ローション」) matches a name search only when the search names its brand: 「d program ローション」「dプログラム モイストケア ローション EX」 no longer list it (live 2026-11-24, day 1 finding 1 and day 2 finding 5)', async () => {
+  const { rankProducts, matchesProductWords } = await import('../src/lib/search/product-match');
+  const { isKindOnlyName } = await import('../src/lib/analyzer/kind-only-name');
+  const p = (id: string, brand: string, name: string, category: string) => ({ id, brand, name, category, ingredients: ['水'] }) as Product;
+  const curel = p('curel', 'キュレル', 'ローション', 'toner');
+  const beautiful = p('bs', 'ビューティフルスキン', 'ローション', 'toner');
+  const dp1 = p('dp1', 'dプログラム', 'モイストケア ローション EX', 'toner');
+  const dp2 = p('dp2', 'dプログラム', 'バランスケア ローション MB', 'toner');
+  const products = [curel, beautiful, dp1, dp2];
+  const ids = (q: string) => rankProducts(products, q).map((x) => x.id);
+  // 種類の語だけの名前は、ほかのブランドの検索語に合わない（答えの絞り込み・ページの読み取りも matchesProductWords を使う）
+  for (const q of ['d program ローション', 'dプログラム モイストケア ローション EX', 'ハトムギ ローション']) {
+    assert.ok(!ids(q).includes('curel') && !ids(q).includes('bs'), `${q}: ${ids(q)}`);
+    assert.ok(!matchesProductWords(curel, q) && !matchesProductWords(beautiful, q), q);
+  }
+  assert.deepStrictEqual(ids('dプログラム モイストケア ローション EX').slice(0, 1), ['dp1']);
+  // ブランドを書けば、今までどおり見つかる（英字の書き方・チャットの文も）
+  for (const q of ['キュレル ローション', 'curel ローション', 'ローション curel', 'キュレルのローションを調べて', 'curel ローションを調べて']) {
+    assert.ok(matchesProductWords(curel, q), q);
+    assert.strictEqual(ids(q)[0], 'curel', q);
+  }
+  // 種類の語だけの検索（入力途中の候補）では、名前のある製品が先（種類の語だけの名前を名前の一致として先頭にしない）
+  assert.deepStrictEqual(ids('ローション').slice(0, 2).sort(), ['dp1', 'dp2']);
+  // ブランドで絞った一覧（brandProducts・入力途中の候補）は、ブランドを除いた残りの語で比べるので、名前の一致を使う
+  // （キュレルの「ローション」が、名前に「ローション」を含むほかのキュレルの製品より後にならない。code-improver review）
+  const curelOther = p('curel2', 'キュレル', 'モイスチャー ローション II', 'toner');
+  assert.strictEqual(rankProducts([curelOther, curel], 'ローション', undefined, { brandScoped: true })[0].id, 'curel');
+  assert.ok(rankProducts([curel], 'ロ', undefined, { brandScoped: true }).length === 1, 'One character in a brand lineup');
+  // 種類・形の語と容量だけの名前か
+  for (const name of ['ローション', '化粧水 200ml', 'クリーム', 'Lotion', 'クレンジングオイル', '泡洗顔料']) assert.ok(isKindOnlyName(name), name);
+  for (const name of ['潤浸保湿 ローション', 'ローション II', 'モイストケア ローション EX', '泡洗顔料 ナチュラル', '', '200ml', '★']) {
+    assert.ok(!isKindOnlyName(name), name);
+  }
+  // 名前のある製品は、今までどおり文の中の名前で見つかる（「キュレルの泡洗顔料を調べて」）
+  const foam = p('foam', 'キュレル', '潤浸保湿 泡洗顔料', 'cleanser');
+  assert.ok(matchesProductWords(foam, '潤浸保湿 泡洗顔料を調べて'));
+});

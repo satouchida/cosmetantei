@@ -94,7 +94,7 @@ export function useTypeahead({ input }: { input: string }) {
   // 候補：保存済みの製品（サーバーの結果）の後に、お店の製品一覧を残りの語で絞り込んだもの
   const lineup = liveBrand ? lineups[liveBrand.name] : undefined;
   const lineupMatches = lineup
-    ? (liveBrand!.rest ? rankProducts(lineup.products, liveBrand!.rest) : lineup.products)
+    ? (liveBrand!.rest ? rankProducts(lineup.products, liveBrand!.rest, undefined, { brandScoped: true }) : lineup.products)
         .filter((p) => !liveCandidates.some((c) => c.id === p.id))
         .slice(0, MAX_LINEUP_CANDIDATES)
     : [];

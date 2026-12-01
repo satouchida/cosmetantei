@@ -2,6 +2,7 @@ import { Product } from '../types';
 import { isStoredSource } from '../data/cosmetics-db';
 import { getDisplayBrand as getDisplayBrandWith } from '../display-brand';
 import { isGenericCosmeticTerm, isNonCosmeticSearchQuery } from './query-check';
+import { ENGLISH_BARE } from '../analyzer/kind-only-name';
 
 /** 候補が実在の化粧品か（架空・検索語だけの候補を出さない）と、表示するブランド名 */
 
@@ -92,8 +93,6 @@ const ENGLISH_WEAK =
   /\b(tint|balm|toner|essence|cream|emulsion|foam|primer|foundation|cushion|powder|mask|gel|mist|oil|nail|brow)s?\b/i;
 const ENGLISH_BEAUTY_CONTEXT =
   /\b(skin|face|facial|hair|beauty|cosmetics?|make-?up|hydrating|moisturi[sz]\w*|anti-?aging|whitening|brightening|cica|sheet)\b/i;
-/** カテゴリ名の単語だけ（商品名が無い） */
-const ENGLISH_BARE = /^(lip|lips|serum|toner|cream|lotion|mask|gel|oil|essence|mist|foam|balm|tint)s?$/i;
 
 function isEnglishCosmeticName(text: string): boolean {
   if (ENGLISH_BARE.test(text.trim())) return false;

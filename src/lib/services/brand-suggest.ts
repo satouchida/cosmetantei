@@ -285,7 +285,7 @@ export function brandProducts(
   const ofBrand = products.filter((p) => productIsOfBrand(p, resolved.brand));
   // 残りの語が無ければブランドの製品すべて（確認済みを先に）。あれば、製品名・カテゴリで絞り込む
   const ranked = resolved.rest
-    ? rankProducts(ofBrand, resolved.rest, isVerified)
+    ? rankProducts(ofBrand, resolved.rest, isVerified, { brandScoped: true })
     : [...ofBrand].sort((a, b) => Number(isVerified(b)) - Number(isVerified(a)));
   return { brand: toSuggestion(resolved.brand), products: ranked };
 }

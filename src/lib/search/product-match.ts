@@ -2,6 +2,7 @@ import { AMBIGUOUS_BRAND_SPELLINGS, BRANDS_JP } from '../data/brands-jp';
 import { NAME_ALIASES } from '../data/name-aliases';
 import { Product } from '../types';
 import { escapeRegExp } from '../utils/regexp';
+import { isKindOnlyName } from '../analyzer/kind-only-name';
 
 /**
  * 製品名の照合（入力途中の候補表示とチャットの製品検索。docs/walkthroughs/2026-10-15-typeahead.md）
@@ -176,7 +177,10 @@ export function withNameAliases(p: Product): Product[] {
 }
 
 /** 製品ごとの照合キー（入力のたびに作り直さない。製品が差し替わればオブジェクトが変わるので作り直す） */
-const productKeyCache = new WeakMap<Product, { name: string; brand: string; full: string; brands: string[]; fulls: string[] }>();
+const productKeyCache = new WeakMap<
+  Product,
+  { name: string; brand: string; full: string; brands: string[]; fulls: string[]; kindOnly: boolean }
+>();
 
 function productKeys(p: Product) {
   let keys = productKeyCache.get(p);
@@ -185,7 +189,14 @@ function productKeys(p: Product) {
     const brand = searchKey(p.brand);
     // 一覧のブランドの書き方（名前のキー）でも「ブランド名＋製品名」を作る（英字のブランド欄を「メイベリン」で探せるように）
     const brands = listedBrandKeys(p.brand || '');
-    keys = { name, brand, full: brand + name, brands, fulls: [brand + name, ...brands.map((b) => b + name)] };
+    keys = {
+      name,
+      brand,
+      full: brand + name,
+      brands,
+      fulls: [brand + name, ...brands.map((b) => b + name)],
+      kindOnly: isKindOnlyName(p.name),
+    };
     productKeyCache.set(p, keys);
   }
   return keys;
@@ -199,9 +210,11 @@ interface PreparedQuery {
   digits: string;
   tokens: string[];
   brandedTokens: string[];
+  /** 製品がどれも1つのブランドのもので、検索語はブランドを除いた残り（brandProducts・入力途中の候補の製品一覧） */
+  brandScoped: boolean;
 }
 
-function prepareQuery(query: string): PreparedQuery {
+function prepareQuery(query: string, brandScoped = false): PreparedQuery {
   const brandedWords = brandedTokens(query);
   return {
     q: searchKey(query),
@@ -212,12 +225,13 @@ function prepareQuery(query: string): PreparedQuery {
       .map(searchKey)
       .filter(Boolean),
     brandedTokens: brandedWords,
+    brandScoped,
   };
 }
 
 /** rankProducts の点数（0 は合わない。BRAND_ONLY はブランド名だけの一致） */
-function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTokens }: PreparedQuery): number {
-  const { name, brand, full, brands, fulls } = productKeys(product);
+function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTokens, brandScoped }: PreparedQuery): number {
+  const { name, brand, full, brands, fulls, kindOnly } = productKeys(product);
   const categories = Object.hasOwn(CATEGORY_KEYS, product.category) ? CATEGORY_KEYS[product.category] : [];
   const inFields = (t: string) => fulls.some((f) => f.includes(t)) || categories.some((c) => c.includes(t));
 
@@ -230,14 +244,21 @@ function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTok
     product.barcode.replace(/^0+/, '') === digits.replace(/^0+/, '')
   )
     return 1000;
-  if (name.startsWith(q)) return 400;
+  // 種類の語だけの名前（キュレルの「ローション」）は、検索語にそのブランドがあるとき（ブランドで絞った一覧も）だけ名前で合わせる
+  // （「d program ローション」にキュレルの「ローション」を出さない。docs/plans/name-search-wrong-brand.md）
+  const byName =
+    !kindOnly ||
+    brandScoped ||
+    (brand.length >= (/^[a-z0-9]+$/.test(brand) ? 3 : 2) && q.includes(brand)) ||
+    brands.some((b) => q.includes(b) || brandedTokens.includes(b));
+  if (byName && name.startsWith(q)) return 400;
   if (full.startsWith(q) || fulls.some((f) => f.startsWith(branded))) return 350;
   // 1文字の入力（入力し始め）は、名前の先頭だけで照合する
   if (q.length < 2) return 0;
-  if (name.includes(q)) return 250;
+  if (byName && name.includes(q)) return 250;
   if (full.includes(q) || (branded.length >= 2 && fulls.some((f) => f.includes(branded)))) return 200;
   // チャットの文の中に製品名がある（「キュレルの泡洗顔料を調べて」）。短い名前は別の語の一部になりやすいので4文字から
-  if (name.length >= 4 && q.includes(name)) return 220;
+  if (byName && name.length >= 4 && q.includes(name)) return 220;
   if (tokens.every(inFields) || brandedTokens.every(inFields)) return 120;
   // 英字だけの短いブランド名は別の語の一部になりやすいので3文字から
   if (brand.length >= (/^[a-z0-9]+$/.test(brand) ? 3 : 2) && q.includes(brand)) return BRAND_ONLY;
@@ -255,8 +276,13 @@ function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTok
  * 1文字の入力は 1・2 だけ
  * 同じ点数なら、全成分が確認済みの製品を先に
  */
-export function rankProducts(products: Product[], query: string, isVerified: (p: Product) => boolean = () => false): Product[] {
-  const prepared = prepareQuery(query);
+export function rankProducts(
+  products: Product[],
+  query: string,
+  isVerified: (p: Product) => boolean = () => false,
+  { brandScoped = false }: { brandScoped?: boolean } = {}
+): Product[] {
+  const prepared = prepareQuery(query, brandScoped);
   if (!prepared.q) return [];
 
   const scored: { product: Product; score: number }[] = [];
