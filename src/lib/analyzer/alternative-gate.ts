@@ -1,12 +1,14 @@
 import { COSMETICS_DATABASE, isVerifiedSource } from '../data/cosmetics-db';
 import { isSellerTextProduct } from '../product-source';
+import { isKnownBrand } from '../display-brand';
 import { notSingleItem } from '../search/listing-name';
 import { ProductIdentity, registeredMatcher } from '../search/product-identity';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
 import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
 import { findStandardEntry, productUseType, standardNote } from './jp-standards';
 import { candidateSubKind, isMakeupName, productCategory, SubKind, subKindFit } from './product-category';
-import { FormProfile, formProfile, formSimilarity, hasFormProfile } from './product-form';import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
+import { FormProfile, formProfile, formSimilarity, hasFormProfile } from './product-form';
+import { findMatchingKnownIngredient, hasCredibleList, labelIngredients } from './ingredient-match';
 import { mayContainAvoidedWord } from './avoided-word';
 import { fitsKindWord } from './kind-word';
 import { mayBeMineralOil } from './mineral-oil';
@@ -75,12 +77,7 @@ export function withAlternativeCautions(product: Product, cautions = alternative
  * - AI推定の製品や成分不明の製品は、成分を照合できないため推奨しない
  */
 export function hasVerifiedIngredients(product: Product): boolean {
-  return (
-    isVerifiedSource(product) &&
-    !product.isEstimatedFromMarketplaces &&
-    product.ingredients.length > 0 &&
-    !product.ingredients.some(isPlaceholderIngredient)
-  );
+  return isVerifiedSource(product) && !product.isEstimatedFromMarketplaces && hasCredibleList(product);
 }
 
 /**
@@ -128,7 +125,16 @@ export interface AlternativeGateOptions {
  * standard: 化粧品基準でこの種類に配合できない成分 / suspect: 避ける成分 / irritant: 強い刺激成分 /
  * unrated: 評価できた成分が下限に満たない
  */
-export type AlternativeGateReason = 'ok' | 'kind' | 'unverified' | 'userLabel' | 'standard' | 'suspect' | 'irritant' | 'unrated';
+export type AlternativeGateReason =
+  | 'ok'
+  | 'kind'
+  | 'unverified'
+  | 'noBrand'
+  | 'userLabel'
+  | 'standard'
+  | 'suspect'
+  | 'irritant'
+  | 'unrated';
 
 /**
  * 避ける成分から、代わりの商品の確認を作る。含まない・強い刺激成分を含まない（香料・精油・アルコールは避ける種類だけ）・
@@ -208,6 +214,8 @@ export function alternativeGateReason(
     if (options.kindWord && !fitsKindWord(options.kindWord, product.name)) return 'kind';
     const shopListing = options.allowShopListing && isSellerTextProduct(product) && product.ingredients.length > 0;
     if (!shopListing && !hasVerifiedIngredients(product)) return 'unverified';
+    // ブランドの分からない保存した製品は、お店で探せないので出さない（お店の商品のブランドの行は商品名から作る）
+    if (!shopListing && !isKnownBrand(product.brand)) return 'noBrand';
     // ユーザーが入力した成分表示の製品は、ほかの人へのおすすめにしない（共有キャッシュにも入れていない）
     if (product.ingredientSource === 'user_label') return 'userLabel';
 

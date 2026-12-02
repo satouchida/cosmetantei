@@ -3,6 +3,7 @@ import { isStoredSource } from '../data/cosmetics-db';
 import { getDisplayBrand as getDisplayBrandWith } from '../display-brand';
 import { isGenericCosmeticTerm, isNonCosmeticSearchQuery } from './query-check';
 import { ENGLISH_BARE } from '../analyzer/kind-only-name';
+import { hasCredibleList } from '../analyzer/ingredient-match';
 
 /** 候補が実在の化粧品か（架空・検索語だけの候補を出さない）と、表示するブランド名 */
 
@@ -101,5 +102,5 @@ function isEnglishCosmeticName(text: string): boolean {
 
 /** 全成分が確認済みのデータ源（Open Beauty Facts・出典ページ等）か、保存済みのお店の説明（Yahoo!）から来た候補か */
 export function hasVerifiedIngredientList(p: Product): boolean {
-  return isStoredSource(p) && p.ingredients.length > 0;
+  return isStoredSource(p) && hasCredibleList(p);
 }

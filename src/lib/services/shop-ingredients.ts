@@ -50,7 +50,13 @@ const STOP_WORDS =
 /** 成分名に出てこない語は、空白のあとなら（「…トコフェロール メーカー ファンケル」）見出しがなくても終わりとみなす */
 const STRONG_STOP_AFTER_SPACE = '(?:メーカー|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|原産国|生産国)';
 /** 成分名に決して出てこない語は、どこにあっても終わり（「…その他の成分」注意事項肌に…」） */
-const STRONG_STOP_ANYWHERE = '(?:注意事項|ご?使用上の(?:ご)?注意|広告文責|お問い?合わせ|〒)';
+const STRONG_STOP_ANYWHERE = '(?:注意事項|ご?使用上の(?:ご)?注意|広告文責|お問い?合わせ|〒|備考)';
+/**
+ * 使っていない成分の注（「※鉱物油、石油系界面活性剤、香料、…不使用」）。語の頭の「※」から、短い間に「不使用」などが続くもの。
+ * 成分名に付けた有効成分の印（「トラネキサム酸※、水」）は語の頭ではないので当たらない。印の説明（「※印は有効成分」）も当たらない
+ * （docs/plans/ingredient-list-trust.md「Step 3」）
+ */
+const FREE_FROM_NOTE = /(?<=^|[\s、。:：】])※(?!\s*(?:印|マーク))(?:(?!有効成分)[^※\n]){1,80}?(?:不使用|無添加|フリー|使用して(?:い|お)りません)/;
 const STOP_HEADING = new RegExp(
   `(?:^|\\n|【|■|◆|●|◇|□|▼|≪|《|\\[)\\s*${STOP_WORDS}|\\s${STOP_WORDS}\\s*[:：】]|\\s${STRONG_STOP_AFTER_SPACE}|${STRONG_STOP_ANYWHERE}`
 );
@@ -120,8 +126,11 @@ export function cutIngredientBlock(caption: string): string | null {
     .replace(/^成分\s*[:：】]?\s*/, '');
   // 色・種類ごとの一覧（「【ホワイト】水、… 【ピンク】水、…」）は、どれがこの商品か分からない
   if (/^[\s/／]*【[^】]{1,15}】/.test(block)) return null;
+  const freeFrom = FREE_FROM_NOTE.exec(block);
+  if (freeFrom) block = block.slice(0, freeFrom.index);
   const stop = STOP_HEADING.exec(block);
   if (stop) block = block.slice(0, stop.index);
+  else if (freeFrom) return block.trim() || null;
   // 次の見出しが無いまま、長い説明の終わりに着いた一覧は、途中で切れているかもしれない
   else if (fullLength >= CAPTION_MAY_BE_CUT_AT) return null;
   return block.trim() || null;

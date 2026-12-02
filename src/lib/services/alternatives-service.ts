@@ -32,6 +32,7 @@ import { isGeminiConfigured } from './gemini-client';
 import { isSameProduct, ProductIdentity, registeredMatcher } from '../search/product-identity';
 import { buildBrandIndex, SEED_INDEX, textHasBrand } from './brand-suggest';
 import { COSMETICS_DATABASE } from '../data/cosmetics-db';
+import { isKnownBrand } from '../display-brand';
 
 /**
  * 原因成分を含まない代わりの商品探し（T3）。手順: docs/plans/gemini-role-redesign.md「Phases 3 and 4」
@@ -496,6 +497,7 @@ export async function findAlternatives(req: AlternativeRequest, limit = DEFAULT_
         (p) =>
           !excluded.has(p.id) &&
           hasVerifiedIngredients(p) &&
+          isKnownBrand(p.brand) &&
           p.ingredientSource !== 'user_label' &&
           (!req.category || fitsKind(p, req.category, req.subKind)) &&
           !isRegistered(p)

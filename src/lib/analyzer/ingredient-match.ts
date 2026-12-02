@@ -191,7 +191,54 @@ function matchKnownIngredient(rawName: string): KnownIngredient | undefined {
   }
 
   // 3. 部分一致（短すぎる略語は除外）。辞書の順で最初に一致した成分
-  return entries.find(({ item, aliases }) => containsKnownName(item, aliases, norm))?.item;
+  const contained = entries.find(({ item, aliases }) => containsKnownName(item, aliases, norm))?.item;
+  if (contained) return contained;
+
+  // 4. 1文字多い・少ないだけの、読み取りの写し間違い（「グリチルリチリン酸ジカリウム」）
+  return nearKnownIngredient(norm, knownNameIndex().byName);
+}
+
+/** 写し間違いとして比べる名前の長さの下限（短い名前は1文字違いの別の成分が多い） */
+const MIN_NEAR_NAME_LENGTH = 8;
+/** 名前の頭と終わりのこの文字数の中の違いは比べない（「ジ」「トリ」の付く別の成分、「〜ル」「〜ン」で終わる別の成分） */
+const NEAR_NAME_EDGE = 2;
+
+/**
+ * 成分DBの名前と、1文字多い・少ないだけ違う名前なら、その成分（docs/plans/ingredient-list-trust.md「Step 4」）。
+ * 置き換えは比べない（「ポリソルベート60」と「80」、「グリセリル」と「グリセリン」は別の成分）。数字・英字を含む名前、
+ * 名前の頭と終わりの違い、2つ以上の成分に近い名前も使わない。照合の結果は名前ごとに覚えるので、1つの名前で1回だけ
+ */
+function nearKnownIngredient(norm: string, byName: Map<string, KnownIngredient>): KnownIngredient | undefined {
+  if (norm.length < MIN_NEAR_NAME_LENGTH || norm.length > MAX_NEAR_NAME_LENGTH || /[0-9a-z]/.test(norm)) return undefined;
+  let found: KnownIngredient | undefined;
+  for (const [name, item] of nearNameCandidates(byName)) {
+    if (Math.abs(name.length - norm.length) !== 1) continue;
+    const [longer, shorter] = name.length > norm.length ? [name, norm] : [norm, name];
+    if (!differsByOneInside(longer, shorter)) continue;
+    if (found && found !== item) return undefined;
+    found = item;
+  }
+  return found;
+}
+
+/** これより長い名前は比べない（成分DBの最も長い名前は55文字。長い文字列で名前の一覧を回さない） */
+const MAX_NEAR_NAME_LENGTH = 60;
+/** 写し間違いと比べる成分DBの名前（数字・英字の無い名前）。名前の一覧ごとに1回だけ作る */
+const nearNames = new WeakMap<Map<string, KnownIngredient>, [string, KnownIngredient][]>();
+function nearNameCandidates(byName: Map<string, KnownIngredient>): [string, KnownIngredient][] {
+  let list = nearNames.get(byName);
+  if (!list) {
+    list = [...byName].filter(([name]) => name.length >= MIN_NEAR_NAME_LENGTH - 1 && !/[0-9a-z]/.test(name));
+    nearNames.set(byName, list);
+  }
+  return list;
+}
+
+/** longer から、頭と終わりの NEAR_NAME_EDGE 文字より内側の1文字を除くと shorter になるか */
+function differsByOneInside(longer: string, shorter: string): boolean {
+  let i = 0;
+  while (i < shorter.length && longer[i] === shorter[i]) i++;
+  return i >= NEAR_NAME_EDGE && i < longer.length - NEAR_NAME_EDGE && longer.slice(i + 1) === shorter.slice(i);
 }
 
 /**
@@ -199,6 +246,26 @@ function matchKnownIngredient(rawName: string): KnownIngredient | undefined {
  */
 export function isPlaceholderIngredient(raw: string): boolean {
   return /成分情報は|取得できませんでした/.test(raw);
+}
+
+/** これより少ない成分の一覧は、どれも成分DBで分かる成分か水のときだけ全成分とみなす */
+const MIN_CREDIBLE_ITEMS = 3;
+/** 水（成分DBには無いが、いちばん多い基剤。「水、グリセリン」の2成分の製品もある） */
+const WATER = /^(?:水|精製水|純水|water|aqua)$/i;
+
+/**
+ * 何が入っていて何が入っていないかを示せる成分の一覧か（docs/plans/ingredient-list-trust.md「Step 1」）。
+ * 3成分以上か、どれも成分DBで分かる成分か水（「白色ワセリン」だけの製品、「水、グリセリン」）。Open Beauty Facts の「rice」だけのような一覧は
+ * 全成分とみなさない。医薬部外品は有効成分も数える
+ */
+export function hasCredibleList(product: Pick<Product, 'ingredients' | 'activeIngredientsJa'>): boolean {
+  // KV の値は形を確かめずに読むので、文字列でない項目があれば全成分とみなさない（1つの壊れた値で答え全体を止めない）
+  const items: unknown[] = [...(product.activeIngredientsJa ?? []), ...(product.ingredients ?? [])];
+  if (items.length === 0 || items.some((i) => typeof i !== 'string' || isPlaceholderIngredient(i))) return false;
+  return (
+    items.length >= MIN_CREDIBLE_ITEMS ||
+    (items as string[]).every((i) => WATER.test(i.trim()) || findMatchingKnownIngredient(i) !== undefined)
+  );
 }
 
 /**

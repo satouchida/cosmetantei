@@ -286,6 +286,7 @@ function emptyCounts(): ShopSearchCounts {
 const GATE_DROP: Record<Exclude<AlternativeGateReason, 'ok'>, ShopDropReason> = {
   kind: 'otherKind',
   unverified: 'noList',
+  noBrand: 'excluded',
   userLabel: 'noList',
   standard: 'standard',
   suspect: 'suspect',

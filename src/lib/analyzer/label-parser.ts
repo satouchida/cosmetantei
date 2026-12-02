@@ -19,7 +19,7 @@ export const LABEL_FORMAT = 2;
 /**
  * 読み込まずに取り直す保存済みの製品か（元の文字列が無く直せないため）:
  * - 古い方式で分けた Open Beauty Facts の成分表示（Web ページ由来の製品は Gemini が1成分ずつ返していたため対象外）
- * - 出典を問わず、今の読み取りとは違う分け方の跡がある成分表示（hasBrokenLabel）
+ * - 出典を問わず、今の読み取りとは違う分け方の跡がある成分表示・使っていない成分の注が入った成分表示（hasBrokenLabel）
  */
 export function hasStaleLabel(p: Product): boolean {
   return (p.ingredientSource === 'open_beauty_facts' && p.labelFormat !== LABEL_FORMAT) || hasBrokenLabel(p);
@@ -49,9 +49,18 @@ function hasBrokenLabel(p: Product): boolean {
         (item, i) =>
           typeof item === 'string' &&
           ((item.includes('成分') && LEFTOVER_HEADING.test(item)) ||
-            (LOCANT_SO_FAR.test(item) && typeof items[i + 1] === 'string' && LOCANT_AHEAD.test(items[i + 1])))
+            (LOCANT_SO_FAR.test(item) && typeof items[i + 1] === 'string' && LOCANT_AHEAD.test(items[i + 1])) ||
+            item.includes('備考') ||
+            (item.startsWith('※') && startsFreeFromNote(items, i)))
       )
   );
+}
+
+/** 使っていない成分の注が残った項目の続き（「※鉱物油」「香料」「着色料不使用」。docs/plans/ingredient-list-trust.md「Step 5」） */
+const FREE_FROM_END = /(?:不使用|無添加|フリー)$/;
+/** 「※」で始まる項目の後、3項目以内に「不使用」などで終わる項目があるか */
+function startsFreeFromNote(items: unknown[], start: number): boolean {
+  return items.slice(start, start + 4).some((item) => typeof item === 'string' && FREE_FROM_END.test(item.trim()));
 }
 
 /** 製品データの上限。サーバーが作った製品が、ブラウザから送り返されたときの検証（validation.ts）を通るようにそろえる */

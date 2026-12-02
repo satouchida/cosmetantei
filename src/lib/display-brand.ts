@@ -11,7 +11,7 @@ import type { Product } from './types';
  * - isGenericTerm はサーバー側で Gemini 判定キャッシュを参照するために差し込む
  */
 /** brand 欄にブランド名がある（空・「ブランド未登録」「ブランド未記載」でない） */
-function isKnownBrand(brand: string | undefined): brand is string {
+export function isKnownBrand(brand: string | undefined): brand is string {
   return !!brand && brand !== 'ブランド未登録' && brand !== 'ブランド未記載';
 }
 

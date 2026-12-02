@@ -14361,7 +14361,8 @@ test('227. Avoiding a word the app doesn\'t know (「シリコン」), Gemini ju
   setGatewayEnv();
   try {
     await withCloudflareEnv({ APP_CACHE }, async () => {
-      const toner = (ingredients: string[]) => verifiedProduct({ category: 'toner', ingredients: ['水', ...ingredients] });
+      // 全成分は3成分以上（docs/plans/ingredient-list-trust.md）。足す成分は下で「当たらない」と判定される名前
+      const toner = (ingredients: string[]) => verifiedProduct({ category: 'toner', ingredients: ['水', 'ヒドロキシエチルセルロース', ...ingredients] });
       const gate = alternativeGateReason([], ['シリコン']);
       // 判定が無いうちは、確かめられないので通さない
       assert.strictEqual(gate(toner([plain]), { category: 'toner' }), 'suspect');
@@ -14418,11 +14419,11 @@ test('227. Avoiding a word the app doesn\'t know (「シリコン」), Gemini ju
 
       // 医薬部外品の有効成分も聞く（確認は有効成分も見る）
       const activeName = `グリチルリチン酸2K${u}`;
-      const quasi = verifiedProduct({ id: `obf_t227_quasi_${u}`, category: 'toner', name: `テスト227 薬用化粧水${u}`, ingredients: ['水', `ベタイン${u}q`], isQuasiDrug: true, activeIngredientsJa: [activeName] });
+      const quasi = verifiedProduct({ id: `obf_t227_quasi_${u}`, category: 'toner', name: `テスト227 薬用化粧水${u}`, ingredients: ['水', 'BG', `ベタイン${u}q`], isQuasiDrug: true, activeIngredientsJa: [activeName] });
 
       // 代わりの商品探し：保存済みの候補の名前を確かめる前に聞き、シリコンに当たる成分の製品は出さない
-      const clean = verifiedProduct({ id: `obf_t227_clean_${u}`, category: 'toner', name: `テスト227 化粧水A${u}`, ingredients: ['水', `グリセリン${u}`] });
-      const silicone = verifiedProduct({ id: `obf_t227_sil_${u}`, category: 'toner', name: `テスト227 化粧水B${u}`, ingredients: ['水', `アモジメチコン${u}`] });
+      const clean = verifiedProduct({ id: `obf_t227_clean_${u}`, category: 'toner', name: `テスト227 化粧水A${u}`, ingredients: ['水', 'BG', `グリセリン${u}`] });
+      const silicone = verifiedProduct({ id: `obf_t227_sil_${u}`, category: 'toner', name: `テスト227 化粧水B${u}`, ingredients: ['水', 'BG', `アモジメチコン${u}`] });
       probability[`アモジメチコン${u}`] = 0.9;
       addProductToDynamicCache(clean);
       addProductToDynamicCache(silicone);
@@ -14525,11 +14526,11 @@ test('229. A verdict book that cannot be read is not overwritten (the answers ar
   setGatewayEnv();
   try {
     await withCloudflareEnv({ APP_CACHE: broken }, async () => {
-      await avoidedWordJudge([`テスト語${u}`])([`ベタイン${u}`]);
+      await avoidedWordJudge([`テスト語${u}`])([`ベタイン${u}`, `グリセリン${u}`, `トレハロース${u}`]);
     });
     assert.strictEqual(calls, 1);
     assert.deepStrictEqual(puts, [], 'Not written over a book it could not read');
-    assert.strictEqual(alternativeGateReason([], [`テスト語${u}`])(verifiedProduct({ ingredients: [`ベタイン${u}`] }), { category: 'cream' }), 'ok');
+    assert.strictEqual(alternativeGateReason([], [`テスト語${u}`])(verifiedProduct({ ingredients: [`ベタイン${u}`, `グリセリン${u}`, `トレハロース${u}`] }), { category: 'cream' }), 'ok');
 
     // 250 の名前は 100 件ずつ3回聞くが、帳面を書くのは1回
     await withCloudflareEnv({ APP_CACHE: working }, async () => {
@@ -14670,8 +14671,8 @@ test('232. A kind the app doesn\'t know matches saved products under other names
   const { alternativeRequestFromText, findAlternatives } = await import('../src/lib/services/alternatives-service');
   const u = `${process.pid}${Date.now()}`;
   const primer = verifiedProduct({ id: `obf_t232_primer_${u}`, category: 'other', name: `テスト232 スムースプライマー${u}`, ingredients: ['水', `グリセリン${u}`, `流動イソパラフィン${u}`] });
-  const base = verifiedProduct({ id: `obf_t232_base_${u}`, category: 'other', name: `テスト232 化粧下地${u}`, ingredients: ['水', `ベタイン${u}`] });
-  const toner = verifiedProduct({ id: `obf_t232_toner_${u}`, category: 'toner', name: `テスト232 化粧水${u}`, ingredients: ['水', `トレハロース${u}`] });
+  const base = verifiedProduct({ id: `obf_t232_base_${u}`, category: 'other', name: `テスト232 化粧下地${u}`, ingredients: ['水', 'BG', `ベタイン${u}`] });
+  const toner = verifiedProduct({ id: `obf_t232_toner_${u}`, category: 'toner', name: `テスト232 化粧水${u}`, ingredients: ['水', 'BG', `トレハロース${u}`] });
   for (const p of [primer, base, toner]) addProductToDynamicCache(p);
   const kindOrder: string[] = [];
   const originalFetch = globalThis.fetch;
@@ -14706,9 +14707,9 @@ test('233. With more than 300 saved candidates, products named with the kind wor
   const u = `${process.pid}${Date.now()}`;
   // 名前の順で「化粧下地」より先に並ぶ製品（カタカナは漢字より先）を 320 件
   const fillers = Array.from({ length: 320 }, (_, i) =>
-    verifiedProduct({ id: `obf_t233_f${i}_${u}`, category: 'other', name: `テスト233 アイテム${String(i).padStart(3, '0')}${u}`, ingredients: ['水', `ベタイン${u}`] })
+    verifiedProduct({ id: `obf_t233_f${i}_${u}`, category: 'other', name: `テスト233 アイテム${String(i).padStart(3, '0')}${u}`, ingredients: ['水', 'BG', `ベタイン${u}`] })
   );
-  const base = verifiedProduct({ id: `obf_t233_base_${u}`, category: 'other', name: `テスト233 化粧下地${u}`, ingredients: ['水', `ベタイン${u}`] });
+  const base = verifiedProduct({ id: `obf_t233_base_${u}`, category: 'other', name: `テスト233 化粧下地${u}`, ingredients: ['水', 'BG', `ベタイン${u}`] });
   for (const p of [...fillers, base]) addProductToDynamicCache(p);
   const ours = new Set([...fillers, base].map((p) => p.id));
   const originalFetch = globalThis.fetch;
@@ -15411,4 +15412,55 @@ test('252. A brand field 「maker / to/one」 keeps to/one whole when it is spli
   assert.strictEqual(getDisplayBrand('ABC/one', '乳液'), 'ABC/one');
   const p = (id: string, brand: string, name: string) => ({ id, brand, name, ingredients: [] as string[] });
   assert.ok(!isSameProduct(p('a', 'マッシュビューティーラボ / to/one', 'ペタル エッセンス グロス'), p('b', 'ONE BY KOSE', 'ペタル エッセンス グロス')));
+});
+
+test('253. Only a list that can show what is in the product counts as checked (live 2026-12-02, day 3): a one-word Open Beauty Facts list (「rice」) and a product without a brand are not alternatives; a 楽天 list stops at 「備考」 and a 「※… 不使用」 note; a name one character off a known ingredient (「グリチルリチリン酸ジカリウム」) is that ingredient; saved lists with these notes are read again', async () => {
+  const { hasCredibleList, findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { alternativeGateReason } = await import('../src/lib/analyzer/alternative-gate');
+  const { hasVerifiedIngredientList } = await import('../src/lib/services/product-filter');
+  const { cutIngredientBlock } = await import('../src/lib/services/shop-ingredients');
+  const { hasStaleLabel } = await import('../src/lib/analyzer/label-parser');
+  const base = { country: 'JP', category: 'toner', ingredientSource: 'open_beauty_facts' } as const;
+
+  // Step 1：「rice」だけの一覧は全成分ではない。分かる成分だけの短い一覧と、3成分以上の一覧は全成分
+  const hatomugi = { ...base, id: 'obf_4903335693601', brand: 'ブランド未登録', name: 'Hatomugi', ingredients: ['rice'] } as Product;
+  assert.strictEqual(hasCredibleList(hatomugi), false);
+  assert.strictEqual(hasCredibleList({ ingredients: ['白色ワセリン'] }), true);
+  assert.strictEqual(hasCredibleList({ ingredients: ['水', 'グリセリン'] }), true, 'water counts as known');
+  assert.strictEqual(hasCredibleList({ ingredients: ['水', 'rice'] }), false);
+  // 形の壊れた保存した値は、全成分とみなさない（例外にしない）
+  assert.strictEqual(hasCredibleList({ ingredients: ['水', 1 as unknown as string] }), false);
+  assert.strictEqual(hasCredibleList({ ingredients: ['水', 'ハトムギエキス', 'コメヌカ発酵液'] }), true);
+  assert.strictEqual(hasVerifiedIngredientList(hatomugi), false);
+  const gate = alternativeGateReason([]);
+  assert.strictEqual(gate(hatomugi), 'unverified');
+
+  // Step 2：ブランドの分からない保存した製品は代わりの商品にしない
+  const list = ['水', 'グリセリン', 'BG', 'ヒアルロン酸Na', 'フェノキシエタノール'];
+  const noBrand = { ...base, id: 'obf_nobrand', brand: 'ブランド未登録', name: 'ハトムギ化粧水', ingredients: list } as Product;
+  assert.strictEqual(gate(noBrand), 'noBrand');
+  assert.strictEqual(gate({ ...noBrand, brand: 'ナチュリエ' }), 'ok');
+
+  // Step 3：楽天の説明は「備考」と、使っていない成分の注の前まで。有効成分の印の説明は残す
+  const amino = '全成分：水、コメ発酵液(FRS)、BG、スクワラン、グリセリン、トコフェロール、カルボマー、水酸化K、エタノール 備考 ※鉱物油、石油系界面活性剤、香料、着色料不使用';
+  const block = cutIngredientBlock(amino)!;
+  assert.ok(block.endsWith('エタノール'), block);
+  assert.ok(!/鉱物油|石油系|香料/.test(block), block);
+  assert.strictEqual(cutIngredientBlock('全成分：水、BG、グリセリン ※鉱物油、パラベン、着色料不使用 内容量：50ml'), '水、BG、グリセリン');
+  assert.ok(cutIngredientBlock('全成分：トラネキサム酸※、水、BG、グリセリン ※印は有効成分 パラベンフリー')!.includes('※印は有効成分'));
+
+  // Step 4：1文字多い写し間違いは、その成分。置き換え・名前の頭の違い・2文字の違いは別の名前のまま
+  assert.strictEqual(findMatchingKnownIngredient('グリチルリチリン酸ジカリウム')?.id, 'dipotassium_glycyrrhizate');
+  assert.strictEqual(findMatchingKnownIngredient('グリチルリチソ酸ジカリウム'), undefined, 'a replaced character');
+  assert.strictEqual(findMatchingKnownIngredient('リチルリチン酸ジカリウム'), undefined, 'a character missing at the head');
+  assert.strictEqual(findMatchingKnownIngredient('グリチルリチリリン酸ジカリウム'), undefined, 'two characters');
+  // 写し間違いの名前を避けると、正しく書いた製品も外れる
+  const typoGate = alternativeGateReason([{ nameJa: 'グリチルリチリン酸ジカリウム' }]);
+  assert.strictEqual(typoGate({ ...noBrand, brand: 'ミノン', ingredients: [...list, 'グリチルリチン酸2K'] }), 'suspect');
+
+  // Step 5：注が残った保存した一覧は読み直す（正しい印の一覧は残す）
+  const saved = (ingredients: string[]) => ({ ...base, ingredientSource: 'web_page', id: 'w', brand: 'b', name: 'n', ingredients }) as Product;
+  assert.strictEqual(hasStaleLabel(saved(['水', 'エタノール 備考 ※鉱物油', '石油系界面活性剤', '香料'])), true);
+  assert.strictEqual(hasStaleLabel(saved(['水', 'BG', '※鉱物油', 'パラベン', '着色料不使用'])), true);
+  assert.strictEqual(hasStaleLabel(saved(['トラネキサム酸※', '水', 'BG'])), false);
 });
