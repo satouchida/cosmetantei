@@ -9035,7 +9035,7 @@ test('146. A chat product lookup answers only with products named like the query
   // お店の商品名の飾りは外して比べる
   const listing = { ...liquid, id: 'shop_yahoo_t146', name: 'マキアージュ【公式】ドラマティックエッセンスリキッド 送料無料', ingredientSource: 'shop_listing' as Product['ingredientSource'] };
   assert.ok(namesSearchedProduct(listing, 'マキアージュドラマティックエッセンスリキッド'));
-  assert.match(readFileSync('src/lib/services/live-cosmetics-service.ts', 'utf8'), /strict \? valid\.filter\(\(p\) => namesSearchedProduct\(p, clean\)\) : valid/);
+  assert.match(readFileSync('src/lib/services/live-cosmetics-service.ts', 'utf8'), /strict \? withoutOtherBrands\(valid\.filter\(\(p\) => namesSearchedProduct\(p, clean\)\), clean\) : valid/);
 
   // LIPS と @cosme SHOPPING は信頼するサイト（オーナーの判断 2026-11-03）。cosmetic-info.jp は信頼しないまま
   const { isTrustedSource } = await import('../src/lib/data/trusted-sites');
@@ -15089,4 +15089,45 @@ test('242. A product named only by its kind (キュレルの「ローション�
   // 名前のある製品は、今までどおり文の中の名前で見つかる（「キュレルの泡洗顔料を調べて」）
   const foam = p('foam', 'キュレル', '潤浸保湿 泡洗顔料', 'cleanser');
   assert.ok(matchesProductWords(foam, '潤浸保湿 泡洗顔料を調べて'));
+});
+
+test('243. A search that names a listed brand does not answer with another brand\'s product whose name is in the search words: 「dプログラム モイストケア ローション EX」 drops ビューティフルスキン 「モイストケアローション」 but keeps the maker-named copy (資生堂インターナショナル); a search with no brand is unchanged (live 2026-12-01)', async () => {
+  const { rankProducts, withoutOtherBrands, queryListedBrands } = await import('../src/lib/search/product-match');
+  const p = (id: string, brand: string, name: string) => ({ id, brand, name, category: 'toner', ingredients: ['水'] }) as Product;
+  const dp = p('dp', 'dプログラム', 'ｄ プログラム モイストケア ローション ＥＸ');
+  const shiseido = p('shiseido', '資生堂インターナショナル', 'モイストケア ローション ＥＸ');
+  const bs = p('bs', 'ビューティフルスキン', 'モイストケアローション');
+  const kao = p('kao', '花王', 'キュレル 潤浸保湿 化粧水 III');
+  const curel = p('curel', 'キュレル', '潤浸保湿 化粧水 II');
+  const minon = p('minon', 'ミノン', '潤浸保湿 化粧水');
+  const ids = (products: Product[], q: string) => rankProducts(products, q).map((x) => x.id);
+  const ex = 'dプログラム モイストケア ローション EX';
+  assert.deepStrictEqual(queryListedBrands(ex), ['dプログラム']);
+  assert.deepStrictEqual(ids([dp, shiseido, bs], ex), ['dp', 'shiseido']);
+  assert.deepStrictEqual(withoutOtherBrands([dp, shiseido, bs], ex).map((x) => x.id), ['dp', 'shiseido']);
+  // ブランドを書いていない検索語は今までどおり
+  assert.deepStrictEqual(ids([dp, shiseido, bs], 'モイストケアローション').sort(), ['bs', 'dp', 'shiseido']);
+  // 名前にブランドがある製品・会社名の brand 欄の製品は、そのブランドの製品として残す
+  assert.deepStrictEqual(ids([kao], 'キュレル 潤浸保湿 化粧水'), ['kao']);
+  assert.deepStrictEqual(ids([curel, kao], 'キュレル 潤浸保湿 化粧水').sort(), ['curel', 'kao']);
+  // 会社名の brand 欄でも、製品名にブランドがあればそのブランドの製品として数える（ほかのブランドの同じ名前の製品は除く）
+  const sameName = p('same', 'ビューティフルスキン', '潤浸保湿 化粧水');
+  assert.deepStrictEqual(ids([kao, sameName], 'キュレル 潤浸保湿 化粧水'), ['kao']);
+  // ほかの一覧のブランドの製品は除く（名前が検索語に合っていても）
+  assert.deepStrictEqual(withoutOtherBrands([curel, minon], 'キュレル 潤浸保湿 化粧水').map((x) => x.id), ['curel']);
+  // 書いたブランドの製品が1つも無ければ、何も除かない（近い候補の扱いは今までどおり）
+  assert.deepStrictEqual(ids([bs], ex), ['bs']);
+  // code-improver review：会社名を書いた検索語では除かない（「資生堂 …」に dプログラム）。会社名の短いキーは前方一致だけでは会社名にしない
+  const shiseidoBrand = p('sh', '資生堂', 'モイストケア ローション');
+  assert.deepStrictEqual(withoutOtherBrands([shiseidoBrand, dp, bs], '資生堂 モイストケア ローション').map((x) => x.id), ['sh', 'dp', 'bs']);
+  const kaoru = p('kaoru', 'kaoru beauty', 'モイストケア ローション EX');
+  assert.deepStrictEqual(withoutOtherBrands([dp, kaoru], ex).map((x) => x.id), ['dp'], 'kaoru is not the maker Kao');
+  const kaoCorp = p('kaocorp', 'Kao Corporation', 'モイストケア ローション EX');
+  assert.deepStrictEqual(withoutOtherBrands([dp, kaoCorp], ex).map((x) => x.id), ['dp', 'kaocorp'], 'Kao Corporation is the maker');
+  // ブランドで絞った一覧（残りの語がほかのブランドで始まっても）は除かない
+  const dpCollab = p('dpa', 'dプログラム', 'ミノン ローション EX');
+  const dpPlain = p('dpb', 'dプログラム', 'ローション EX');
+  assert.deepStrictEqual(rankProducts([dpCollab, dpPlain], 'ミノン ローション EX', undefined, { brandScoped: true }).map((x) => x.id).sort(), ['dpa', 'dpb']);
+  // 空白の無い文の中のブランドは読まない（今までどおり）
+  assert.deepStrictEqual(queryListedBrands('dプログラムのモイストケアローションを調べて'), []);
 });

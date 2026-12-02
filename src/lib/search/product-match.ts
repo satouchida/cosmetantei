@@ -119,16 +119,83 @@ export function listedBrandSpellings(brandField: string): string[] {
   return keys.flatMap((k) => spellings.get(k) ?? []);
 }
 
-/** 検索語の語。一覧のブランドの書き方（続く語を含む）はブランドの照合キーにする（「Maybelline」→ メイベリン） */
-function brandedTokens(query: string): string[] {
+/**
+ * 検索語の語と、そのうち一覧のブランドの照合キー。一覧のブランドの書き方（続く語を含む）はブランドの照合キーにする
+ * （「Maybelline」→ メイベリン）。ブランドは空白で区切った語の頭だけ（「dプログラムのローション」の中は探さない）
+ */
+function readQueryWords(query: string): { tokens: string[]; brands: string[] } {
   const words = query.normalize('NFKC').split(/\s+/).filter(Boolean);
-  const out: string[] = [];
+  const tokens: string[] = [];
+  const brands: string[] = [];
   for (let i = 0; i < words.length; ) {
     const hit = leadingBrand(words.slice(i), true);
-    out.push(hit ? hit[0] : searchKey(words[i]));
+    tokens.push(hit ? hit[0] : searchKey(words[i]));
+    if (hit) brands.push(hit[0]);
     i += hit ? hit[1] : 1;
   }
-  return out.filter(Boolean);
+  return { tokens: tokens.filter(Boolean), brands };
+}
+
+/** 検索語の語。一覧のブランドの書き方はブランドの照合キーにする */
+function brandedTokens(query: string): string[] {
+  return readQueryWords(query).tokens;
+}
+
+/** 検索語が書いている一覧のブランド（照合キー） */
+export function queryListedBrands(query: string): string[] {
+  return readQueryWords(query).brands;
+}
+
+/** 会社名でもあるブランド（maker）の書き方のキーと、名前のキー。brand 欄・検索語が会社名なら、どのブランドの製品かは分からない */
+let makers: { spellings: string[]; names: Set<string> } | null = null;
+
+function makerKeys() {
+  makers ??= {
+    spellings: BRANDS_JP.filter((b) => b.maker)
+      .flatMap((b) => [b.name, b.kana, ...(b.aliases ?? [])])
+      .filter((s): s is string => !!s)
+      .map(searchKey)
+      .filter((k) => k.length >= 2),
+    names: new Set(BRANDS_JP.filter((b) => b.maker).map((b) => searchKey(b.name))),
+  };
+  return makers;
+}
+
+/** 会社名の後に付く語（「花王株式会社」「Kao Corporation」「資生堂インターナショナル」） */
+const COMPANY_TAIL = /^(?:株式会社|インターナショナル|ジャパン|コーポレーション|製薬|化粧品|corporation|corp|co|ltd|inc|japan|international)/;
+/** これより長い会社名のキーは、後に何が続いても会社名（「shiseido…」「ユニリーバ…」） */
+const LONG_MAKER_KEY = 5;
+
+/** brand 欄（照合キー）が会社名か。短いキー（「kao」「ロート」）は、そのものか会社名の語が続くときだけ（「kaoru」「ロートレック」ではない） */
+function isMakerKey(field: string): boolean {
+  return (
+    !!field &&
+    makerKeys().spellings.some((k) => {
+      if (!field.startsWith(k)) return false;
+      const rest = field.slice(k.length);
+      return rest === '' || k.length >= LONG_MAKER_KEY || COMPANY_TAIL.test(rest);
+    })
+  );
+}
+
+/**
+ * 検索語が一覧のブランドを書いていて、そのブランドの製品が合っていれば、ほかのブランドの製品を除く（「dプログラム モイストケア
+ * ローション EX」に、名前が検索語に含まれるビューティフルスキンの「モイストケアローション」を出さない。
+ * docs/plans/name-search-other-brand.md）。
+ * - そのブランドの製品：brand 欄がそのブランド、または製品名にそのブランドがある（花王の「キュレル 潤浸保湿 化粧水」）
+ * - brand 欄が会社名（花王・資生堂インターナショナル）の製品は、どのブランドか分からないので残す
+ * - ブランドを書いていない検索語、そのブランドの製品が1つも合っていないときは、何も除かない
+ */
+export function withoutOtherBrands<T extends Product>(products: T[], query: string): T[] {
+  const named = queryListedBrands(query);
+  // 会社名のブランドを書いた検索語は、その会社のどのブランドの製品も合う（「資生堂 …」に dプログラム）
+  if (named.length === 0 || named.some((b) => makerKeys().names.has(b))) return products;
+  const ofNamedBrand = (p: T) => {
+    const { name, brand, brands } = productKeys(p);
+    return named.includes(brand) || brands.some((b) => named.includes(b)) || named.some((b) => name.includes(b));
+  };
+  if (!products.some(ofNamedBrand)) return products;
+  return products.filter((p) => ofNamedBrand(p) || productKeys(p).maker);
 }
 
 /** 製品のブランドが検索語にあるか（一覧の別の書き方を含む。「Maybelline」で「メイベリン ニューヨーク」の製品） */
@@ -179,7 +246,7 @@ export function withNameAliases(p: Product): Product[] {
 /** 製品ごとの照合キー（入力のたびに作り直さない。製品が差し替わればオブジェクトが変わるので作り直す） */
 const productKeyCache = new WeakMap<
   Product,
-  { name: string; brand: string; full: string; brands: string[]; fulls: string[]; kindOnly: boolean }
+  { name: string; brand: string; full: string; brands: string[]; fulls: string[]; kindOnly: boolean; maker: boolean }
 >();
 
 function productKeys(p: Product) {
@@ -196,6 +263,7 @@ function productKeys(p: Product) {
       brands,
       fulls: [brand + name, ...brands.map((b) => b + name)],
       kindOnly: isKindOnlyName(p.name),
+      maker: isMakerKey(brand),
     };
     productKeyCache.set(p, keys);
   }
@@ -295,7 +363,9 @@ export function rankProducts(
   // ブランド名だけの一致は、ほかに合う製品が無いときだけ
   const matched = scored.some((s) => s.score > BRAND_ONLY + 10) ? scored.filter((s) => s.score > BRAND_ONLY + 10) : scored;
   // sort は安定なので、同じ点数なら元の順（新しく調べた製品が先）
-  return matched.sort((a, b) => b.score - a.score).map((s) => s.product);
+  const ranked = matched.sort((a, b) => b.score - a.score).map((s) => s.product);
+  // ブランドで絞った一覧は、全部が同じブランドの製品。ほかのブランドで除かない
+  return brandScoped ? ranked : withoutOtherBrands(ranked, query);
 }
 
 /**

@@ -7,7 +7,7 @@ import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
 import { runAfterResponse } from '../server/cloudflare';
 import { filterSearchResults } from './search-filter';
-import { onePerBarcode, queryNamesBrand, rankProducts, searchKey } from '../search/product-match';
+import { onePerBarcode, queryNamesBrand, rankProducts, searchKey, withoutOtherBrands } from '../search/product-match';
 import { isGreetingOrConsultation, isNonCosmeticSearchQuery } from './query-check';
 import { hasVerifiedIngredientList, isActualCosmeticProduct } from './product-filter';
 import { searchOpenBeautyFacts } from './open-beauty-facts';
@@ -223,7 +223,8 @@ function pickAnswers(
   // 商品名を調べたとき（チャット）は、検索語そのものに合う製品だけを答えにする。同じブランドの別の製品
   // （ブランド名だけの一致・Web で読んだ別の製品）は出さない（「…リキッド」を調べてルージュを出さない。2026-11-03 のログ）
   const strict = options.webResearch && clean && !isGreetingOrConsultation(clean);
-  const validProducts = (strict ? valid.filter((p) => namesSearchedProduct(p, clean)) : valid).slice(0, limit);
+  // 検索語が書いたブランドの製品が合っていれば、名前だけで合ったほかのブランドの製品は出さない（withoutOtherBrands）
+  const validProducts = (strict ? withoutOtherBrands(valid.filter((p) => namesSearchedProduct(p, clean)), clean) : valid).slice(0, limit);
 
   // 合う製品が無いとき：検索語にあるブランドの、全成分を確認した製品を近い候補にする（答えとしては出さない）
   const closeMatches =
