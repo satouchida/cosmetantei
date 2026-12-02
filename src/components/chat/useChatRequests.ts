@@ -13,6 +13,7 @@ import {
   pickReply,
   RETRY_LABEL,
   retryable,
+  searchAgainOf,
   STILL_WORKING_AFTER_MS,
   WAIT_MESSAGE,
 } from './chat-helpers';
@@ -173,6 +174,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
       (data) => ({
         ...pickReply(data, ['productSuggestions', 'singleAnalysis', 'differentialAnalysis', 'priceResult', 'quickReplies']),
         ...alternativesOf(data),
+        ...searchAgainOf(data),
       }),
       { loadingText: `調べています${LONG_WAIT_NOTE}...` }
     );

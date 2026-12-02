@@ -105,8 +105,17 @@ function uniq<T>(items: T[]): T[] {
   return Array.from(new Set(items));
 }
 
-/** 商品検索の結果（T6）。件数、全成分を確認できた件数、出典 */
-export function summarizeProductResults(products: Product[]): string {
+/** 返答の後も Web リサーチを続けているときのボタン（押すと同じ検索をもう一度送る。ブラウザで扱う） */
+export const SEARCH_AGAIN_LABEL = '🔄 全成分をもう一度確かめる';
+
+/** 返答の後も Web リサーチを続けているときの一文（docs/plans/first-reply-after-research.md） */
+export const RESEARCH_PENDING_NOTE = `全成分を調べています。少し待ってから「${SEARCH_AGAIN_LABEL}」を押すと、見つかった全成分を表示します。`;
+
+/**
+ * 商品検索の結果（T6）。件数、全成分を確認できた件数、出典。
+ * researchPending: 返答の後も全成分を調べている（パッケージを見るよう勧める代わりに、そう書く）
+ */
+export function summarizeProductResults(products: Product[], researchPending = false): string {
   const confirmed = products.filter(hasVerifiedIngredients);
   const sources = uniq(confirmed.map(sourceLabel).filter((s): s is string => !!s)).slice(0, 3);
 
@@ -120,7 +129,8 @@ export function summarizeProductResults(products: Product[]): string {
     `${products.length}件の商品が見つかりました。${status}${sources.length > 0 ? `（出典: ${sources.join('、')}）` : ''}。`,
     'カードを選ぶと敏感肌向けの成分チェックができます。肌荒れしたコスメ・使えるコスメとして登録すると、原因になりうる成分の候補を絞り込めます。',
   ];
-  if (confirmed.length < products.length) {
+  if (researchPending) parts.push(RESEARCH_PENDING_NOTE);
+  else if (confirmed.length < products.length) {
     parts.push('全成分を確認できなかった商品は、パッケージの全成分表示をご確認ください。');
   }
   return parts.join('\n\n');

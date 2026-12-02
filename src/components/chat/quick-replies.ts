@@ -20,6 +20,8 @@ export type QuickReplyAction =
   | { kind: 'research_analyzed' }
   /** 失敗した頼みごとを、同じ内容でもう一度送る */
   | { kind: 'retry' }
+  /** 返答の後も全成分を調べている商品の検索を、もう一度送る（吹き出しの searchAgain） */
+  | { kind: 'search_again' }
   /** 候補カードのボタンから選んでもらうよう案内する */
   | { kind: 'pick_from_cards' }
   /** 比較リストを空にする */
@@ -30,6 +32,12 @@ export type QuickReplyAction =
   | { kind: 'server' };
 
 const PROMPT_PRODUCT_NAME = '調べたい化粧品の名前（ブランド名＋商品名）を入力してください。';
+
+/**
+ * 返答の後も全成分を調べているときのボタン（サーバーの src/lib/services/chat-replies.ts と同じ文言。
+ * docs/plans/first-reply-after-research.md）
+ */
+export const SEARCH_AGAIN_LABEL = '🔄 全成分をもう一度確かめる';
 const PROMPT_BAD_PRODUCT =
   '肌荒れしたコスメの名前を入力してください。候補が表示されたら「肌荒れした」を選ぶと、比較リストに追加されます。';
 const PROMPT_SAFE_PRODUCT =
@@ -47,6 +55,7 @@ const ACTIONS: Readonly<Record<string, QuickReplyAction>> = {
   '💴 この商品の価格を調べる': { kind: 'price_analyzed' },
   '🔎 Webで成分を調べ直す': { kind: 'research_analyzed' },
   '🔁 もう一度送る': { kind: 'retry' },
+  [SEARCH_AGAIN_LABEL]: { kind: 'search_again' },
 
   '🚨 この中のアイテムで肌荒れした': { kind: 'pick_from_cards' },
   '✅ この中のアイテムは問題なく使えた': { kind: 'pick_from_cards' },

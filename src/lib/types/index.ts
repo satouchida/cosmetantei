@@ -287,6 +287,8 @@ export interface ChatMessage {
   safeAlternatives?: Product[];
   priceResult?: PriceResult;
   quickReplies?: string[];
+  /** 「🔄 全成分をもう一度確かめる」で送る検索（返答の後も全成分を調べている商品の検索。docs/plans/first-reply-after-research.md） */
+  searchAgain?: string;
   /** 失敗の吹き出し（返答と見分けがつく形で出す） */
   isError?: boolean;
 }

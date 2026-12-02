@@ -1356,8 +1356,9 @@ test('37. Chat gate: quick-reply labels match every button label in the app', as
   const path = await import('node:path');
   const { QUICK_REPLY_LABELS } = await import('../src/lib/services/chat-gate');
   const { CLIENT_HANDLED_LABELS, getQuickReplyAction } = await import('../src/components/chat/quick-replies');
-  // 下位の種類を選ぶボタンの文は subkind-choice.ts にある（返答のボタンとして出す。docs/plans/subkind-from-page.md）
-  const sources = [...CHAT_ROUTE_FILES, ...CHAT_CONTAINER_FILES, 'src/lib/services/subkind-choice.ts'].map((file) =>
+  // 下位の種類を選ぶボタンの文は subkind-choice.ts にある（返答のボタンとして出す。docs/plans/subkind-from-page.md）。
+  // 全成分をもう一度確かめるボタンの文は chat-replies.ts（docs/plans/first-reply-after-research.md）
+  const sources = [...CHAT_ROUTE_FILES, ...CHAT_CONTAINER_FILES, 'src/lib/services/subkind-choice.ts', 'src/lib/services/chat-replies.ts'].map((file) =>
     fs.readFileSync(path.join(process.cwd(), file), 'utf-8')
   );
   const found = new Set<string>();
@@ -10123,7 +10124,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
   }
 
   // 有料の調べもの・もう一度送るボタンは、同じ吹き出しでは1回だけ
-  assert.strictEqual(ONCE_PER_MESSAGE_LABELS.size, 3);
+  assert.strictEqual(ONCE_PER_MESSAGE_LABELS.size, 4);
   for (const label of ONCE_PER_MESSAGE_LABELS) {
     const calls = press(label, analyzed, { ...used, takeRetry: () => async () => undefined });
     assert.strictEqual(calls.length, 1, label);
@@ -15718,4 +15719,115 @@ test('258. A kind word in a name search matches a product of that kind only when
   assert.ok(matchesProductWords(P('k1', 'KATE', 'リップモンスター 口紅', 'lip'), 'KATE 口紅'));
   assert.ok(!matchesProductWords(P('k2', 'KATE', 'リップケア バーム', 'lip'), 'KATE 口紅'));
   assert.ok(!matchesProductWords(P('b1', 'ビオデルマ', 'サンシビオ 洗顔フォーム', 'cleanser'), 'ビオデルマ メイク落とし'));
+});
+
+test('259. The first reply for a new product shows what the research found: when the shops have only a listing without a list, the search waits for the web research up to a limit, puts the found product first and drops the listing; past the limit it replies with the listing, says the list is still being looked up and offers 「🔄 全成分をもう一度確かめる」, and a second search while the research runs doesn\'t pay again (live 2026-11-24, day 2 finding 6)', async () => {
+  const { searchCosmeticsLiveWithCloseMatches } = await import('../src/lib/services/live-cosmetics-service');
+  const { summarizeProductResults, RESEARCH_PENDING_NOTE, SEARCH_AGAIN_LABEL } = await import('../src/lib/services/chat-replies');
+  const { SEARCH_AGAIN_LABEL: CLIENT_LABEL, getQuickReplyAction } = await import('../src/components/chat/quick-replies');
+  const { resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { isShopListingProduct } = await import('../src/lib/product-source');
+  const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID'];
+  const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const pageFor = (q: string) => `https://www.shiseido.co.jp/ihada/t259/${encodeURIComponent(q)}/`;
+  const names = ['イハダ テスト259オイル', 'イハダ テスト259バーム'];
+  const { AI, searches } = fakeWebSearchAI((_provider, query) => names.filter((n) => query.includes(n)).map((n) => ({ url: pageFor(n) })));
+  const gemini = fakeGeminiPageReader(
+    names.map((n) => ({ sourceUrl: pageFor(n), brand: 'イハダ', name: n, category: 'cleanser', ingredients: ['ミネラルオイル', 'スクワラン', 'トコフェロール'], ingredientsFoundOnPage: true })),
+    names.map(pageFor)
+  );
+  let geminiDelayMs = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') {
+      // お店は、説明の全成分（確かめていない一覧）つきの商品を返す（どちらの検索にも、ブランドの2つの商品）
+      return Response.json({
+        items: names.map((name, i) => ({ itemName: `${name} 30ml【イハダ(IHADA)】`, itemCode: `t259:${i}`, itemUrl: `https://item.rakuten.co.jp/t259/${i}/`, availability: 1, itemCaption: 'メイクを落とします。<br>【全成分】<br>ミネラルオイル、エチルヘキサン酸セチル、スクワラン、オレイン酸ポリグリセリル-10、ジイソステアリン酸ポリグリセリル-10、水、BG、トコフェロール、フェノキシエタノール<br>【使用方法】適量を手に取り…' })),
+      });
+    }
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
+    if (geminiDelayMs) await sleep(geminiDelayMs);
+    return gemini.fetchFn(input as string, init as RequestInit);
+  }) as typeof fetch;
+  setGatewayEnv();
+  try {
+    process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+    process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+    process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+    resetSpendCap();
+    const search = (q: string, researchWaitMs?: number) =>
+      withCloudflareEnv({ AI }, () => searchCosmeticsLiveWithCloseMatches(q, 6, { webResearch: true, openBeautyFacts: false, researchWaitMs }));
+
+    // 時間内に調べ終わる：調べた製品が先頭、全成分の無いお店の候補は出さない
+    const quick = await search('イハダ テスト259オイル');
+    assert.strictEqual(quick.researchPending, false);
+    assert.strictEqual(quick.products[0]?.name, 'イハダ テスト259オイル', JSON.stringify(quick.products.map((p) => p.name)));
+    assert.ok(!quick.products.some((p) => isShopListingProduct(p)), 'The shop listing is dropped once the research found the product, as on a second search');
+    assert.strictEqual(searches.length, 1);
+
+    // 時間を過ぎる：お店の候補で返答し、調べものは続ける（もう一度は払わない）
+    geminiDelayMs = 300;
+    const slow = await search('イハダ テスト259バーム', 20);
+    assert.strictEqual(slow.researchPending, true);
+    assert.ok(slow.products.some((p) => isShopListingProduct(p)), 'The shop listing is the first reply');
+    assert.strictEqual(searches.length, 2);
+    // 調べている途中の2回目は、払わずに「調べています」
+    const meanwhile = await search('イハダ テスト259バーム', 20);
+    assert.strictEqual(meanwhile.researchPending, true);
+    assert.strictEqual(searches.length, 2, 'No second paid research while the first is running');
+    // 調べ終わった後は、保存した結果が出る（費用なし）
+    await sleep(800);
+    const after = await search('イハダ テスト259バーム', 20);
+    assert.strictEqual(after.researchPending, false);
+    assert.strictEqual(after.products[0]?.name, 'イハダ テスト259バーム', JSON.stringify(after.products.map((p) => p.name)));
+    assert.strictEqual(searches.length, 2);
+
+    // 調べても見つからなかった：終わった後の検索は「調べています」にならない（調べている間の印が消える）。もう一度は払わない
+    geminiDelayMs = 0;
+    const miss = await search('イハダ テスト259ミスト', 20);
+    assert.strictEqual(miss.researchPending, false);
+    // 見つからないときは、検索をもう1つの検索元でもう一度する（1回の調べもので2回）
+    const searchesAfterMiss = searches.length;
+    const missAgain = await search('イハダ テスト259ミスト', 20);
+    assert.strictEqual(missAgain.researchPending, false, 'The running marker is cleared after a research that found nothing');
+    assert.strictEqual(searches.length, searchesAfterMiss, 'The cached miss is used, not researched again');
+
+    // 返答の文とボタン（ブラウザの文言と同じで、ブラウザが同じ検索を送り直す）
+    const listing = slow.products.filter((p) => isShopListingProduct(p));
+    assert.ok(summarizeProductResults(listing, true).includes(RESEARCH_PENDING_NOTE));
+    assert.ok(!summarizeProductResults(listing, true).includes('パッケージの全成分表示'));
+    assert.ok(!summarizeProductResults(listing).includes(RESEARCH_PENDING_NOTE));
+    assert.strictEqual(CLIENT_LABEL, SEARCH_AGAIN_LABEL);
+    assert.deepStrictEqual(getQuickReplyAction(SEARCH_AGAIN_LABEL), { kind: 'search_again' });
+    const { dispatchQuickReply } = await import('../src/components/chat/quick-reply-dispatch');
+    const { searchAgainOf } = await import('../src/components/chat/chat-helpers');
+    const sent: string[] = [];
+    const handlers = { isBusy: () => false, isUsed: () => false, markUsed: () => {}, sendMessage: (text: string) => void sent.push(text), appendLocalExchange: (_l: string, reply: string) => void sent.push(`local:${reply}`) };
+    const message = { id: 'm259', role: 'assistant', content: '', timestamp: 0, ...searchAgainOf({ reply: 'x', searchAgain: 'イハダ テスト259バーム' }) } as Parameters<typeof dispatchQuickReply>[1];
+    dispatchQuickReply(SEARCH_AGAIN_LABEL, message, handlers as unknown as Parameters<typeof dispatchQuickReply>[2]);
+    dispatchQuickReply(SEARCH_AGAIN_LABEL, { ...message, searchAgain: undefined }, handlers as unknown as Parameters<typeof dispatchQuickReply>[2]);
+    assert.deepStrictEqual(sent, ['イハダ テスト259バーム', 'local:もう一度調べる商品名が見つかりませんでした。商品名を入力し直してください。']);
+    assert.deepStrictEqual(searchAgainOf({ reply: 'x', searchAgain: 42 }), {});
+
+    // 調べている間の印は始めた時刻。打ち切られて消えなかった印は、1分を過ぎたら調べていないとみなす
+    const { isResearchRunning } = await import('../src/lib/services/web-research');
+    const { cachePutJSON, hashedCacheKey } = await import('../src/lib/server/cache');
+    const markerKey = `${await hashedCacheKey('webfacts:v2', 'イハダ テスト259ジェル'.normalize('NFKC').toLowerCase())}:running`;
+    await cachePutJSON(markerKey, Date.now(), 120);
+    assert.strictEqual(await isResearchRunning('イハダ テスト259ジェル'), true);
+    await cachePutJSON(markerKey, Date.now() - 61_000, 120);
+    assert.strictEqual(await isResearchRunning('イハダ テスト259ジェル'), false, 'A marker left by a research that was cut off stops counting');
+    await cachePutJSON(markerKey, true, 120);
+    assert.strictEqual(await isResearchRunning('イハダ テスト259ジェル'), false, 'An old boolean marker is ignored');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetSpendCap();
+  }
 });

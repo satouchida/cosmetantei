@@ -1,6 +1,7 @@
 import { ChatMessage, Product } from '@/lib/types';
 import { ChatResponse } from '@/lib/client/chat-request';
 import { withoutEmoji } from '../ui/emoji';
+import { SEARCH_AGAIN_LABEL } from './quick-replies';
 import {
   decodeShareFragment,
   parseRoutine,
@@ -107,7 +108,7 @@ export const STILL_WORKING_AFTER_MS = 15_000;
 /** 失敗の吹き出しに付ける、同じ頼みごとをもう一度送るボタン */
 export const RETRY_LABEL = '🔁 もう一度送る';
 /** 一度押したら、同じ吹き出しでは調べ直さないボタン（有料の調べもの） */
-export const ONCE_PER_MESSAGE_LABELS = new Set(['🔎 Webで成分を調べ直す', '💴 この商品の価格を調べる', RETRY_LABEL]);
+export const ONCE_PER_MESSAGE_LABELS = new Set(['🔎 Webで成分を調べ直す', '💴 この商品の価格を調べる', RETRY_LABEL, SEARCH_AGAIN_LABEL]);
 
 /** 頼み直して結果が変わりうる失敗か（通信・時間切れ・中止は null、408、サーバーの問題） */
 export const retryable = (status: number | null): boolean => status === null || status === 408 || status >= 500;
@@ -126,6 +127,15 @@ export function pickReply(data: ChatResponse, keys: ReplyField[]): Partial<ChatM
   const out: Record<string, unknown> = {};
   for (const key of keys) if (data[key] !== undefined && data[key] !== null) out[key] = data[key];
   return out as Partial<ChatMessage>;
+}
+
+/** 送り直す検索の文の長さの上限（サーバーが受け付けるチャットの文の上限 MAX_MESSAGE_LENGTH と同じ。長すぎる値は使わない） */
+const MAX_SEARCH_AGAIN_LENGTH = 1000;
+
+/** 返答の、もう一度送る検索（返答の後も全成分を調べているとき。形の違う値は使わない） */
+export function searchAgainOf(data: ChatResponse): Partial<ChatMessage> {
+  const text = data.searchAgain;
+  return typeof text === 'string' && text.trim() && text.length <= MAX_SEARCH_AGAIN_LENGTH ? { searchAgain: text } : {};
 }
 
 /** 返答の、代わりの商品の印とクレジット（形の違う値は使わない） */

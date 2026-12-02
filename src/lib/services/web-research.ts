@@ -159,6 +159,15 @@ const hasAnyIngredients = (products: Product[]): boolean => products.some(isVeri
 
 /** 同じ検索語の調べ直し（retryEmpty）でキャッシュを使わないのは、この時間に1回まで（全員で数える） */
 const RETRY_COOLDOWN_SECONDS = 10 * 60;
+/**
+ * 調べている間の印の期限（調べものは長くても1分ほど。KV の期限の下限は60秒）。途中で止まっても、この後は印が消える
+ */
+const RUNNING_TTL_SECONDS = 120;
+/**
+ * これより前に始めた調べものは、もう動いていないとみなす（返答前に待つ20秒と、返答の後に続けられる約30秒（waitUntil）。
+ * 打ち切られて印が消えなかったときに、「調べています」を出し続けない）
+ */
+const RUNNING_MAX_AGE_MS = 60_000;
 
 /** 一時的な失敗の印（この利用者が自分の1日の上限に達して失敗したときは付けない） */
 async function rememberResearchFailure(cacheKey: string): Promise<void> {
@@ -239,6 +248,27 @@ export async function researchProducts(
   if (await cacheGetJSON<boolean>(`${cacheKey}:fail`)) return [];
   if (await cacheGetJSON<boolean>(`${cacheKey}:untrusted`)) return [];
 
+  // 調べている間の印（返答の後も続く調べものを、同じ検索語の次の要求がもう一度払って調べないように。isResearchRunning）
+  // 値は始めた時刻（途中で打ち切られて印が消えなかったときも、RUNNING_MAX_AGE_MS を過ぎたら調べていないとみなす）
+  await cachePutJSON(`${cacheKey}:running`, Date.now(), RUNNING_TTL_SECONDS);
+  try {
+    return await researchPages(productQuery, cacheKey, limit);
+  } finally {
+    await cachePutJSON(`${cacheKey}:running`, 0, RUNNING_TTL_SECONDS);
+  }
+}
+
+/**
+ * この検索語の Web リサーチを、いまほかの要求がしているか（返答の後も続けている調べもの）。
+ * 印は KV に置くので、ほかの場所の要求からは少し遅れて見えることがある（そのときは今までどおり、もう一度調べる）
+ */
+export async function isResearchRunning(productQuery: string): Promise<boolean> {
+  const since = await cacheGetJSON<number>(`${await researchCacheKey(productQuery)}:running`, { fresh: true });
+  return typeof since === 'number' && since > 0 && Date.now() - since < RUNNING_MAX_AGE_MS;
+}
+
+/** researchProducts の、ページを調べて保存する部分（キャッシュに無かったとき） */
+async function researchPages(productQuery: string, cacheKey: string, limit: number): Promise<Product[]> {
   const pages = await searchAndReadProducts(`${productQuery} 全成分`, productQuery, { matchTarget: true });
   // 一時的な失敗（検索・Gemini のエラー等）は「見つからなかった」としてキャッシュしない。しばらく同じ検索をしない印だけ付ける
   if (!pages) {

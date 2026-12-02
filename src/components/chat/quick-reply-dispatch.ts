@@ -67,6 +67,17 @@ export function dispatchQuickReply(label: string, sourceMessage: ChatMessage, h:
     case 'send':
       h.sendMessage(action.text);
       return;
+    case 'search_again': {
+      // 同じ検索をもう一度送る（調べ終わっていれば、保存した全成分が出る。費用はかからない）
+      const text = sourceMessage.searchAgain;
+      if (!text) {
+        h.appendLocalExchange(label, 'もう一度調べる商品名が見つかりませんでした。商品名を入力し直してください。');
+        return;
+      }
+      markUsed();
+      h.sendMessage(text);
+      return;
+    }
     case 'add_analyzed': {
       const product = sourceMessage.singleAnalysis?.product;
       if (!product) {

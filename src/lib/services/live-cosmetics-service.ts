@@ -1,6 +1,6 @@
 import { Product } from '../types';
 import { COSMETICS_DATABASE } from '../data/cosmetics-db';
-import { researchProducts, sharedResearchFor } from './web-research';
+import { isResearchRunning, researchProducts, sharedResearchFor } from './web-research';
 import { toProductSearchQuery } from './page-search';
 import { shopIngredientProducts } from './shop-ingredients';
 import { withoutListingNoise } from '../search/listing-name';
@@ -60,7 +60,19 @@ export async function fetchDynamicTrendingCosmetics(
  * webResearch: 見つからない場合に Web 検索と出典ページの読み取り（有料）まで行うか。
  * 入力途中の候補表示（/api/products/search）では使わず、チャットで商品名が送られたときだけ使う
  */
-type LiveSearchOptions = { webResearch?: boolean; openBeautyFacts?: boolean; retryEmpty?: boolean };
+type LiveSearchOptions = {
+  webResearch?: boolean;
+  openBeautyFacts?: boolean;
+  retryEmpty?: boolean;
+  /** お店の候補に全成分が無いとき、Web リサーチを待つ時間（テストで短くする。既定は RESEARCH_WAIT_MS） */
+  researchWaitMs?: number;
+};
+
+/**
+ * お店の候補に全成分が無いとき、Web リサーチを待つ時間。これを過ぎたら、お店の候補で返答し、調べものは返答の後も続ける
+ * （1回目の返答に、調べた全成分を出す。2日目・3日目の確認で 15〜23 秒。docs/plans/first-reply-after-research.md）
+ */
+export const RESEARCH_WAIT_MS = 20_000;
 
 export async function searchCosmeticsLive(
   query: string,
@@ -82,17 +94,20 @@ export async function searchCosmeticsLiveWithCloseMatches(
   query: string,
   limit = 6,
   options: LiveSearchOptions = {}
-): Promise<{ products: Product[]; closeMatches: Product[] }> {
+): Promise<{ products: Product[]; closeMatches: Product[]; researchPending: boolean }> {
   const clean = query ? query.replace(/\u3000/g, ' ').trim() : '';
 
   const collected: Product[] = [];
   // Web リサーチで見つけた製品（合う製品が無かったときのログ用）
   let researched: Product[] = [];
 
+  // 待ち切れずに、返答の後も続けている Web リサーチがあるか（返答で「調べています」と伝える）
+  let researchPending = false;
+
   // 1. 空入力または挨拶・相談の場合：外部APIから動的に実在人気コスメを取得
   if (!clean || isGreetingOrConsultation(clean)) {
     await addTrending(collected, limit);
-    if (collected.length >= limit) return { products: collected.slice(0, limit), closeMatches: [] };
+    if (collected.length >= limit) return { products: collected.slice(0, limit), closeMatches: [], researchPending: false };
   }
 
   // 2. 通常の検索語の場合
@@ -112,7 +127,7 @@ export async function searchCosmeticsLiveWithCloseMatches(
     !collected.some((p) => hasVerifiedIngredientList(p) && namesProduct(p, productQuery)) &&
     !isNonCosmeticSearchQuery(clean)
   ) {
-    researched = await addResearched(collected, productQuery, limit, options);
+    ({ researched, pending: researchPending } = await addResearched(collected, productQuery, clean, limit, options));
   }
 
   // 件数が足りなくても架空の候補は合成しない（0件ならUI側で再検索・バーコードを案内）
@@ -122,7 +137,7 @@ export async function searchCosmeticsLiveWithCloseMatches(
 
   // E. Clef による検索語との照合（SEARCH_FILTER_MODE。既定は off）。空の検索・挨拶は照合しない
   const products = await filterSearchResults(clean && !isGreetingOrConsultation(clean) ? clean : '', validProducts);
-  return { products, closeMatches };
+  return { products, closeMatches, researchPending };
 }
 
 /** 1. 人気の実在コスメを足す（空入力・挨拶・相談のとき） */
@@ -158,16 +173,20 @@ async function addOpenBeautyFacts(collected: Product[], clean: string, limit: nu
   }
 }
 
-/** C. お店の API か Web リサーチで調べた製品を先頭に足す。Web リサーチで見つけた製品を返す（お店で見つかったときは空） */
+/**
+ * C. お店の API か Web リサーチで調べた製品を先頭に足す。Web リサーチで見つけた製品を返す（調べなかったときは空）。
+ * pending: Web リサーチを待ち切れず、返答の後も続けている（または、ほかの要求で調べている途中）
+ */
 async function addResearched(
   collected: Product[],
   productQuery: string,
+  clean: string,
   limit: number,
   options: LiveSearchOptions
-): Promise<Product[]> {
+): Promise<{ researched: Product[]; pending: boolean }> {
   // まずお店の API（Yahoo! の JAN コードで保存済みの製品、楽天の商品説明の全成分。費用はほぼ無し）。
-  // 見つかれば、すぐに返す。楽天の説明から読んだ成分は保存できないので、全員で共有する結果は、返答の後に
-  // 信頼するサイトを調べて作る（保存済みの確かめた製品が見つかったときは調べない）
+  // 確かめた全成分つきの製品が見つかれば、すぐに返す。無ければ信頼するサイトを調べる（楽天の説明から読んだ成分は
+  // 保存できないので、全員で共有する結果は Web リサーチで作る）
   // ただし、前に調べた確かめた結果がキャッシュにあれば、それを使う（費用なし。お店の説明文より確か）
   // 探している製品（名前に検索語を含み、全成分つき）がそこにあるときだけ。別の製品だけなら、お店も調べる
   const cachedAnswer = (await sharedResearchFor(productQuery)).some(
@@ -181,16 +200,53 @@ async function addResearched(
       });
   if (fromShops.length > 0) {
     collected.unshift(...fromShops.filter((s) => !collected.some((c) => c.id === s.id)));
-    if (!fromShops.some(hasVerifiedIngredientList)) {
-      await runAfterResponse(researchProducts(productQuery, Math.min(limit, 4), { retryEmpty: options.retryEmpty }));
-    }
-    return [];
+    if (fromShops.some(hasVerifiedIngredientList)) return { researched: [], pending: false };
   }
-  const webResults = await researchProducts(productQuery, Math.min(limit, 4), { retryEmpty: options.retryEmpty });
+  // 同じ検索語を、ほかの要求がいま調べている（返答の後も続けている調べもの）。もう一度は払わず、調べている途中と伝える
+  if (!cachedAnswer && (await isResearchRunning(productQuery))) return { researched: [], pending: true };
+  const research = () => researchProducts(productQuery, Math.min(limit, 4), { retryEmpty: options.retryEmpty });
+  if (fromShops.length > 0) {
+    // お店の候補に全成分が無ければ、Web リサーチを決まった時間まで待ち、見つけた全成分を1回目の返答に出す。
+    // 待ち切れなければ、お店の候補で返答し、同じ調べものを返答の後も続ける（費用は1回分）
+    const running = research();
+    const webResults = await settleWithin(running, options.researchWaitMs ?? RESEARCH_WAIT_MS);
+    if (!webResults) {
+      await runAfterResponse(running);
+      return { researched: [], pending: true };
+    }
+    withoutListingsFoundByResearch(collected, fromShops, webResults, clean);
+    putResearchedFirst(collected, webResults);
+    return { researched: webResults, pending: false };
+  }
+  const webResults = await research();
   // 調べた製品を先に置く（Web リサーチは、検索語を名前に含む確認済みの候補が無いときだけ行うので、
   // ここまでの候補より合っている。後ろに置くと、同じブランドの候補で件数が埋まり切り捨てられる）
   putResearchedFirst(collected, webResults);
-  return webResults;
+  return { researched: webResults, pending: false };
+}
+
+/** task が ms までに終われば、その結果。終わらなければ undefined（task は止めない）。失敗したら空 */
+export async function settleWithin(task: Promise<Product[]>, ms: number): Promise<Product[] | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([task.catch(() => [] as Product[]), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Web リサーチが、探している製品を確かめた全成分つきで見つけたら、お店の候補（楽天の説明から読んだ、確かめていない一覧）は外す
+ * （2回目の検索は、調べた結果がキャッシュにあるのでお店を調べず、保存した製品だけを出す。1回目も同じに見せる）。
+ * 見つけた製品が答えに残るかは、答えを選ぶときと同じ照合（namesSearchedProduct）で確かめる（答えから落ちる製品のために外さない）
+ */
+function withoutListingsFoundByResearch(collected: Product[], fromShops: Product[], webResults: Product[], clean: string): void {
+  if (!webResults.some((w) => hasVerifiedIngredientList(w) && namesSearchedProduct(w, clean))) return;
+  const shopIds = new Set(fromShops.map((p) => p.id));
+  for (let i = collected.length - 1; i >= 0; i--) if (shopIds.has(collected[i].id)) collected.splice(i, 1);
 }
 
 /** Web リサーチの結果を先頭に置く。同じ製品で成分の無い候補は、全成分つきの結果で置き換える */

@@ -4,6 +4,8 @@ import { getServicePurposeExplanation } from '@/lib/services/query-check';
 import {
   answerIngredientQuestion,
   findIngredientsInText,
+  RESEARCH_PENDING_NOTE,
+  SEARCH_AGAIN_LABEL,
   summarizeCloseMatches,
   summarizeProductResults,
 } from '@/lib/services/chat-replies';
@@ -130,13 +132,26 @@ export async function productSearchReply({ gate, userText, routine }: IntentCont
   const webResearch = gate?.intent === 'product_lookup' && !byType;
   // 種類だけの依頼では、名前で見つかった製品のうち、その種類の物だけ（「クッションファンデ」に、名前の「ファンデ」で見つかった
   // リキッドファンデを出さない）。絞る前に多めに取る（上位がほかの形で埋まっても、合う製品を落とさない。保存した製品だけの検索）
-  const { products: found, closeMatches } = await searchCosmeticsLiveWithCloseMatches(userText, byType ? TYPE_FILTER_POOL : SHOWN_MATCHES, { webResearch });
+  const { products: found, closeMatches, researchPending } = await searchCosmeticsLiveWithCloseMatches(
+    userText,
+    byType ? TYPE_FILTER_POOL : SHOWN_MATCHES,
+    { webResearch }
+  );
   const matchedProducts = byType ? found.filter((p) => fitsRequestedKind(byType, p)).slice(0, SHOWN_MATCHES) : found;
   // 種類だけの依頼で、その種類の名前の商品が無ければ、その種類の強い刺激成分を含まない商品を探す（「該当する化粧品が
   // 見つかりませんでした」で終わらせない。近い候補は種類で絞っていないので、こちらが先）
   // 成分DBに無い避けたい語は、成分かを AI で確かめてから使う（代わりの商品探しと同じ）
   const typeRequest = matchedProducts.length === 0 && byType ? await resolveUnknownWords(byType) : null;
   if (typeRequest) return alternativesResponse(typeRequest);
+
+  // Web リサーチを待ち切れず、返答の後も調べている：そう書き、同じ検索をもう一度送るボタンを付ける
+  // （2回目は保存した結果を読むだけで、費用はかからない。docs/plans/first-reply-after-research.md）
+  const pending = researchPending
+    ? { searchAgain: userText, quickReplies: [SEARCH_AGAIN_LABEL, '📸 バーコードで読み取る', '📝 成分表示を入力する'] }
+    : null;
+  if (pending && matchedProducts.length === 0) {
+    return NextResponse.json({ reply: RESEARCH_PENDING_NOTE, ...pending });
+  }
 
   // F. 商品名の入力など。合う商品が無く、検索語にあるブランドの近い製品があれば、答えではなく近い候補として見せる
   if (matchedProducts.length === 0 && closeMatches.length > 0) {
@@ -166,8 +181,9 @@ export async function productSearchReply({ gate, userText, routine }: IntentCont
   ];
 
   return NextResponse.json({
-    reply: summarizeProductResults(matchedProducts),
+    reply: summarizeProductResults(matchedProducts, !!pending),
     productSuggestions: matchedProducts,
-    quickReplies,
+    quickReplies: pending ? [SEARCH_AGAIN_LABEL, ...quickReplies] : quickReplies,
+    ...(pending && { searchAgain: pending.searchAgain }),
   });
 }
