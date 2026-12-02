@@ -1,7 +1,7 @@
 import { Product } from '../types';
 import { findMatchingKnownIngredient } from '../analyzer/ingredient-match';
 import { listedBrandKeys, listedBrandSpellings } from './product-match';
-import { isCompanyBrandField, labelBrandName } from '../services/brand-suggest';
+import { isCompanyBrandField, labelBrandName, wholeListedBrand } from '../services/brand-suggest';
 import { listingSearchName } from './listing-name';
 
 /**
@@ -21,6 +21,10 @@ const compact = (t: string) => t.normalize('NFKC').toLowerCase().replace(/[\s・
 
 /** ブランド欄の語（会社名部分を除く。「ちふれ・CHIFURE」→ ちふれ, chifure） */
 function brandTokens(brand: string): string[] {
+  // 「to/one」のように「/」を含む一覧のブランドは1つの語（「to」「one」に分けると、ONE BY KOSE と同じブランドになり、
+  // 名前のキーで「stone」の中の「to」まで消す）
+  const whole = /[/／]/.test(brand) ? wholeListedBrand(brand) : null;
+  if (whole) return [compact(whole)];
   return brand
     .normalize('NFKC')
     .toLowerCase()

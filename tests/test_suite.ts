@@ -15377,3 +15377,22 @@ test('250. 良品計画 is 無印良品\'s maker: a copy saved under 「良品�
   // 別のタイプは別の製品のまま
   assert.ok(!isSameProduct(p('a', '良品計画', '無印良品化粧水 敏感肌用 さっぱりタイプ'), p('b', '無印良品', '化粧水 敏感肌用 高保湿タイプ')));
 });
+
+test('251. A listed brand with 「/」 in its name (to/one) is read whole in a brand field, not as 「to」 and 「one」: 「TO/ONE」 and 「to/one（トーン）」 show to/one, a to/one product is not the same brand as ONE BY KOSE, and 「to」「one」 are not taken out of words in the name', async () => {
+  const { listedBrandKeys } = await import('../src/lib/search/product-match');
+  const { listedBrandName } = await import('../src/lib/services/brand-suggest');
+  const { getDisplayBrand } = await import('../src/lib/display-brand');
+  const { isSameProduct, productIdentityKey } = await import('../src/lib/search/product-identity');
+  for (const field of ['to/one', 'TO/ONE', 'to/one（トーン）']) {
+    assert.deepStrictEqual(listedBrandKeys(field), ['toone'], field);
+    assert.strictEqual(listedBrandName(field), 'to/one', field);
+    assert.strictEqual(getDisplayBrand(field, 'ペタル エッセンス グロス'), 'to/one', field);
+  }
+  const p = (id: string, brand: string, name: string) => ({ id, brand, name, ingredients: [] as string[] });
+  assert.ok(!isSameProduct(p('a', 'to/one', 'ペタル エッセンス グロス'), p('b', 'ONE BY KOSE', 'ペタル エッセンス グロス')), 'ONE BY KOSE is another brand');
+  assert.ok(isSameProduct(p('a', 'to/one', 'ペタル エッセンス グロス'), p('b', 'TO/ONE', 'to/one ペタル エッセンス グロス')));
+  assert.strictEqual(productIdentityKey('to/one', 'stone tone lotion'), 'stonetonelotion');
+  // 「/」で並べた別々のブランドは今までどおり分けて読む
+  assert.deepStrictEqual(listedBrandKeys('花王 / キュレル').sort(), ['キュレル', '花王'].sort());
+  assert.strictEqual(listedBrandName('花王 / キュレル'), 'キュレル');
+});

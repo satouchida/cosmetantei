@@ -94,11 +94,21 @@ function leadingBrand(words: string[], forQuery = false): [string, number] | nul
   return null;
 }
 
+/** 欄の後ろの読みの括弧（「to/one（トーン）」の「（トーン）」）を除く */
+function withoutReadingSuffix(text: string): string {
+  return text.replace(/\s*[(（][^()（）]*[)）]\s*$/, '').trim();
+}
+
 /**
  * 製品のブランド欄の、一覧のブランドの照合キー（「メイベリン ニューヨーク」「MAYBELLINE NEW YORK」→ メイベリン）。
  * 「花王 / キュレル」は両方。ブランド欄の頭が一覧の書き方のときだけ（語の途中では合わせない）
  */
 export function listedBrandKeys(brandField: string): string[] {
+  // 「to/one」のように「/」を含む一覧のブランドは、分ける前に欄の全体（後ろの読みの括弧を除く）で見る
+  // （分けると「to」「one」になって見つからない）
+  const words = withoutReadingSuffix(brandField.normalize('NFKC')).split(/\s+/).filter(Boolean);
+  const whole = leadingBrand(words);
+  if (whole && whole[1] === words.length) return [whole[0]];
   const keys = new Set<string>();
   for (const part of brandField.normalize('NFKC').split(/[/,、]/)) {
     const hit = leadingBrand(part.trim().split(/\s+/).filter(Boolean));

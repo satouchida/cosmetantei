@@ -312,6 +312,8 @@ let seedByKey: Map<string, BrandEntry> | null = null;
  * 一覧に無い部分がある・会社でないブランドが2つ以上ある → null（brand 欄のまま表示する）
  */
 export function listedBrandName(brandField: string): string | null {
+  const whole = wholeListedBrand(brandField);
+  if (whole) return whole;
   const found = new Set<BrandEntry>();
   for (const part of brandField.split(/[/／,，、]/)) {
     if (!searchKey(part)) continue;
@@ -323,6 +325,21 @@ export function listedBrandName(brandField: string): string | null {
   const brands = [...found].filter((e) => !e.maker);
   const shown = brands.length > 0 ? brands : [...found];
   return shown.length === 1 ? shown[0].name : null;
+}
+
+/**
+ * 欄の全体が一覧のブランドの書き方なら、そのブランド名。後ろの括弧は、一覧に無い語か同じブランドの書き方のときだけ読みとして除く
+ * （「Curel (ちふれ)」は別々のブランドなので決めない）。「to/one」「TO/ONE」「to/one（トーン）」は「/」で分ける前にここで見る
+ * （分けると「to」「one」になる）。無ければ null
+ */
+export function wholeListedBrand(brandField: string): string | null {
+  const field = brandField.normalize('NFKC').trim();
+  const whole = seedEntry(field);
+  if (whole) return whole.name;
+  const m = field.match(NAME_AND_READING);
+  const named = m ? seedEntry(m[1]) : null;
+  const reading = m ? seedEntry(m[2]) : null;
+  return named && (!reading || reading === named) ? named.name : null;
 }
 
 /** 一覧のブランドの名前・読み・別の書き方と同じなら、そのブランド */
