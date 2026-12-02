@@ -15349,3 +15349,31 @@ test('248. Saved products with a split position number or a heading left in an i
   await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
   resetVerifiedIndexStateForTests();
 });
+
+test('249. A brand field written as space-separated listed brands shows as the brand: 「花王 キュレル」 and 「Curel キュレル」 show キュレル on the card (live 2026-12-02, パウダーバーム); a field with an unlisted word or two brands stays as written', async () => {
+  const { getDisplayBrand } = await import('../src/lib/display-brand');
+  const { isCompanyBrandField } = await import('../src/lib/services/brand-suggest');
+  assert.strictEqual(getDisplayBrand('花王 キュレル', 'キュレル 潤浸保湿 パウダーバーム'), 'キュレル');
+  assert.strictEqual(getDisplayBrand('Curel キュレル', 'キュレル 潤浸保湿 泡洗顔料 大サイズボトル ３００ｍｌ'), 'キュレル');
+  assert.strictEqual(getDisplayBrand('花王　キュレル', 'パウダーバーム'), 'キュレル');
+  // 一覧に無い語がある・会社でないブランドが2つ・一覧の書き方そのもの（空白を含む）は今までどおり
+  assert.strictEqual(getDisplayBrand('Kate Somerville', '乳液'), 'Kate Somerville');
+  assert.strictEqual(getDisplayBrand('花王 キュレル ビオレ', '乳液'), '花王 キュレル ビオレ');
+  assert.strictEqual(getDisplayBrand('花王 知らないブランド', '乳液'), '花王 知らないブランド');
+  assert.strictEqual(getDisplayBrand('メイベリン ニューヨーク', 'マスカラ'), 'メイベリン');
+  // 「花王 キュレル」は会社名の欄ではない（キュレルの欄）。「花王」だけは会社名
+  assert.strictEqual(isCompanyBrandField('花王 キュレル'), false);
+  assert.strictEqual(isCompanyBrandField('花王'), true);
+});
+
+test('250. 良品計画 is 無印良品\'s maker: a copy saved under 「良品計画」 with 「無印良品」 in its name is a 無印良品 product, shown as 無印良品 and merged with the copy saved under 無印良品 (live 2026-12-02: 「無印良品 化粧水 敏感肌用 高保湿タイプ」 showed two cards)', async () => {
+  const { isSameProduct } = await import('../src/lib/search/product-identity');
+  const { getDisplayBrand } = await import('../src/lib/display-brand');
+  const { isCompanyBrandField } = await import('../src/lib/services/brand-suggest');
+  const p = (id: string, brand: string, name: string) => ({ id, brand, name, ingredients: [] as string[] });
+  assert.ok(isCompanyBrandField('良品計画'));
+  assert.strictEqual(getDisplayBrand('良品計画', '無印良品化粧水 敏感肌用 高保湿タイプ'), '無印良品');
+  assert.ok(isSameProduct(p('a', '良品計画', '無印良品化粧水 敏感肌用 高保湿タイプ'), p('b', '無印良品', '化粧水 敏感肌用 高保湿タイプ')));
+  // 別のタイプは別の製品のまま
+  assert.ok(!isSameProduct(p('a', '良品計画', '無印良品化粧水 敏感肌用 さっぱりタイプ'), p('b', '無印良品', '化粧水 敏感肌用 高保湿タイプ')));
+});

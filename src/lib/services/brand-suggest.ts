@@ -307,6 +307,8 @@ let seedByKey: Map<string, BrandEntry> | null = null;
  * 語の一部では照らさない（「Kate Somerville」をケイトにしない）。会社名とブランド名が並んでいればブランド名。
  * 「CosRx (コスアールエックス)」のような、名前と括弧の中の読みは、どちらかが一覧のブランドならそのブランド。
  * 「ちふれ・CHIFURE」のように同じブランドの書き方を「・」で並べたものも、そのブランド。
+ * 空白で並べた語（「花王 キュレル」「Curel キュレル」）は、部分の全体が一覧に無く、どの語も一覧のブランドのときだけ語ごとに見る
+ * （「Kate Somerville」は Somerville が一覧に無いので、ケイトにしない）。
  * 一覧に無い部分がある・会社でないブランドが2つ以上ある → null（brand 欄のまま表示する）
  */
 export function listedBrandName(brandField: string): string | null {
@@ -314,8 +316,9 @@ export function listedBrandName(brandField: string): string | null {
   for (const part of brandField.split(/[/／,，、]/)) {
     if (!searchKey(part)) continue;
     const entry = seedEntry(part) ?? readingPairEntry(part) ?? sameBrandSpellingsEntry(part);
-    if (!entry) return null;
-    found.add(entry);
+    const entries = entry ? [entry] : spacedWordEntries(part);
+    if (!entries) return null;
+    for (const e of entries) found.add(e);
   }
   const brands = [...found].filter((e) => !e.maker);
   const shown = brands.length > 0 ? brands : [...found];
@@ -351,6 +354,14 @@ function sameBrandSpellingsEntry(part: string): BrandEntry | null {
   if (spellings.length < 2) return null;
   const entries = spellings.map(seedEntry);
   return entries.every((e) => e !== null && e === entries[0]) ? entries[0] : null;
+}
+
+/** 空白で並べた2語以上が、どれも一覧のブランド（会社を含む）なら、その一覧。1つでも一覧に無ければ null */
+function spacedWordEntries(part: string): BrandEntry[] | null {
+  const words = part.trim().split(/\s+/);
+  if (words.length < 2) return null;
+  const entries = words.map(seedEntry);
+  return entries.every((e) => e !== null) ? (entries as BrandEntry[]) : null;
 }
 
 /**

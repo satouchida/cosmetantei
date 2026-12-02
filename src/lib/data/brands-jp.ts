@@ -120,6 +120,8 @@ export const BRANDS_JP: BrandEntry[] = [
   { name: 'オペラ', aliases: ['OPERA'] },
   { name: 'ナチュリエ', aliases: ['naturie'] },
   { name: '無印良品', kana: 'むじるしりょうひん', aliases: ['MUJI'] },
+  // 無印良品の会社。brand 欄が「良品計画」の製品は、商品名の「無印良品」で無印良品の製品とわかる（2026-12-02 の live：同じ化粧水が2枚）
+  { name: '良品計画', kana: 'りょうひんけいかく', aliases: ['Ryohin Keikaku'], maker: true },
   { name: 'DHC', kana: 'ディーエイチシー' },
   { name: 'ファンケル', aliases: ['FANCL'] },
   { name: 'アテニア', aliases: ['Attenir'] },
