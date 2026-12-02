@@ -15636,3 +15636,86 @@ test('256. A label listing a renewed and an old formula keeps only the current o
   assert.strictEqual(hasStaleLabel(saved(['【リニューアル品】マイカ', 'シリカ', '【旧】合成フルオロフロゴパイト'])), true);
   assert.strictEqual(hasStaleLabel(saved(['マイカ', 'シリカ', 'タルク'])), false);
 });
+
+test('257. Saved kinds: a product saved as 「その他」 gets its kind from its name, an English 「Base」 is a sunscreen base, a katakana search finds a copy saved only with an English name, and a makeup product (face powder, makeup base) looks for alternatives by its own word as a typed request does (live 2026-12-02, day 3 finding 6)', async () => {
+  const { productCategory, productSubKind, subKindFromText, makeupWordIn } = await import('../src/lib/analyzer/product-category');
+  const { rankProducts } = await import('../src/lib/search/product-match');
+  const { alternativeRequest, alternativeRequestFromProduct } = await import('../src/lib/services/alternatives-service');
+  const P = (id: string, brand: string, name: string, category = 'other') =>
+    ({ id, brand, name, category, country: 'JP', ingredients: ['水', 'BG', 'グリセリン', 'シリカ'], ingredientSource: 'web_page' }) as Product;
+
+  // Step 1：「その他」で保存した製品は、名前の種類で保存し直す（ほかの種類はそのまま）
+  const milk = addProductToDynamicCache(P('t257_milk', 'キュレル', 'テスト257 潤浸保湿 乳液'));
+  assert.strictEqual(milk.category, 'cream');
+  assert.strictEqual(addProductToDynamicCache(P('t257_serum', 'テスト', 'テスト257 美容液 乳液', 'serum')).category, 'serum');
+
+  // Step 2：英字の「Base」は下地（「water base」は下地ではない）
+  const base = P('t257_base', 'Cezanne', 'Uv Ultra Fit Base N Spf 36 Pa++');
+  assert.strictEqual(productCategory(base), 'sunscreen');
+  assert.strictEqual(productSubKind(base), 'base');
+  assert.strictEqual(subKindFromText('sunscreen', 'water base sunscreen'), undefined);
+  assert.strictEqual(subKindFromText('sunscreen', 'water-base sunscreen'), undefined);
+
+  // Step 3：カタカナの検索語で、英字だけで保存した同じブランドの製品が見つかる（ほかのブランドの英字の製品は出さない）
+  const ids = (products: Product[], q: string) => rankProducts(products, q).map((p) => p.id);
+  const { matchesProductWords } = await import('../src/lib/search/product-match');
+  assert.deepStrictEqual(ids([base], 'セザンヌ UVウルトラフィットベースN'), ['t257_base']);
+  assert.strictEqual(matchesProductWords(base, 'セザンヌ UVウルトラフィットベースN'), true);
+  assert.strictEqual(matchesProductWords(P('t257_other', 'Canmake', 'Uv Ultra Fit Base N'), 'セザンヌ UVウルトラフィットベースN'), false);
+  // ブランドを書かない検索語では、音だけで合わせない（音の近い、どのブランドの英字の製品も出さない）
+  assert.strictEqual(matchesProductWords(base, 'UVウルトラフィットベースN'), false);
+  // 英字の名前の先頭にブランド名があっても合う
+  assert.strictEqual(matchesProductWords(P('t257_branded', 'Cezanne', 'Cezanne Uv Ultra Fit Base N'), 'セザンヌ UVウルトラフィットベースN'), true);
+  // 続く数字はまとめない（「10」と「100」は別の製品）
+  const { soundKey } = await import('../src/lib/search/name-sound');
+  assert.notStrictEqual(soundKey('Serum 10'), soundKey('Serum 100'));
+
+  // Step 4：メイク用品の肌荒れしたコスメは、その語で探す（種類の語かは AI が確かめる）
+  const powder = P('t257_powder', 'キャンメイク', 'マシュマロフィニッシュパウダー');
+  assert.strictEqual(makeupWordIn(powder.name), 'フェイスパウダー');
+  const fromList = alternativeRequest('💡 原因候補を含まないアイテムは？', { badProducts: [powder], safeProducts: [], currentlyUsing: [] })!;
+  assert.strictEqual(fromList.askedItem, 'フェイスパウダー');
+  assert.strictEqual(alternativeRequestFromProduct(powder).askedItem, 'フェイスパウダー');
+  // フェイスパウダーは1つの種類：UV・SPF のあるパウダーもメイク用品（日焼け止めではない）で、どれもフェイスパウダーで探す（owner 2026-12-03）
+  const { isMakeupName } = await import('../src/lib/analyzer/product-category');
+  for (const name of ['ミネラルUVパウダー', 'UVフェイスパウダー SPF50 PA++++', 'UVカットパウダー', '日焼け止めパウダー', 'ルースパウダー UV']) {
+    assert.strictEqual(isMakeupName(name), true, name);
+    assert.strictEqual(productCategory(P('t257_uvp', 'テスト', name)), undefined, name);
+    assert.strictEqual(makeupWordIn(name), 'フェイスパウダー', name);
+  }
+  const loose = P('t257_loose', 'テスト', 'テスト ルースパウダー');
+  assert.strictEqual(alternativeRequest('💡 原因候補を含まないアイテムは？', { badProducts: [powder, loose], safeProducts: [], currentlyUsing: [] })!.askedItem, 'フェイスパウダー');
+  // パウダーの後ろに語が続く物・パウダーでない UV の物は、今までどおり
+  assert.strictEqual(productCategory(P('t257_uvmilk', 'テスト', 'UVミルク')), 'sunscreen');
+  assert.strictEqual(isMakeupName('UVパウダーローション'), false);
+  // 違うメイク用品が並ぶ・種類の分かる製品は、語を持たない
+  const cheek = P('t257_cheek', 'キャンメイク', 'パウダーチークス');
+  assert.strictEqual(alternativeRequest('💡 原因候補を含まないアイテムは？', { badProducts: [powder, cheek], safeProducts: [], currentlyUsing: [] })!.askedItem, undefined);
+  assert.strictEqual(alternativeRequestFromProduct(P('t257_toner', 'テスト', 'テスト 化粧水', 'toner')).askedItem, undefined);
+  // 髪の物は「ヘア」を種類の語にしない。英字の語は小文字にそろえる
+  assert.strictEqual(makeupWordIn('テスト ヘアミルク'), undefined);
+  assert.strictEqual(makeupWordIn('Lash Mascara'), 'mascara');
+});
+
+test('258. A kind word in a name search matches a product of that kind only when the subkinds fit: 「キュレル 潤浸保湿 乳液」 no longer shows the フェイスクリーム or the パウダーバーム, 「…クリーム」 doesn\'t show the 乳液, 「KATE 口紅」 doesn\'t match a lip balm (live 2026-12-02, day 3 finding 7)', async () => {
+  const { rankProducts, matchesProductWords } = await import('../src/lib/search/product-match');
+  const P = (id: string, brand: string, name: string, category: string) => ({ id, brand, name, category, country: 'JP', ingredients: ['水'] }) as Product;
+  const milk = P('milk', 'キュレル', 'キュレル 潤浸保湿 乳液', 'other');
+  const cream = P('cream', 'Curel', 'キュレル 潤浸保湿 フェイスクリーム', 'cream');
+  const balm = P('balm', 'Curel', '潤浸保湿 パウダーバーム 34g', 'cream');
+  const plain = P('plain', 'キュレル', '潤浸保湿', 'cream');
+  const all = [milk, cream, balm, plain];
+  const ids = (q: string) => rankProducts(all, q).map((p) => p.id);
+  // 乳液を探して、フェイスクリーム・バームを出さない。下位の種類の分からない製品（名前が「潤浸保湿」だけ）は今までどおり
+  assert.deepStrictEqual(ids('キュレル 潤浸保湿 乳液'), ['milk', 'plain']);
+  assert.ok(!matchesProductWords(cream, 'キュレル 潤浸保湿 乳液'));
+  assert.ok(!matchesProductWords(balm, 'キュレル 潤浸保湿 乳液'));
+  // クリームを探して、乳液を出さない。「キュレル クリーム」はクリームの両方
+  assert.ok(!ids('キュレル 潤浸保湿 クリーム').includes('milk'));
+  assert.ok(ids('キュレル 潤浸保湿 クリーム').includes('cream'));
+  assert.deepStrictEqual(ids('キュレル クリーム').filter((id) => id !== 'plain').sort(), ['balm', 'cream']);
+  // ほかの種類：口紅とリップケア、メイク落としと洗顔料
+  assert.ok(matchesProductWords(P('k1', 'KATE', 'リップモンスター 口紅', 'lip'), 'KATE 口紅'));
+  assert.ok(!matchesProductWords(P('k2', 'KATE', 'リップケア バーム', 'lip'), 'KATE 口紅'));
+  assert.ok(!matchesProductWords(P('b1', 'ビオデルマ', 'サンシビオ 洗顔フォーム', 'cleanser'), 'ビオデルマ メイク落とし'));
+});

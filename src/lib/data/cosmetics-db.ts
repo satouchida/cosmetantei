@@ -5,6 +5,7 @@ import { cacheGetJSON, cacheGetJSONStrict, cachePutJSON } from '../server/cache'
 import { hasStaleLabel } from '../analyzer/label-parser';
 import { mayShareWebProduct } from './trusted-sites';
 import { freeOfFlags } from '../analyzer/free-of';
+import { categoryFromText } from '../analyzer/product-category';
 
 /**
  * 【動的コスメキャッシュ】
@@ -90,8 +91,12 @@ export function addProductToDynamicCache(product: Product): Product {
   const existingIdx = RUNTIME_CACHE.findIndex((p) => isSameProduct(p, product));
 
   // 無香料・アルコールフリーの印は全成分から付け直す（印を持たずに保存された Web のページ・お店の製品にも付く）
+  // 種類が「その他」で保存された製品は、名前の種類の語で直す（「キュレル 潤浸保湿 乳液」→ クリーム。保存・読み込みのどちらも通る。
+  // docs/plans/makeup-and-saved-kinds.md「Step 1」）
+  const fromName = product.category === 'other' ? categoryFromText(product.name) : undefined;
   const enrichedProduct: Product = {
     ...product,
+    ...(fromName && { category: fromName }),
     ...freeOfFlags(product),
     amazonSearchUrl: product.amazonSearchUrl || buildAmazonAffiliateUrl(product.brand, product.name),
   };

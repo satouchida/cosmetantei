@@ -3,6 +3,7 @@ import { findMatchingKnownIngredient } from '../analyzer/ingredient-match';
 import { brandFieldParts, listedBrandKeys, listedBrandSpellings } from './product-match';
 import { isCompanyBrandField, labelBrandName } from '../services/brand-suggest';
 import { listingSearchName } from './listing-name';
+import { foldSound, soundKey, soundSkeleton } from './name-sound';
 
 /**
  * 同じ製品かどうか（表記の違う同じ製品を1つにまとめる・比較リストに登録した製品を代わりの商品に出さない）
@@ -114,33 +115,6 @@ function sameBrand(a: string, b: string): boolean {
 /** 同じ製品かを比べるのに使う項目 */
 export type ProductIdentity = Pick<Product, 'id' | 'brand' | 'name'> & Partial<Pick<Product, 'barcode' | 'ingredients'>>;
 
-/** カタカナ1文字の子音（母音・ヤ行・ワ行・長音・促音・小さい字は ''）。英字の側も同じ規則で子音だけにする */
-const KANA_SOUND = new Map<string, string>(
-  (
-    [
-      ['', 'アイウエオァィゥェォヤユヨャュョワヮヲーッ'],
-      ['k', 'カキクケコ'],
-      ['g', 'ガギグゲゴ'],
-      ['s', 'サシスセソザジズゼゾヂヅ'],
-      ['t', 'タチテト'],
-      ['ts', 'ツ'],
-      ['d', 'ダデド'],
-      ['n', 'ナニヌネノン'],
-      ['h', 'ハヒヘホ'],
-      ['f', 'フ'],
-      ['b', 'バビブベボヴ'],
-      ['p', 'パピプペポ'],
-      ['m', 'マミムメモ'],
-      ['r', 'ラリルレロ'],
-    ] as const
-  ).flatMap(([sound, kana]) => [...kana].map((k) => [k, sound] as [string, string]))
-);
-/** 英字の、カタカナで書くときの子音に近い形（v→ブ、l→ル、j・z→ジ・ズ、w は書かない） */
-const LATIN_SOUND: Record<string, string> = { v: 'b', l: 'r', q: 'k', x: 'ks', j: 's', z: 's', w: '' };
-/** ch・sh・th・ph（チ・シ・ス・フ） */
-const LATIN_PAIR_SOUND: Record<string, string> = { c: 't', s: 's', t: 's', p: 'f' };
-const LATIN_VOWEL = /[aeiouy]/;
-const SOUND_SEPARATOR = /[\s・･.,、。()（）[\]【】'"’&+/-]/;
 /** カタカナ・ひらがな（中黒「・」は英字の名前にも使うので含めない。半角カナは NFKC で全角にしてから見る） */
 const KANA = /[ぁ-ゖァ-ヺー]/;
 const hasKana = (name: string) => KANA.test(name.normalize('NFKC'));
@@ -149,38 +123,6 @@ const SIZE = /\d+(\.\d+)?\s*(ml|g|l)\b/g;
 /** これより短い音は比べない。母音を比べないので、短い名前は別の製品とぶつかりやすい（「セラム」だけ等） */
 const MIN_NAME_SOUND = 5;
 
-/**
- * 名前の子音だけの形。「ダイブイン セラム」と「dive in serum」はどちらも dbnsrm。
- * 英字は、次が母音でない r を読まない（「トナー」= toner）。漢字など比べられない文字があれば null
- */
-function soundSkeleton(text: string): string | null {
-  // ひらがなはカタカナにする
-  const t = text.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
-  let out = '';
-  for (let i = 0; i < t.length; i++) {
-    const c = t[i];
-    const next = t[i + 1] ?? '';
-    let sound: string;
-    if (KANA_SOUND.has(c)) sound = KANA_SOUND.get(c)!;
-    else if (/[0-9]/.test(c)) sound = c;
-    else if (SOUND_SEPARATOR.test(c)) sound = '';
-    else if (!/[a-z]/.test(c)) return null;
-    else if (LATIN_VOWEL.test(c)) sound = '';
-    else if (next === 'h' && c in LATIN_PAIR_SOUND) {
-      sound = LATIN_PAIR_SOUND[c];
-      i++;
-    } else if (c === 'c') sound = /[eiy]/.test(next) ? 's' : 'k';
-    else if (c === 'r') sound = LATIN_VOWEL.test(next) ? 'r' : '';
-    // 語の途中の ti + 母音（-tion）はシ（lotion = ローション）
-    else if (c === 't' && next === 'i' && /[aeou]/.test(t[i + 2] ?? '') && /[a-z]/.test(t[i - 1] ?? '')) sound = 's';
-    // p・b の前の m はン（shampoo = シャンプー）
-    else if (c === 'm' && /[pb]/.test(next)) sound = 'n';
-    else sound = LATIN_SOUND[c] ?? c;
-    // 続く同じ子音は1つ（torriden = トリデン）
-    for (const s of sound) if (!out.endsWith(s)) out += s;
-  }
-  return out;
-}
 
 /**
  * 英字の語でないローマ数字（「ローション I」「Lotion II」「ⅲ」は NFKC で iii）。母音だけなので、数字にしないと子音で消えて
@@ -263,24 +205,14 @@ function sameIngredientList(a: string[] | undefined, b: string[] | undefined): b
 const VOICING_MARKS = new RegExp(`[${String.fromCharCode(0x3099, 0x309a)}]`, 'g');
 const withoutVoicing = (key: string) => key.normalize('NFD').replace(VOICING_MARKS, '').normalize('NFC');
 
-/**
- * 子音の、清音と濁音（t・d、k・g、h・b・p・f）と s・t の違いを除いた形。英語の読みとカタカナの読みがずれる
- * （「mucin」と「ムチン」、「advanced」と「アドバンスト」）。数字は残す（「96」と「92」は別の製品）
- */
-const SOUND_FOLD: Record<string, string> = { d: 't', s: 't', g: 'k', b: 'h', p: 'h', f: 'h' };
-const foldSound = (sound: string) => [...sound].map((c) => SOUND_FOLD[c] ?? c).join('').replace(/([a-z])\1+/g, '$1');
 
 /**
  * 英字のブランド名と、その後に書いたカタカナの読みか（「THE FUTURE」と「ザフューチャー」、「TIRTIR」と「ティルティル」）。
  * 語全体の子音が同じ（清濁・s と t は区別しない。r は英語では読まないことが多く、カタカナではルになるので比べない）
  */
 export function readsAlike(latin: string, kana: string): boolean {
-  const sound = (text: string) => {
-    const skeleton = soundSkeleton(text);
-    return skeleton === null ? null : foldSound(skeleton.replace(/r/g, ''));
-  };
-  const latinSound = sound(latin);
-  return !!latinSound && latinSound === sound(kana);
+  const latinSound = soundKey(latin);
+  return !!latinSound && latinSound === soundKey(kana);
 }
 
 /** 濁点を除いて比べる名前のキーの長さの下限（「バーム」と「パーム」、「ハウダー」と「パウダー」を同じにしない） */

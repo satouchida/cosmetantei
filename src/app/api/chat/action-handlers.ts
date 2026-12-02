@@ -8,7 +8,7 @@ import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/dif
 import { productCategory } from '@/lib/analyzer/product-category';
 import { Product } from '@/lib/types';
 import { explainCulprits, summarizeProductAnalysis, summarizeProductResults } from '@/lib/services/chat-replies';
-import { alternativeQuickReplies, alternativeRequestFromProduct, findAlternatives, summarizeAlternatives } from '@/lib/services/alternatives-service';
+import { alternativeQuickReplies, alternativeRequestFromProduct, findAlternatives, resolveUnknownWords, summarizeAlternatives } from '@/lib/services/alternatives-service';
 import { productSearchQuery } from '@/lib/services/page-search';
 import { getClientIp } from '@/lib/server/rate-limit';
 import { resolveClientProduct } from '@/lib/server/client-products';
@@ -226,7 +226,10 @@ export async function lookupProductReply({ action, selectedProduct, registered }
 export async function findAlternativesReply({ action, selectedProduct, sentProduct }: ChatContext) {
   if (!(action === 'find_alternatives' && selectedProduct)) return null;
   // サーバーが持っていない製品（送られた内容のまま。入力した成分表示など）は、有料の調べものをしない
-  const req = { ...alternativeRequestFromProduct(selectedProduct), allowPaidLookups: selectedProduct !== sentProduct };
+  const asked = { ...alternativeRequestFromProduct(selectedProduct), allowPaidLookups: selectedProduct !== sentProduct };
+  // メイク用品の語（「フィニッシュパウダー」）は、種類の語かを AI で確かめてから使う（文章で頼まれたときと同じ）。
+  // 語は決まった一覧の語だけ（商品名そのものは送らない）
+  const req = (await resolveUnknownWords(asked)) ?? asked;
   const { products, credits, shopCheck } = await findAlternatives(req);
   return NextResponse.json({
     reply: summarizeAlternatives(req, products, shopCheck),

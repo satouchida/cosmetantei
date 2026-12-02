@@ -1,8 +1,10 @@
+import { soundKey } from './name-sound';
 import { AMBIGUOUS_BRAND_SPELLINGS, BRANDS_JP } from '../data/brands-jp';
 import { NAME_ALIASES } from '../data/name-aliases';
 import { Product } from '../types';
 import { escapeRegExp } from '../utils/regexp';
 import { isKindOnlyName } from '../analyzer/kind-only-name';
+import { isAlternativeCategory, productSubKind, subKindFromText, type SubKind } from '../analyzer/product-category';
 
 /**
  * 製品名の照合（入力途中の候補表示とチャットの製品検索。docs/walkthroughs/2026-10-15-typeahead.md）
@@ -49,8 +51,9 @@ export function searchKey(text: string): string {
 const BARCODE = /^[0-9]{8,14}$/;
 const BRAND_ONLY = 50;
 
-const CATEGORY_KEYS: Record<string, string[]> = Object.fromEntries(
-  Object.entries(CATEGORY_SYNONYMS).map(([category, words]) => [category, words.map(searchKey)])
+/** 種類の語の照合キーと、元の書き方（下位の種類は元の書き方で読む。照合キーはひらがなをカタカナにするので「メイク落トシ」になる） */
+const CATEGORY_KEYS: Record<string, { key: string; word: string }[]> = Object.fromEntries(
+  Object.entries(CATEGORY_SYNONYMS).map(([category, words]) => [category, words.map((word) => ({ key: searchKey(word), word }))])
 );
 
 // ---------- ブランドの書き方・製品名の略し方 ----------
@@ -329,7 +332,9 @@ function prepareQuery(query: string, brandScoped = false): PreparedQuery {
 function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTokens, brandScoped }: PreparedQuery): number {
   const { name, brand, full, brands, fulls, kindOnly } = productKeys(product);
   const categories = Object.hasOwn(CATEGORY_KEYS, product.category) ? CATEGORY_KEYS[product.category] : [];
-  const inFields = (t: string) => fulls.some((f) => f.includes(t)) || categories.some((c) => c.includes(t));
+  // 種類の語は、その語の下位の種類がこの製品の下位の種類と合うときだけ種類で当てる（「乳液」をフェイスクリームに当てない。
+  // 製品の下位の種類が分からなければ今までどおり。docs/plans/name-search-kind-word.md）
+  const inFields = (t: string) => fulls.some((f) => f.includes(t)) || categories.some((c) => c.key.includes(t) && kindWordFits(product, c.word));
 
   // Yahoo! の商品説明の製品のバーコードは出品者1人が書いた値なので、バーコードの一致として先頭に出さない
   // （search-barcode-service の matchesOwnBarcode と同じ）
@@ -356,10 +361,58 @@ function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTok
   // チャットの文の中に製品名がある（「キュレルの泡洗顔料を調べて」）。短い名前は別の語の一部になりやすいので4文字から
   if (byName && name.length >= 4 && q.includes(name)) return 220;
   if (tokens.every(inFields) || brandedTokens.every(inFields)) return 120;
+  // 英字だけで保存した製品を、カタカナの検索語で（「セザンヌ UVウルトラフィットベースN」→「Uv Ultra Fit Base N Spf 36 Pa++」）。
+  // 検索語がこの製品のブランドを書いたときだけ（音の近い、ほかのブランドの製品を出さない。docs/plans/makeup-and-saved-kinds.md「Step 3」）
+  if (brands.some((b) => brandedTokens.includes(b)) && soundsLikeName(product.name, [brand, ...brands], brandedTokens.filter((t) => !brands.includes(t)))) return 200;
   // 英字だけの短いブランド名は別の語の一部になりやすいので3文字から
   if (brand.length >= (/^[a-z0-9]+$/.test(brand) ? 3 : 2) && q.includes(brand)) return BRAND_ONLY;
   if (brands.some((b) => brandedTokens.includes(b))) return BRAND_ONLY;
   return 0;
+}
+
+/** 種類の語（「乳液」「口紅」）の下位の種類が、製品の下位の種類と食い違わないか */
+function kindWordFits(product: Product, word: string): boolean {
+  if (!isAlternativeCategory(product.category)) return true;
+  const wanted = subKindFromText(product.category, word);
+  if (!wanted) return true;
+  const own = ownSubKind(product);
+  return !own || own === wanted;
+}
+
+/** 製品の下位の種類（検索のたびに全製品で読み直さない） */
+const subKindCache = new WeakMap<Product, SubKind | undefined>();
+function ownSubKind(product: Product): SubKind | undefined {
+  if (!subKindCache.has(product)) subKindCache.set(product, productSubKind(product));
+  return subKindCache.get(product);
+}
+
+/** 音で比べる検索語の音の長さの下限（母音を比べないので、短い語は別の名前とぶつかりやすい） */
+const MIN_SOUND_MATCH = 5;
+const KANA_TEXT = /[ァ-ヺー]/;
+
+/**
+ * 英字だけの製品名が、カタカナで書いた検索語（ブランドを除いた語）の読みで始まるか。製品名にカナがある・検索語にカナが無いときは
+ * 比べない（同じ書き方どうしはふつうの照合で足りる）
+ */
+function soundsLikeName(productName: string, brands: string[], rest: string[]): boolean {
+  const words = rest.join('');
+  if (!KANA_TEXT.test(words) || KANA_TEXT.test(productName.normalize('NFKC'))) return false;
+  const wanted = soundKey(words);
+  if (!wanted || wanted.length < MIN_SOUND_MATCH) return false;
+  // 名前の先頭のブランド名（「Torriden Dive In Serum」の Torriden）は除いて比べる
+  return [productName, withoutLeadingBrand(productName, brands)].some((n) => !!soundKey(n)?.startsWith(wanted));
+}
+
+/** 名前の先頭の語がブランド名（の書き方のどれか）なら、それを除いた名前。無ければそのまま */
+function withoutLeadingBrand(productName: string, brands: string[]): string {
+  const words = productName.split(/\s+/);
+  let key = '';
+  for (let i = 0; i < words.length - 1; i++) {
+    key += searchKey(words[i]);
+    if (brands.includes(key)) return words.slice(i + 1).join(' ');
+    if (!brands.some((b) => b.startsWith(key))) break;
+  }
+  return productName;
 }
 
 /**

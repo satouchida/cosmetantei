@@ -33,16 +33,25 @@ export const CATEGORY_LABELS_JA: Readonly<Record<AlternativeCategory, string>> =
  * - スキンコンディショナーは化粧水、モイスチャライザーはクリーム（ヘア用のコンディショナーは種類なし）
  * - UV は単語のときだけ（Nuvo 等の名前の一部は除く）
  */
+/** 髪・頭皮の製品の語 */
+const HAIR_WORDS = /ヘア|スカルプ|頭皮/;
+
+/**
+ * フェイスパウダーの語。UV・SPF のあるパウダーもメイク用品で、日焼け止めではない（owner 2026-12-03: フェイスパウダーは1つの種類）。
+ * 「パウダーバーム」「パウダーローション」のように後ろに続く語があれば、パウダーの製品ではない
+ */
+const FACE_POWDER = /(フェイス|ルース|プレスト|おしろい|フィニッシュ|フィニッシング)パウダー|おしろい|白粉|(?<![a-z])uv\S{0,8}パウダー(?![ァ-ヴー])|(日焼け止め|サンスクリーン)パウダー(?![ァ-ヴー])/i;
+
 const CATEGORY_WORDS: readonly [RegExp, AlternativeCategory | 'makeup'][] = [
   [/日焼け止め落とし|(?<![a-z])uv(クレンジング|リムーバー)|メイク(アップ)?リムーバー/i, 'cleanser'],
   // ファンデを「落とす」洗浄料（「ファンデまで落とせるクレンジング」）はファンデーションではない
   [/(ファンデ|メイク)\S{0,6}(落と|オフ)/i, 'cleanser'],
   // 髪・頭皮の製品は種類なし（「ヘアミルク」を乳液、「スカルプクレンジング」を洗顔料にしない）
-  [/ヘア|スカルプ|頭皮/, 'makeup'],
+  [HAIR_WORDS, 'makeup'],
   [/(?<![ァ-ヴー])リップ|ティントリップ|マットリップ|口紅|\blips?\b/i, 'lip'],
   [/ファンデ|(?<![a-z])(bb|cc) ?(クリーム|cream)|\bfoundation\b/i, 'foundation'],
   [
-    /コンシーラー|(フェイス|ルース|プレスト|おしろい)パウダー|おしろい|白粉|チーク|アイシャドウ|アイシャドー|マスカラ|アイライナー|アイブロウ|ハイライター|\b(concealer|mascara|eyeliner|eyeshadow|blush)\b/i,
+    new RegExp(String.raw`コンシーラー|${FACE_POWDER.source}|チーク|アイシャドウ|アイシャドー|マスカラ|アイライナー|アイブロウ|ハイライター|\b(concealer|mascara|eyeliner|eyeshadow|blush)\b`, 'i'),
     'makeup',
   ],
   [/日焼け止め|サンスクリーン|sunscreen|(?<![a-z])uv(?![a-z])/i, 'sunscreen'],
@@ -74,6 +83,20 @@ const MAKEUP_WORDS = new RegExp(
   'i'
 );
 
+/**
+ * 名前の中のメイク用品の語（「マシュマロフィニッシュパウダー」→「フィニッシュパウダー」、「化粧下地」）。代わりの商品探しで、
+ * アプリの種類に無いメイク用品を、文章で頼まれた種類の語と同じに探すのに使う（docs/plans/makeup-and-saved-kinds.md「Step 4」）。無ければ undefined
+ */
+export function makeupWordIn(name: string): string | undefined {
+  const n = name.normalize('NFKC');
+  // 髪の物（「ヘアミルク」）はメイク用品の語で探さない（「ヘア」を種類の語にしない）
+  if (HAIR_WORDS.test(n)) return undefined;
+  const word = MAKEUP_WORDS.exec(n)?.[0];
+  if (!word) return undefined;
+  // フェイスパウダーはどれも1つの種類で探す（「フィニッシュパウダー」「UVパウダー」→ フェイスパウダー）
+  return FACE_POWDER.test(word) ? 'フェイスパウダー' : word.toLowerCase();
+}
+
 /** メイク用品・髪の物の語を含むか（「フェイスパウダー」「チーク」）。ほかの種類の語かは見ない */
 export function hasMakeupWord(word: string): boolean {
   return MAKEUP_WORDS.test(word.normalize('NFKC'));
@@ -93,7 +116,7 @@ export function categoryFromText(text: string): AlternativeCategory | undefined 
   return kind === 'makeup' ? undefined : kind;
 }
 
-const isAlternativeCategory = (c: string): c is AlternativeCategory => Object.hasOwn(CATEGORY_LABELS_JA, c);
+export const isAlternativeCategory = (c: string): c is AlternativeCategory => Object.hasOwn(CATEGORY_LABELS_JA, c);
 
 /**
  * 製品の種類。「その他」なら製品名から推し量る（「UV」→ 日焼け止め）。分からなければ undefined
@@ -240,12 +263,14 @@ const SUB_KIND_WORDS: Partial<Record<AlternativeCategory, readonly [RegExp, SubK
     [/アイクリーム|アイジェル|目元(?!にも|まで)|目もと(?!にも|まで)/, 'eye'],
     [/乳液|ミルク|エマルジョン|エマルション/, 'milk'],
     [/ジェル|ゲル/, 'gel'],
-    [/クリーム/, 'face_cream'],
+    // 顔用のバーム（「パウダーバーム」）もクリーム（リップバーム・クレンジングバームは別の種類なので、ここに来ない）
+    [/クリーム|バーム/, 'face_cream'],
   ],
   sunscreen: [
     // 「ハンドクリーム UV」は日焼け止めに分かれるが、顔の日焼け止めの代わりにしない
     [/ハンド(?!メイド)/, 'hand'],
-    [/下地|トーンアップ|(?<!ウォーター|ウオーター)ベース/, 'base'],
+    // 英字の名前の「Base」「Primer」も下地（「Uv Ultra Fit Base N」。「water base」は下地ではない。docs/plans/makeup-and-saved-kinds.md「Step 2」）
+    [/下地|トーンアップ|(?<!ウォーター|ウオーター)ベース|(?<!water[\s-]?)\bbase\b|\bprimer\b/i, 'base'],
     [BODY_ONLY, 'body'],
     [FACE_ONLY, 'face'],
   ],

@@ -9,6 +9,7 @@ import {
   candidateSubKind,
   categoryFromText,
   kindLabel,
+  makeupWordIn,
   mostCommonCategory,
   mostCommonSubKind,
   productCategory,
@@ -268,6 +269,8 @@ export function alternativeRequestFromRoutine(routine: UserRoutineState | undefi
   }
   const category = mostCommonCategory(routine.badProducts);
   const subKind = mostCommonSubKind(routine.badProducts, category);
+  // アプリの種類に無いメイク用品（フェイスパウダー・下地）は、その語で探す（resolveUnknownWords が AI で種類の語か確かめる）
+  const makeupWord = category ? undefined : commonMakeupWord(routine.badProducts);
   // 形は肌荒れしたコスメに多い形だけ（使う場所・SPF は比べない）
   const form = mostCommonForm(routine.badProducts, category);
   return {
@@ -276,10 +279,18 @@ export function alternativeRequestFromRoutine(routine: UserRoutineState | undefi
     category,
     ...(subKind && { subKind }),
     ...(form && { profile: { form } }),
+    ...(makeupWord && { askedItem: makeupWord }),
     // 登録した製品（肌荒れした・使えるコスメ）は勧めない
     excludeIds: registered.map((p) => p.id),
     excludeProducts: registered,
   };
+}
+
+/** 肌荒れしたコスメのメイク用品の語が、どれも同じならその語（「フィニッシュパウダー」）。違う・無い製品があれば undefined */
+function commonMakeupWord(products: Product[]): string | undefined {
+  const words = new Set(products.map((p) => makeupWordIn(p.name)));
+  const [word] = words;
+  return words.size === 1 ? word : undefined;
 }
 
 /**
@@ -296,7 +307,9 @@ export function alternativeRequestFromProduct(product: Product): AlternativeRequ
   }
   const category = productCategory(product);
   const subKind = productSubKind(product);
+  const makeupWord = category ? undefined : makeupWordIn(product.name);
   return {
+    ...(makeupWord && { askedItem: makeupWord }),
     avoid,
     known,
     category,
