@@ -51,6 +51,8 @@ function hasBrokenLabel(p: Product): boolean {
           ((item.includes('成分') && LEFTOVER_HEADING.test(item)) ||
             (LOCANT_SO_FAR.test(item) && typeof items[i + 1] === 'string' && LOCANT_AHEAD.test(items[i + 1])) ||
             item.includes('備考') ||
+            // 処方・色の見出しが残った項目（「【リニューアル品】マイカ」。新旧の処方が1つの一覧に混ざっていることがある）
+            LEADING_BRACKET_TAG.test(item) ||
             (item.startsWith('※') && startsFreeFromNote(items, i)))
       )
   );
@@ -156,7 +158,7 @@ export function splitIngredientList(text: string): string[] {
     }
     items.push({ text: current, sep });
     if (trackBrackets && depth > 0) return split(useSecondary, false);
-    return items.map((p) => ({ ...p, text: withCommaLocant(cleanItem(p.text)) })).filter((p) => p.text);
+    return items.map((p) => ({ ...p, text: withCommaLocant(cleanItem(p.text.replace(LEADING_BRACKET_TAG, ''))) })).filter((p) => p.text);
   };
 
   const primary = split(false);
@@ -282,6 +284,37 @@ function withoutItemMarks(item: string): string {
   return trimEnds(item, (ch) => ITEM_MARKS.includes(ch));
 }
 
+/** 新しい処方の見出し（「【リニューアル品】」「【新処方】」「【変更後】」「【現行品】」） */
+const NEW_FORMULA = /^(?:リニューアル(?:品|後)?|新処方|新|新品|変更後|現行品?)$/;
+/** 前の処方の見出し（「【旧】」「【旧処方】」「【変更前】」「【リニューアル前】」） */
+const OLD_FORMULA = /^(?:旧|旧処方|旧品|変更前|リニューアル前)$/;
+/** 【】の見出し（処方の見出しかは中の語で見る） */
+const BRACKET_HEADING = /【\s*([^【】\s]{1,12})\s*】/g;
+
+/**
+ * 新旧の処方が並ぶ成分表示は、今の処方だけ（キャンメイクの「【リニューアル品】マイカ、… 【旧】合成フルオロフロゴパイト、…」。
+ * docs/plans/ingredient-list-trust.md）。新しい処方の見出しがあればその部分だけ、前の処方の見出しだけなら、その部分を除く。
+ * 処方の見出しが無ければ、そのまま
+ */
+function currentFormula(s: string): string {
+  const headings = [...s.matchAll(BRACKET_HEADING)].filter((m) => NEW_FORMULA.test(m[1]) || OLD_FORMULA.test(m[1]));
+  if (headings.length === 0) return s;
+  const parts = headings.map((m, i) => ({
+    isNew: NEW_FORMULA.test(m[1]),
+    text: s.slice(m.index + m[0].length, i + 1 < headings.length ? headings[i + 1].index : s.length),
+  }));
+  const before = s.slice(0, headings[0].index);
+  const newer = parts.filter((p) => p.isNew);
+  if (newer.length === 0) return before;
+  // 見出しの前の、区切りのある一覧は両方の処方に共通の成分として残す（成分を落として、避けたい成分が無いように見せない）。
+  // 区切りの無い1行（商品名・前置き）は外す
+  const shared = /[、,;\n]/.test(before.trim()) ? before : '';
+  return [shared, ...newer.map((p) => p.text)].filter(Boolean).join('\n');
+}
+
+/** 成分名の頭に残った【】の見出し（「【リニューアル品】マイカ」「【新】【01】マイカ」。続いた見出しはまとめて外す）。成分名は【で始まらない */
+const LEADING_BRACKET_TAG = /^(?:\s*【[^【】]{1,20}】)+\s*/;
+
 /** 空白の連続は1つにまとめる（改行を含む連続は改行1つ）。区切りの判定は変わらず、正規表現の手戻りを抑える */
 function collapseSpaces(s: string): string {
   return s.replace(/\s{2,}/g, (w) => (/[\n\r]/.test(w) ? '\n' : ' '));
@@ -320,7 +353,7 @@ export function parseIngredientLabel(text: string): ParsedLabel {
       return '\n';
     })
   );
-  s = s.replace(LIST_HEADING, '');
+  s = currentFormula(s.replace(LIST_HEADING, ''));
 
   // 見出しで区切る。最初の見出しより前は「その他の成分」として扱う
   const ingredients: string[] = [];

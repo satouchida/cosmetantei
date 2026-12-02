@@ -15615,3 +15615,24 @@ test('255. Shop cards read cleanly: a sale date and time before the name is not 
   assert.ok(!names.join().includes('アットコスメ'), names.join());
   assert.ok(names.includes('キュレル 潤浸保湿 乳液'));
 });
+
+test('256. A label listing a renewed and an old formula keeps only the current one (live 2026-12-02: キャンメイク マシュマロフィニッシュパウダー saved 「【リニューアル品】マイカ、…【旧】合成フルオロフロゴパイト、…」 as one 42-item list, and 「【リニューアル品】マイカ」 showed up as an avoided ingredient); a 【】 tag left on an item is removed, and saved lists with one are read again', async () => {
+  const { parseIngredientLabel, hasStaleLabel } = await import('../src/lib/analyzer/label-parser');
+  const both = '【リニューアル品】マイカ、メトキシケイヒ酸エチルヘキシル、シリカ\n【旧】合成フルオロフロゴパイト、シリカ、タルク';
+  assert.deepStrictEqual(parseIngredientLabel(both).ingredients, ['マイカ', 'メトキシケイヒ酸エチルヘキシル', 'シリカ']);
+  // 新しい処方が後ろでも、新しい処方だけ。前の処方の見出しだけなら、その前の一覧
+  assert.deepStrictEqual(parseIngredientLabel('【旧】水、エタノール【新】水、BG、グリセリン').ingredients, ['水', 'BG', 'グリセリン']);
+  assert.deepStrictEqual(parseIngredientLabel('水、BG、グリセリン【旧】水、BG、エタノール').ingredients, ['水', 'BG', 'グリセリン']);
+  // 処方の見出しでない【】は、成分名の頭から外すだけ。見出しの無い一覧と【全成分】は今までどおり
+  assert.deepStrictEqual(parseIngredientLabel('水、【ホワイト】酸化チタン、BG').ingredients, ['水', '酸化チタン', 'BG']);
+  assert.deepStrictEqual(parseIngredientLabel('【全成分】水、BG、グリセリン').ingredients, ['水', 'BG', 'グリセリン']);
+  // 続いた見出しはまとめて外す（残ると、読み直しても毎回「壊れた一覧」になる）
+  assert.deepStrictEqual(parseIngredientLabel('【限定】【01】マイカ、シリカ、タルク').ingredients, ['マイカ', 'シリカ', 'タルク']);
+  assert.strictEqual(hasStaleLabel({ id: 'w', brand: 'b', name: 'n', ingredientSource: 'web_page', ingredients: parseIngredientLabel('【限定】【01】マイカ、シリカ、タルク').ingredients } as Product), false);
+  // 見出しの前の一覧（両方の処方に共通の成分）は残す。区切りの無い前置きは外す
+  assert.deepStrictEqual(parseIngredientLabel('水、グリセリン【リニューアル品】BG、エタノール【旧】BG、香料').ingredients, ['水', 'グリセリン', 'BG', 'エタノール']);
+  // 保存した一覧に【】の残った項目があれば読み直す
+  const saved = (ingredients: string[]) => ({ id: 'w', brand: 'キャンメイク', name: 'マシュマロフィニッシュパウダー', ingredientSource: 'web_page', ingredients }) as Product;
+  assert.strictEqual(hasStaleLabel(saved(['【リニューアル品】マイカ', 'シリカ', '【旧】合成フルオロフロゴパイト'])), true);
+  assert.strictEqual(hasStaleLabel(saved(['マイカ', 'シリカ', 'タルク'])), false);
+});
