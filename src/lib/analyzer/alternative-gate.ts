@@ -6,7 +6,7 @@ import { ProductIdentity, registeredMatcher } from '../search/product-identity';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
 import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
 import { findStandardEntry, productUseType, standardNote } from './jp-standards';
-import { candidateSubKind, isMakeupName, productCategory, SubKind, subKindFit } from './product-category';
+import { candidateSubKind, isMakeupName, KindSource, productCategory, SubKind, subKindFit, subKindFromKindText } from './product-category';
 import { FormProfile, formProfile, formSimilarity, hasFormProfile } from './product-form';
 import { findMatchingKnownIngredient, hasCredibleList, labelIngredients } from './ingredient-match';
 import { mayContainAvoidedWord } from './avoided-word';
@@ -267,7 +267,7 @@ const NAMES_THE_CATEGORY: ReadonlySet<SubKind> = new Set(['cushion']);
  * 無くても、NAMES_THE_CATEGORY の下位の種類の語があれば、その種類（お店の名前の確かめでは通していた）。メイク用品の名前
  * （「クッションチーク」）は除く。代わりの商品の確認と、種類で探す依頼の名前の検索の結果に使う
  */
-export function fitsKind(product: Pick<Product, 'category' | 'name'>, category: Product['category'], subKind: SubKind | undefined): boolean {
+export function fitsKind(product: KindSource, category: Product['category'], subKind: SubKind | undefined): boolean {
   const candidate = candidateSubKindOf(product, category, subKind);
   const named =
     subKind && candidate === subKind && NAMES_THE_CATEGORY.has(subKind) && !isMakeupName(product.name) ? category : undefined;
@@ -275,8 +275,14 @@ export function fitsKind(product: Pick<Product, 'category' | 'name'>, category: 
   return subKindFit(subKind, candidate, category) !== 'other';
 }
 
-function candidateSubKindOf(product: Pick<Product, 'name'>, category: Product['category'], wanted: SubKind | undefined): SubKind | undefined {
-  return category === 'other' ? undefined : candidateSubKind(wanted, category, product.name);
+function candidateSubKindOf(
+  product: Pick<Product, 'name' | 'kindText'>,
+  category: Product['category'],
+  wanted: SubKind | undefined
+): SubKind | undefined {
+  if (category === 'other') return undefined;
+  // 名前に下位の種類の語が無ければ、ページに書かれた種類の語（docs/plans/subkind-from-page.md）
+  return candidateSubKind(wanted, category, product.name) ?? subKindFromKindText(category, product.kindText);
 }
 
 /**

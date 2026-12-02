@@ -105,6 +105,7 @@ export async function toProduct(p: PageProduct): Promise<Product> {
     country: 'JP',
     category: p.category,
     barcode: p.barcode,
+    ...(p.kindText && { kindText: p.kindText }),
     ...labelProductFields({
       ingredients: hasIngredients ? p.ingredients : [UNCONFIRMED_INGREDIENTS],
       activeIngredients: p.activeIngredients,

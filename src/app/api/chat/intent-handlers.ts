@@ -103,7 +103,7 @@ async function alternativesResponse(req: AlternativeRequest) {
   return NextResponse.json({
     reply: summarizeAlternatives(req, products, shopCheck),
     ...(products.length > 0 && { productSuggestions: products, suggestionKind: 'alternatives', alternativeCredits: credits }),
-    quickReplies: alternativeQuickReplies(products, shopCheck),
+    quickReplies: alternativeQuickReplies(products, shopCheck, req),
   });
 }
 

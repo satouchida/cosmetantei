@@ -118,6 +118,11 @@ export interface Product {
    */
   sharedSource?: false;
   /**
+   * ページに書かれた種類の語（パンくず・JSON-LD の category などから、種類の語だけ。「クレンジング」「口紅」）。名前に種類の語が
+   * 無い製品（「サンシビオ H2O」）の種類・下位の種類を読むのに使う（analyzer/product-category.ts kindWords。40文字まで）
+   */
+  kindText?: string;
+  /**
    * 同じ製品の、容量・詰替用の違う写し（別のサイトで調べた「大サイズボトル 300ml」など）。チャットの答えのカードで
    * 選べるようにする（src/lib/search/product-copies.ts）。表示だけに使い、リストに入れる・送る製品には付けない
    */

@@ -1,5 +1,6 @@
 import { Product } from './types';
 import { LABEL_LIMITS } from './analyzer/label-parser';
+import { MAX_KIND_TEXT_LENGTH } from './analyzer/product-category';
 
 /**
  * APIリクエストで受け取る製品データの検証
@@ -73,6 +74,7 @@ export function isValidProduct(p: unknown): p is Product {
     (product.imageUrl === undefined || isHttpsUrl(product.imageUrl)) &&
     (product.shopLink === undefined || isShopLink(product.shopLink)) &&
     (product.yahooLink === undefined || isShopLink(product.yahooLink)) &&
+    (product.kindText === undefined || isShortString(product.kindText, MAX_KIND_TEXT_LENGTH)) &&
     (product.cautionIngredients === undefined ||
       (Array.isArray(product.cautionIngredients) &&
         product.cautionIngredients.length <= MAX_INGREDIENTS &&

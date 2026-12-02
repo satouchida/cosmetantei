@@ -87,11 +87,58 @@ const isAlternativeCategory = (c: string): c is AlternativeCategory => Object.ha
  * 名前がリップ・ファンデーション・メイク用品なら、保存された種類より名前を使う（ページの読み取りで
  * リップクリーム・クリームファンデーションが「クリーム」になることがある）
  */
-export function productCategory(product: Pick<Product, 'category' | 'name'>): AlternativeCategory | undefined {
+export function productCategory(product: KindSource): AlternativeCategory | undefined {
   const fromName = kindFromText(product.name);
   if (fromName === 'makeup') return undefined;
   if (fromName === 'lip' || fromName === 'foundation') return fromName;
-  return isAlternativeCategory(product.category) ? product.category : fromName;
+  if (isAlternativeCategory(product.category)) return product.category;
+  if (fromName) return fromName;
+  // 名前にも保存した種類にも無ければ、ページに書かれた種類の語（kindText）。語ごとに読み、違う種類が混ざれば決めない
+  const fromPage = onlyOne(kindTextWords(product.kindText).map(kindFromText));
+  return fromPage === 'makeup' ? undefined : fromPage;
+}
+
+/** 保存した種類の語（kindText）の語 */
+const kindTextWords = (kindText: string | undefined): string[] => (kindText ? kindText.split(' ').filter(Boolean) : []);
+
+/** 値が1種類だけならそれ（「クレンジング・洗顔料」のように違う種類・下位の種類が並べば決めない） */
+function onlyOne<T>(values: (T | undefined)[]): T | undefined {
+  const found = new Set(values.filter((v): v is T => v !== undefined));
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/**
+ * ページに書かれた種類の語（kindText）から、下位の種類。語ごとに読み、違う下位の種類が混ざれば決めない
+ * （パンくずの「クレンジング・洗顔料」を、並びの順でメイク落としにしない）
+ */
+export function subKindFromKindText(kind: AlternativeCategory | undefined, kindText: string | undefined): SubKind | undefined {
+  return onlyOne(kindTextWords(kindText).map((w) => subKindFromText(kind, w)));
+}
+
+/** 種類を読む製品の項目（kindText はページに書かれた種類の語。無い製品もある） */
+export type KindSource = Pick<Product, 'category' | 'name'> & Partial<Pick<Product, 'kindText'>>;
+
+/** 保存する種類の語の長さの上限 */
+export const MAX_KIND_TEXT_LENGTH = 40;
+
+/**
+ * ページに書かれた種類の文（パンくず・JSON-LD の category・題名の種類）から、種類と下位の種類の語だけ
+ * （「ホーム スキンケア クレンジング・メイク落とし」→「クレンジング メイク落とし」）。製品の Product.kindText にし、
+ * 名前に種類の語が無い製品（「サンシビオ H2O」「リップモンスター」）の種類・下位の種類を読む（docs/plans/subkind-from-page.md）。
+ * 宣伝の文は入れない。無ければ ''
+ */
+export function kindWords(text: string): string {
+  const words = text.normalize('NFKC').split(/[\s・･/／>＞|｜,、:：]+/).filter((w) => w && w.length <= 20);
+  const isKindWord = (w: string) =>
+    kindFromText(w) !== undefined || Object.values(SUB_KIND_WORDS).some((list) => list?.some(([pattern]) => pattern.test(w)));
+  // 上限で語の途中を切らない（切った語の頭が、別の種類の語として読まれないように）
+  let out = '';
+  for (const word of new Set(words.filter(isKindWord))) {
+    const next = out ? `${out} ${word}` : word;
+    if (next.length > MAX_KIND_TEXT_LENGTH) break;
+    out = next;
+  }
+  return out;
 }
 
 /** いちばん多い値。どれも無い・同数で決まらなければ undefined */
@@ -104,7 +151,7 @@ export function mostCommon<T>(values: (T | undefined)[]): T | undefined {
 }
 
 /** 製品に多い種類（比較の肌荒れしたコスメ等）。どれも分からない・同数で決まらなければ undefined */
-export function mostCommonCategory(products: Pick<Product, 'category' | 'name'>[]): AlternativeCategory | undefined {
+export function mostCommonCategory(products: KindSource[]): AlternativeCategory | undefined {
   return mostCommon(products.map(productCategory));
 }
 
@@ -279,8 +326,10 @@ export function candidateSubKind(wanted: SubKind | undefined, kind: AlternativeC
 }
 
 /** 製品の下位の種類（productCategory の種類の中で、名前から） */
-export function productSubKind(product: Pick<Product, 'category' | 'name'>): SubKind | undefined {
-  return subKindFromText(productCategory(product), product.name);
+export function productSubKind(product: KindSource): SubKind | undefined {
+  const kind = productCategory(product);
+  // 名前に下位の種類の語が無ければ、ページに書かれた種類の語（「サンシビオ H2O」のページの「クレンジング」）
+  return subKindFromText(kind, product.name) ?? subKindFromKindText(kind, product.kindText);
 }
 
 /**
@@ -288,7 +337,7 @@ export function productSubKind(product: Pick<Product, 'category' | 'name'>): Sub
  * （顔のクリーム2つとハンドクリーム1つで、ハンドクリームだけを探さない）
  */
 export function mostCommonSubKind(
-  products: Pick<Product, 'category' | 'name'>[],
+  products: KindSource[],
   kind: AlternativeCategory | undefined
 ): SubKind | undefined {
   const subKinds = products.filter((p) => kind && productCategory(p) === kind).map(productSubKind);

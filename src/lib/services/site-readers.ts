@@ -1,5 +1,5 @@
 import 'server-only';
-import { categoryFromText } from '../analyzer/product-category';
+import { categoryFromText, kindWords } from '../analyzer/product-category';
 
 /**
  * 決まったサイトの製品ページを、Gemini を使わずにコードで読む（オーナーの判断 2026-11-03）。
@@ -22,6 +22,8 @@ export type SiteItem = {
   quasiDrug: boolean;
   ingredientsFoundOnPage: boolean;
   barcode: string;
+  /** ページに書かれた種類の語だけ（パンくず・JSON-LD の category。kindWords）。無ければ '' */
+  kind: string;
 };
 
 const FETCH_TIMEOUT_MS = 8_000;
@@ -287,6 +289,7 @@ function item(name: string, brand: string, kind: string, label: string, barcode 
     brand: b,
     name: n,
     category: categoryFromText(`${kind} ${n}`) ?? 'other',
+    kind: kindWords(kind),
     ingredients: [cleaned],
     activeIngredients: [],
     quasiDrug: false,

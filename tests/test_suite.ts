@@ -1356,7 +1356,8 @@ test('37. Chat gate: quick-reply labels match every button label in the app', as
   const path = await import('node:path');
   const { QUICK_REPLY_LABELS } = await import('../src/lib/services/chat-gate');
   const { CLIENT_HANDLED_LABELS, getQuickReplyAction } = await import('../src/components/chat/quick-replies');
-  const sources = [...CHAT_ROUTE_FILES, ...CHAT_CONTAINER_FILES].map((file) =>
+  // 下位の種類を選ぶボタンの文は subkind-choice.ts にある（返答のボタンとして出す。docs/plans/subkind-from-page.md）
+  const sources = [...CHAT_ROUTE_FILES, ...CHAT_CONTAINER_FILES, 'src/lib/services/subkind-choice.ts'].map((file) =>
     fs.readFileSync(path.join(process.cwd(), file), 'utf-8')
   );
   const found = new Set<string>();
@@ -1735,9 +1736,10 @@ test('47. Quick-reply buttons: UI actions stay in the browser; only research req
   const { getQuickReplyAction, CLIENT_HANDLED_LABELS } = await import('../src/components/chat/quick-replies');
   const { QUICK_REPLY_LABELS } = await import('../src/lib/services/chat-gate');
 
+  // 代わりの商品探しのボタンだけ（下位の種類を選ぶボタンも代わりの商品探し。docs/plans/subkind-from-page.md）
   assert.deepStrictEqual(
     [...QUICK_REPLY_LABELS].sort(),
-    ['💡 原因候補を含まないアイテムは？'],
+    ['💡 原因候補を含まないアイテムは？', '💡 メイク落としで探す', '💡 洗顔料で探す', '💡 ボディソープで探す', '💡 口紅で探す', '💡 リップケアで探す'].sort(),
     'Only research requests are sent to the server as-is'
   );
 
@@ -15463,4 +15465,105 @@ test('253. Only a list that can show what is in the product counts as checked (l
   assert.strictEqual(hasStaleLabel(saved(['水', 'エタノール 備考 ※鉱物油', '石油系界面活性剤', '香料'])), true);
   assert.strictEqual(hasStaleLabel(saved(['水', 'BG', '※鉱物油', 'パラベン', '着色料不使用'])), true);
   assert.strictEqual(hasStaleLabel(saved(['トラネキサム酸※', '水', 'BG'])), false);
+});
+
+test('254. A product whose name has no subkind word gets it from the page (「サンシビオ H2O」 is a makeup remover, 「リップモンスター」 a lipstick), and when the subkind still isn\'t known for cleansers and lips, 💡 asks which kind to find instead of mixing (live 2026-12-02, day 3 finding 4)', async () => {
+  const { kindWords, productSubKind, productCategory } = await import('../src/lib/analyzer/product-category');
+  const { fitsKind } = await import('../src/lib/analyzer/alternative-gate');
+  const { isValidProduct } = await import('../src/lib/product-validation');
+  const { readProductPages } = await import('../src/lib/services/page-reader');
+  const { toProduct } = await import('../src/lib/services/web-research');
+  const { alternativeRequest, alternativeQuickReplies, summarizeAlternatives, findAlternatives } = await import('../src/lib/services/alternatives-service');
+  const { QUICK_REPLY_INTENTS } = await import('../src/lib/services/chat-gate');
+
+  // Step 1：ページの種類の文からは、種類の語だけを残す
+  assert.strictEqual(kindWords('ホーム スキンケア・基礎化粧品 クレンジング・メイク落とし'), 'クレンジング メイク落とし');
+  assert.strictEqual(kindWords('口紅'), '口紅');
+  assert.strictEqual(kindWords('人気No.1 送料無料 公式ショップ'), '');
+  // 上限で語の途中を切らない
+  const many = 'クレンジング 洗顔料 化粧水 乳液 美容液 クリーム 日焼け止め パック シートマスク リップクリーム';
+  const kept = kindWords(many);
+  assert.ok(kept.length <= 40, kept);
+  assert.ok(kept.split(' ').every((w) => many.split(' ').includes(w)), kept);
+  // 違う下位の種類・種類が並ぶページ（「クレンジング・洗顔料」）は、どれにも決めない
+  const { subKindFromKindText } = await import('../src/lib/analyzer/product-category');
+  assert.strictEqual(subKindFromKindText('cleanser', 'クレンジング 洗顔料'), undefined);
+  assert.strictEqual(subKindFromKindText('cleanser', 'クレンジング メイク落とし'), 'makeup_remover');
+  assert.strictEqual(productCategory({ id: 'x', brand: 'b', name: 'テスト', category: 'other', kindText: '化粧水 乳液' } as Product), undefined);
+  const bioderma = { id: 'b', brand: 'ビオデルマ', name: 'サンシビオ H2O 片手プッシュポンプ', category: 'cleanser' } as Product;
+  assert.strictEqual(productSubKind(bioderma), undefined);
+  assert.strictEqual(productSubKind({ ...bioderma, kindText: 'クレンジング' }), 'makeup_remover');
+  // 名前の語が先（名前が洗顔フォームなら、ページの「クレンジング」より洗顔料）
+  assert.strictEqual(productSubKind({ ...bioderma, name: 'サンシビオ 洗顔フォーム', kindText: 'クレンジング' }), 'face_wash');
+  assert.strictEqual(productSubKind({ id: 'k', brand: 'KATE', name: 'リップモンスターQ Q03 宮廷の密約', category: 'lip', kindText: '口紅' } as Product), 'lip_color');
+  // 保存した種類が無く、名前にも種類の語が無ければ、ページの種類
+  assert.strictEqual(productCategory({ ...bioderma, category: 'other', kindText: 'クレンジング' }), 'cleanser');
+  // 候補も同じ：ページの種類の語で、メイク落としを探すときに洗顔料を出さない
+  assert.strictEqual(fitsKind({ ...bioderma, kindText: 'クレンジング' }, 'cleanser', 'makeup_remover'), true);
+  assert.strictEqual(fitsKind({ ...bioderma, name: 'サンシビオ H2O ポンプ', kindText: '洗顔料' }, 'cleanser', 'makeup_remover'), false);
+  // 送り返された製品の確かめ：長い種類の文は受け付けない
+  const valid = { ...bioderma, country: 'JP', ingredients: ['水'] };
+  assert.ok(isValidProduct({ ...valid, kindText: 'クレンジング' }));
+  assert.ok(!isValidProduct({ ...valid, kindText: 'あ'.repeat(41) }));
+
+  // ページの読み取り：LIPS の JSON-LD の category が、製品の kindText になる
+  const page =
+    `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'ケイト リップモンスターQ Q03', brand: { '@type': 'Brand', name: 'KATE' }, category: '口紅' })}</script>` +
+    '<div class="LipsModal ProductElementsModal"><div class="ProductElementsModal__elements">' +
+    ['ミネラルオイル', 'ポリブテン', '合成ワックス'].map((n) => `<div class="ProductElementsModal__element"><div class="ProductElementsModal__element-name">${n}</div></div></div></div>`).join('') +
+    '</div></div>';
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => {
+    const url = String(input);
+    if (url !== 'https://lipscosme.com/products/9') return new Response('offline in tests', { status: 503 });
+    const res = new Response(page, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    Object.defineProperty(res, 'url', { value: url });
+    return res;
+  }) as typeof fetch;
+  try {
+    const read = await readProductPages(['https://lipscosme.com/products/9'], 'ケイト リップモンスター');
+    assert.strictEqual(read?.products[0]?.kindText, '口紅');
+    const saved = await toProduct(read!.products[0]);
+    assert.strictEqual(saved.kindText, '口紅');
+    assert.strictEqual(productSubKind(saved), 'lip_color');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Step 2：比較リストのクレンジング・リップで下位の種類が分からなければ、探さずに選んでもらう
+  const routine = (bad: Product[]) => ({ badProducts: bad, safeProducts: [], currentlyUsing: [] });
+  const badList = { ...bioderma, country: 'JP', ingredients: ['水', 'PG', 'PEG-6(カプリル酸/カプリン酸)グリセリズ', 'セトリモニウムブロミド'], ingredientSource: 'web_page' } as Product;
+  const ask = alternativeRequest('💡 原因候補を含まないアイテムは？', routine([badList]))!;
+  assert.strictEqual(ask.category, 'cleanser');
+  assert.strictEqual(ask.subKindChoice, true);
+  assert.deepStrictEqual(alternativeQuickReplies([], null, ask), ['💡 メイク落としで探す', '💡 洗顔料で探す', '💡 ボディソープで探す', '🔍 別のコスメを調べる']);
+  assert.ok(summarizeAlternatives(ask, []).includes('メイク落とし・洗顔料・ボディソープのどれか分からない'));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (m: unknown) => void logs.push(String(m));
+  try {
+    assert.deepStrictEqual((await findAlternatives(ask)).products, []);
+  } finally {
+    console.log = originalLog;
+  }
+  const logLine = logs.find((l) => l.startsWith('[alternatives] '))!;
+  const logged = JSON.parse(logLine.slice('[alternatives] '.length));
+  assert.deepStrictEqual([logged.answeredBy, logged.saved, logged.shop], ['none', 0, null], 'nothing is searched');
+  // 選んだボタン：種類と下位の種類が決まり、比較リストの候補成分は避けたまま
+  const chosen = alternativeRequest('💡 メイク落としで探す', routine([badList]))!;
+  assert.strictEqual(chosen.subKind, 'makeup_remover');
+  assert.strictEqual(chosen.subKindChoice, undefined);
+  assert.ok(chosen.avoid.length > 0, 'the culprits of the list are still avoided');
+  // ページの種類の語がある製品は聞かない。クリームは今までどおり（下位の種類が無くても探す）
+  assert.strictEqual(alternativeRequest('💡 原因候補を含まないアイテムは？', routine([{ ...badList, kindText: 'クレンジング' }]))!.subKindChoice, undefined);
+  const cream = { ...badList, category: 'cream', name: 'テスト254 しっとり' } as Product;
+  assert.strictEqual(alternativeRequest('💡 原因候補を含まないアイテムは？', routine([cream]))!.subKindChoice, undefined);
+  // 種類でない語で頼まれたら（「下地を探して」）、下位の種類を聞かない
+  assert.strictEqual(alternativeRequest('下地で代わりを探して', routine([badList]))!.subKindChoice, undefined);
+  // 共有のリンク・画像から読み込んでも、種類の語は残る
+  const { serializeRoutine, parseRoutine } = await import('../src/lib/routine-share');
+  const shared = parseRoutine(serializeRoutine({ badProducts: [{ ...badList, kindText: 'クレンジング' }], usable: [] }, Date.now()), Date.now());
+  assert.strictEqual(shared?.badProducts[0]?.kindText, 'クレンジング');
+  // ボタンの文は、ゲートで代わりの商品探しとして扱う
+  for (const label of ['💡 メイク落としで探す', '💡 口紅で探す', '💡 リップケアで探す']) assert.strictEqual(QUICK_REPLY_INTENTS[label], 'find_alternative');
 });

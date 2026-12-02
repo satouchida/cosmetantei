@@ -94,6 +94,8 @@ function sanitizeProduct(item: Product): Product | null {
   if (item.isQuasiDrug !== undefined) product.isQuasiDrug = item.isQuasiDrug;
   if (item.undisclosedIngredientCount !== undefined) product.undisclosedIngredientCount = item.undisclosedIngredientCount;
   if (item.ingredientSource !== undefined) product.ingredientSource = item.ingredientSource;
+  // ページに書かれた種類の語（長さは isValidProduct で確かめ済み）。名前に種類の語が無い製品の種類を読む
+  if (item.kindText !== undefined) product.kindText = item.kindText;
   if (item.sourceUrl !== undefined && /^https:\/\//i.test(item.sourceUrl) && isPlainLabelText(item.sourceUrl)) product.sourceUrl = item.sourceUrl;
   return product;
 }

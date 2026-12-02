@@ -7,6 +7,7 @@ import { runAfterResponse } from '../server/cloudflare';
 import { runWorkersAI } from '../server/workers-ai';
 import { isCosmeticTopicRelevant, isJailbreakAttempt, OFF_TOPIC_REPLY_JA } from './gemini';
 import { isGreetingOrConsultation } from './query-check';
+import { SUB_KIND_CHOICE_LABELS } from './subkind-choice';
 import { ClefModel, clefModelId, clefModelSetting } from './clef-models';
 
 /**
@@ -86,6 +87,8 @@ const INTENTS: GateIntent[] = [
  */
 export const QUICK_REPLY_INTENTS: Readonly<Record<string, GateIntent>> = {
   '💡 原因候補を含まないアイテムは？': 'find_alternative',
+  // 下位の種類を選んでもらうボタン（「💡 メイク落としで探す」。subkind-choice.ts）
+  ...Object.fromEntries(SUB_KIND_CHOICE_LABELS.map((label) => [label, 'find_alternative' as const])),
 };
 export const QUICK_REPLY_LABELS: ReadonlySet<string> = new Set(Object.keys(QUICK_REPLY_INTENTS));
 
