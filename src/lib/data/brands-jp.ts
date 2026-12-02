@@ -134,6 +134,8 @@ export const BRANDS_JP: BrandEntry[] = [
   // 楽天の名前は「【to/one】ベース ルミネッセンス トーン | …」（【】は飾りとして外れ、「ベース」がブランドの行になっていた）。
   // 読みの「トーン」は「ルミネッセンス トーン」のような普通の語なので、別名にしない
   { name: 'to/one' },
+  // to/one の会社（brand 欄が「マッシュビューティーラボ / to/one」の製品。2026-12-02 の live）
+  { name: 'マッシュビューティーラボ', aliases: ['MASH Beauty Lab'], maker: true },
   { name: 'SHIRO', kana: 'シロ' },
   { name: 'アクセーヌ', aliases: ['ACSEINE'] },
   { name: 'プラチナレーベル', aliases: ['Platinum Label'] }, // ドウシシャ。楽天の名前は「CICA シカ … プラチナレーベル ドウシシャ」

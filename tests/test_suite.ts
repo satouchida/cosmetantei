@@ -15396,3 +15396,19 @@ test('251. A listed brand with 「/」 in its name (to/one) is read whole in a b
   assert.deepStrictEqual(listedBrandKeys('花王 / キュレル').sort(), ['キュレル', '花王'].sort());
   assert.strictEqual(listedBrandName('花王 / キュレル'), 'キュレル');
 });
+
+test('252. A brand field 「maker / to/one」 keeps to/one whole when it is split at 「/」, and マッシュビューティーラボ is to/one\'s maker: 「マッシュビューティーラボ / to/one」 shows to/one (live 2026-12-02: 「to/one ペタル エッセンス グロス」 cards showed the whole field); separate brands written with 「/」 are still split', async () => {
+  const { brandFieldParts, listedBrandKeys } = await import('../src/lib/search/product-match');
+  const { getDisplayBrand } = await import('../src/lib/display-brand');
+  const { isSameProduct } = await import('../src/lib/search/product-identity');
+  for (const field of ['マッシュビューティーラボ / to/one', 'マッシュビューティーラボ/to/one']) {
+    assert.deepStrictEqual(brandFieldParts(field), ['マッシュビューティーラボ', 'to/one'], field);
+    assert.deepStrictEqual(listedBrandKeys(field), ['マッシュビューティーラボ', 'toone'], field);
+    assert.strictEqual(getDisplayBrand(field, 'トーン ペタル エッセンス グロス'), 'to/one', field);
+  }
+  assert.deepStrictEqual(brandFieldParts('花王/キュレル'), ['花王', 'キュレル']);
+  assert.deepStrictEqual(brandFieldParts('ABC/one'), ['ABC', 'one']);
+  assert.strictEqual(getDisplayBrand('ABC/one', '乳液'), 'ABC/one');
+  const p = (id: string, brand: string, name: string) => ({ id, brand, name, ingredients: [] as string[] });
+  assert.ok(!isSameProduct(p('a', 'マッシュビューティーラボ / to/one', 'ペタル エッセンス グロス'), p('b', 'ONE BY KOSE', 'ペタル エッセンス グロス')));
+});

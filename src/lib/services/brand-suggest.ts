@@ -1,5 +1,5 @@
 import { BRANDS_JP, BrandEntry } from '../data/brands-jp';
-import { rankProducts, searchKey } from '../search/product-match';
+import { brandFieldParts, rankProducts, searchKey } from '../search/product-match';
 import { Product } from '../types';
 
 /**
@@ -315,7 +315,7 @@ export function listedBrandName(brandField: string): string | null {
   const whole = wholeListedBrand(brandField);
   if (whole) return whole;
   const found = new Set<BrandEntry>();
-  for (const part of brandField.split(/[/／,，、]/)) {
+  for (const part of brandFieldParts(brandField)) {
     if (!searchKey(part)) continue;
     const entry = seedEntry(part) ?? readingPairEntry(part) ?? sameBrandSpellingsEntry(part);
     const entries = entry ? [entry] : spacedWordEntries(part);
@@ -332,7 +332,7 @@ export function listedBrandName(brandField: string): string | null {
  * （「Curel (ちふれ)」は別々のブランドなので決めない）。「to/one」「TO/ONE」「to/one（トーン）」は「/」で分ける前にここで見る
  * （分けると「to」「one」になる）。無ければ null
  */
-export function wholeListedBrand(brandField: string): string | null {
+function wholeListedBrand(brandField: string): string | null {
   const field = brandField.normalize('NFKC').trim();
   const whole = seedEntry(field);
   if (whole) return whole.name;

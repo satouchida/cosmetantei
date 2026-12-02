@@ -94,6 +94,24 @@ function leadingBrand(words: string[], forQuery = false): [string, number] | nul
   return null;
 }
 
+/**
+ * brand 欄を「/」「,」「、」で分けた部分（「花王 / キュレル」→ 花王, キュレル）。区切りの前後に空白が無く、つなぐと一覧のブランドの
+ * 書き方になるところ（「マッシュビューティーラボ / to/one」の to/one）は分けない
+ */
+export function brandFieldParts(brandField: string): string[] {
+  const pieces = brandField.normalize('NFKC').split(/([/／,，、])/);
+  const parts = [pieces[0]];
+  for (let i = 1; i < pieces.length; i += 2) {
+    const before = parts[parts.length - 1];
+    const after = pieces[i + 1];
+    const joint = `${before.split(/\s/).pop()}${pieces[i]}${after.split(/\s/)[0]}`;
+    const listed = !/\s$/.test(before) && !/^\s/.test(after) && listedBrands(false).has(searchKey(joint));
+    if (listed) parts[parts.length - 1] = before + pieces[i] + after;
+    else parts.push(after);
+  }
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
 /** 欄の後ろの読みの括弧（「to/one（トーン）」の「（トーン）」）を除く */
 function withoutReadingSuffix(text: string): string {
   return text.replace(/\s*[(（][^()（）]*[)）]\s*$/, '').trim();
@@ -110,7 +128,7 @@ export function listedBrandKeys(brandField: string): string[] {
   const whole = leadingBrand(words);
   if (whole && whole[1] === words.length) return [whole[0]];
   const keys = new Set<string>();
-  for (const part of brandField.normalize('NFKC').split(/[/,、]/)) {
+  for (const part of brandFieldParts(brandField)) {
     const hit = leadingBrand(part.trim().split(/\s+/).filter(Boolean));
     if (hit) keys.add(hit[0]);
   }
