@@ -36,20 +36,58 @@ interface SiteReader {
   read(html: string, target: string): SiteItem | null;
 }
 
+/**
+ * ロート製薬オンラインの robots.txt で読まないページ（/category の下のもの。2026-12-02 に確かめた）。
+ * 製品ページは /category/…/数字.html
+ */
+const ROHTO_DISALLOWED = [
+  '/category/senobic-renewal',
+  '/category/episteme-campaign',
+  '/category/koujihada-',
+  '/category/supplement/senobic/senobic_premium',
+  '/category/senobic-milktea_2110',
+  '/category/mail-campaign',
+  '/category/atorrege_campaign',
+  '/category/mothersday-2022',
+  '/category/clearvision-pre',
+  '/category/kurokami-campaign',
+  '/category/reset-2212open',
+  '/category/newhabit-campaign',
+  '/category/skio-starter',
+  '/category/employee',
+  '/category/pica_closed',
+  '/category/skincare/skio/Y00115.html',
+  '/category/present',
+];
+
 const READERS: Record<string, SiteReader> = {
-  // LIPS：製品・色の製品ページ。成分は「成分情報」の欄に1成分ずつ（全成分の順）
+  // LIPS：製品・色の製品ページ。成分は「成分情報」の欄に1成分ずつ（全成分の順）。
+  // 医薬部外品の有効成分は、その成分の札（type="active_ingredient"「有効成分」）でわかる（2026-12-02 に確かめた）
   'lipscosme.com': {
     pageUrl: (u) => (/^\/(products|product_patterns)\/\d+\/?$/.test(u.pathname) ? `https://lipscosme.com${u.pathname}` : null),
     read(html) {
       // 成分の欄が2つ以上ある（別の色・製品の成分が混ざる）ページは読まない（Gemini で読む）
       if ((html.match(/class="LipsModal (?:ProductElementsModal|ProductPatternElementsModal)"/g) ?? []).length !== 1) return null;
       const product = jsonLdProduct(html);
-      const names = [...html.matchAll(/(?:ProductPatternElementsModal|ProductElementsModal)__element-name">([^<]*)</g)].map((m) =>
-        decodeEntities(m[1])
-      );
-      if (!product || names.length === 0) return null;
+      const matches = [...html.matchAll(/(?:ProductPatternElementsModal|ProductElementsModal)__element-name">([^<]*)</g)];
+      const rows = matches.map((m, i) => {
+        // 成分の札は名前の後ろ、その成分の欄が閉じる（</div> が3つ続く）まで。札の欄の中では </div> は2つまでしか続かない。
+        // 次の成分の名前（最後の成分は 2,000 文字）より先は見ない（形が変わっても、隣の成分の札を読まず、ページ全体も探さない）
+        const limit = i + 1 < matches.length ? matches[i + 1].index : Math.min(html.length, m.index + 2_000);
+        const found = html.indexOf('</div></div></div>', m.index);
+        const end = found >= 0 && found < limit ? found : limit;
+        return { name: decodeEntities(m[1]), active: html.slice(m.index, end).includes('type="active_ingredient"') };
+      });
+      if (!product || rows.length === 0) return null;
       const category = typeof product.category === 'string' ? product.category : '';
-      return item(product.name, brandName(product.brand), category, names.join('\n'));
+      const actives = rows.filter((r) => r.active).map((r) => r.name);
+      const others = rows.filter((r) => !r.active).map((r) => r.name);
+      // 有効成分があれば「有効成分」「その他の成分」の見出しを付けて、有効成分を分けて読ませる
+      const label =
+        actives.length > 0
+          ? `有効成分:\n${actives.join('\n')}${others.length > 0 ? `\nその他の成分:\n${others.join('\n')}` : ''}`
+          : rows.map((r) => r.name).join('\n');
+      return item(product.name, brandName(product.brand), category, label);
     },
   },
   // 資生堂オンラインストア：「詳細情報」の色ごとの表の「成分」の行。色の名前は選ぶ欄の文字
@@ -87,6 +125,39 @@ const READERS: Record<string, SiteReader> = {
       // パンくず（「化粧水」など）から種類
       const crumbs = [...html.matchAll(/itemprop="name">([^<]{1,30})<\/span>/g)].map((m) => decodeEntities(m[1])).join(' ');
       return item(decodeEntities(name), decodeEntities(brand), crumbs, textOf(label), jan);
+    },
+  },
+  // ロート製薬オンライン：製品の表（spec-wrapper）の「成分」の欄。医薬部外品は「有効成分」と「その他成分」の2つの欄に分かれる
+  // （Gemini は片方の欄だけを読むことがあるので、コードで2つをつなぐ。2026-12-02 に確かめた）
+  'www.shop.rohto.co.jp': {
+    pageUrl: (u) =>
+      /^\/category\/(?:[a-z0-9_-]+\/){1,4}\d+\.html$/.test(u.pathname) && !ROHTO_DISALLOWED.some((p) => u.pathname.startsWith(p))
+        ? `https://www.shop.rohto.co.jp${u.pathname}`
+        : null,
+    read(html) {
+      const product = jsonLdProduct(html);
+      // 表の中には div が無い（欄は dl・dt・dd だけ）ので、最初の </div> までが表
+      const table = html.match(/<div id="spec-wrapper">([\s\S]*?)<\/div>/)?.[1];
+      if (!product || !table) return null;
+      const specs = new Map<string, string>();
+      for (const m of table.matchAll(/<dt class="spec_ttl">([^<]*)<\/dt>\s*<dd class="spec_body">([\s\S]*?)<\/dd>/g)) {
+        const title = decodeEntities(m[1]).trim();
+        // 同じ欄が2つ以上ある（別の種類・容量の成分が混ざる）ページは読まない（Gemini で読む）
+        if (specs.has(title)) return null;
+        specs.set(title, textOf(m[2]));
+      }
+      const actives = specs.get('有効成分');
+      const others = specs.get('その他成分') ?? specs.get('その他の成分');
+      const split = actives !== undefined || others !== undefined;
+      // 有効成分の欄だけ・その他の欄だけのページは、全成分ではないので読まない（Gemini で読む）
+      if (split && (!actives || !others)) return null;
+      const label = split ? `有効成分:${actives}\nその他の成分:${others}` : (specs.get('成分') ?? specs.get('全成分'));
+      if (!label) return null;
+      // 「【医薬部外品】」は商品名に入れない（成分表示の見出しで医薬部外品とわかる）
+      const name = product.name.replace(/^\s*【医薬部外品】\s*/, '');
+      // 販売名（「ハダラボモイスト化粧水d」）に種類の語があることが多い
+      const salesName = html.match(/<dt>販売名<\/dt>\s*<dd>([^<]*)<\/dd>/)?.[1] ?? '';
+      return item(name, brandName(product.brand), decodeEntities(salesName), label);
     },
   },
   // キャンメイク：色ごとの成分がページの colorGroups（JSON）にある（色の多い製品の多くで、色ごとに成分が違う）

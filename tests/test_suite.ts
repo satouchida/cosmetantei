@@ -2267,7 +2267,8 @@ test('60. Saved Open Beauty Facts products split by the old rules are fetched ag
   const { hasStaleLabel, LABEL_FORMAT, labelProductFields, parseIngredientLabel } = await import(
     '../src/lib/analyzer/label-parser'
   );
-  const old = verifiedProduct({ ingredients: ['水', '1', '3-ブチレングリコール'] });
+  // 古い方式だけで決まる（「1」「3-ブチレングリコール」のような分け方の跡は出典を問わず取り直す。test 248）
+  const old = verifiedProduct({ ingredients: ['水', 'BG'] });
   assert.strictEqual(hasStaleLabel(old), true);
   assert.strictEqual(hasStaleLabel({ ...old, labelFormat: LABEL_FORMAT }), false);
   assert.strictEqual(hasStaleLabel({ ...old, ingredientSource: 'web_page' }), false, 'Web pages were never split by the old rules');
@@ -15196,4 +15197,155 @@ test('244. The same product saved from two sites shows as one card, and its othe
   assert.deepStrictEqual(sized.map((x) => [x.id, x.sizeVariants?.map((v) => v.id)]), [['s1', ['s3']]]);
   assert.deepStrictEqual(sizeOptionLabels(['極潤ヒアルロン液', '極潤ヒアルロン液 ミニサイズ 20ml']), ['通常サイズ', 'ミニサイズ 20mL']);
   assert.deepStrictEqual(sizeOptionLabels(['泡洗顔料', '泡洗顔料 大サイズボトル 300ml', '泡洗顔料 つめかえ用 130ml']), ['通常サイズ', '大容量 300mL', '詰替用 130mL']);
+});
+
+test('245. A position number written with 「、」 stays in the name (LIPS 「1、3-ブチレングリコール」 was saved as 「1」 and 「3-ブチレングリコール」, live 2026-12-02)', async () => {
+  const { parseIngredientLabel, splitIngredientList } = await import('../src/lib/analyzer/label-parser');
+  assert.deepStrictEqual(splitIngredientList('精製水\n1、3-ブチレングリコール\n濃グリセリン'), ['精製水', '1,3-ブチレングリコール', '濃グリセリン']);
+  assert.deepStrictEqual(splitIngredientList('水、1、2、6-ヘキサントリオール、BG'), ['水', '1,2,6-ヘキサントリオール', 'BG']);
+  assert.deepStrictEqual(splitIngredientList('水、 1、2-ヘキサンジオール'), ['水', '1,2-ヘキサンジオール']);
+  // 位置番号の続きでなければ区切る
+  assert.deepStrictEqual(splitIngredientList('1\nグリセリン'), ['1', 'グリセリン']);
+  assert.deepStrictEqual(splitIngredientList('水、1、グリセリン'), ['水', '1', 'グリセリン']);
+  assert.deepStrictEqual(splitIngredientList('ポリソルベート80、1,2-ヘキサンジオール'), ['ポリソルベート80', '1,2-ヘキサンジオール']);
+  assert.deepStrictEqual(splitIngredientList('水、BG、100、3-ブチレン'), ['水', 'BG', '100', '3-ブチレン'], 'Three digits are not a position number');
+  assert.deepStrictEqual(parseIngredientLabel('水、1、3-ブチレングリコール').ingredients, ['水', '1,3-ブチレングリコール']);
+});
+
+test('246. 「●」「◆」「■」 before 有効成分 / その他の成分 are heading marks (@cosme SHOPPING 「●有効成分…アスコルビン酸 ●その他の成分…」, live 2026-12-02)', async () => {
+  const { parseIngredientLabel } = await import('../src/lib/analyzer/label-parser');
+  const cosme = parseIngredientLabel('●有効成分…アスコルビン酸(活性型ビタミンC)、グリチルリチン酸ジカリウム ●その他の成分…BG、エデト酸塩、香料');
+  assert.deepStrictEqual(cosme.activeIngredients, ['アスコルビン酸(活性型ビタミンC)', 'グリチルリチン酸ジカリウム']);
+  assert.deepStrictEqual(cosme.ingredients, ['BG', 'エデト酸塩', '香料']);
+  assert.strictEqual(cosme.isQuasiDrug, true);
+  assert.deepStrictEqual(parseIngredientLabel('◆有効成分:トラネキサム酸\n■その他の成分:水、BG').activeIngredients, ['トラネキサム酸']);
+  assert.deepStrictEqual(parseIngredientLabel('◆有効成分:トラネキサム酸\n■その他の成分:水、BG').ingredients, ['水', 'BG']);
+  // 前の成分に続けて書かれても、後ろに「:」があれば見出し（印は前の成分に残さない）
+  assert.deepStrictEqual(parseIngredientLabel('有効成分:トラネキサム酸●その他の成分:水').ingredients, ['水']);
+  assert.deepStrictEqual(parseIngredientLabel('有効成分:トラネキサム酸●その他の成分:水').activeIngredients, ['トラネキサム酸']);
+  // 成分名の中の「●」では区切らない
+  const inName = parseIngredientLabel('水、ハーブ●有効成分エキス、BG');
+  assert.deepStrictEqual(inName.ingredients, ['水', 'ハーブ●有効成分エキス', 'BG']);
+  assert.strictEqual(inName.isQuasiDrug, false);
+});
+
+test('247. LIPS actives are read from their 「有効成分」 tag, and ロート製薬オンライン pages join the 有効成分 and その他成分 blocks (live 2026-12-02)', async () => {
+  const { isSiteReadable } = await import('../src/lib/services/site-readers');
+  const { readProductPages } = await import('../src/lib/services/page-reader');
+  assert.ok(isSiteReadable('https://www.shop.rohto.co.jp/category/skincare/melanocc/169658.html'));
+  assert.ok(isSiteReadable('https://www.shop.rohto.co.jp/category/skincare/hadalabo/gokujyun/155712.html?x=1'));
+  assert.ok(!isSiteReadable('https://www.shop.rohto.co.jp/category/skincare/melanocc'), 'A category page is not a product page');
+  assert.ok(!isSiteReadable('https://www.shop.rohto.co.jp/category/koujihada-tr/123.html'), 'robots.txt disallows it');
+  assert.ok(!isSiteReadable('https://www.shop.rohto.co.jp/category/skincare/skio/Y00115.html'));
+  assert.ok(!isSiteReadable('https://www.shop.rohto.co.jp/CATEGORY/senobic-renewal/1.html'), 'Only the lower-case paths checked against robots.txt');
+  assert.ok(!isSiteReadable('https://shop.rohto.co.jp.evil.example/category/skincare/1.html'));
+
+  const ld = (o: object) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
+  const lipsRow = (name: string, tags: [string, string][]) =>
+    `<div class="ProductElementsModal__element"><div class="ProductElementsModal__element-icon" type="positive"></div><div class="ProductElementsModal__element-main"><div class="ProductElementsModal__element-name">${name}</div>` +
+    (tags.length
+      ? `<div class="ProductElementsModal__element-labels">${tags.map(([type, text]) => `<div class="ProductElementsModal__element-labels-label" type="${type}">${text}</div>`).join('')}</div>`
+      : '') +
+    '</div></div>';
+  const lips = (rows: string[]) =>
+    ld({ '@type': 'Product', name: 'イハダ 薬用リセットオイル（医薬部外品）', brand: { '@type': 'Brand', name: 'IHADA' }, category: 'フェイスオイル' }) +
+    '<div class="LipsModal ProductElementsModal"><div class="ProductElementsModal__elements">' +
+    rows.join('') +
+    '</div><div class="ProductElementsModal__attention">※ 注記</div></div>';
+  const rohtoSpec = (specs: [string, string][]) =>
+    ld({ '@type': 'Product', name: '【医薬部外品】テストCC 薬用 美容液', sku: '169658', brand: { '@type': 'Thing', name: 'テストＣＣ' } }) +
+    '<h1 class="name">【医薬部外品】テストCC 薬用 美容液</h1><div class="data-table"><dl><dt>販売名</dt><dd>テストホワイトCG</dd></dl>' +
+    '<div id="spec-wrapper">' +
+    specs.map(([t, b]) => `<dl class="spec_list"><dt class="spec_ttl">${t}</dt><dd class="spec_body">${b}</dd></dl>`).join('') +
+    '</div></div>';
+  const pages: Record<string, string> = {
+    'https://lipscosme.com/products/1': lips([
+      lipsRow('グリチルリチン酸ジカリウム', [['positive', '抗炎症'], ['active_ingredient', '有効成分']]),
+      lipsRow('酢酸DL-α-トコフェロール', [['active_ingredient', '有効成分']]),
+      lipsRow('精製水', []),
+      lipsRow('1、3-ブチレングリコール', [['positive', '保湿']]),
+      lipsRow('フェノキシエタノール', [['normal', '防腐剤']]),
+    ]),
+    // 有効成分の札が無い製品は今までどおり（化粧品の「グリチルリチン酸2K」は有効成分ではない）
+    'https://lipscosme.com/products/2': lips([lipsRow('水', []), lipsRow('BG', []), lipsRow('グリチルリチン酸2K', [['positive', '抗炎症']])]),
+    'https://www.shop.rohto.co.jp/category/skincare/testcc/1.html': rohtoSpec([
+      ['有効成分', 'アスコルビン酸（活性型ビタミンC）、イソプロピルメチルフェノール'],
+      ['その他成分', 'エトキシジグリコール、BG、香料'],
+      ['使用上の注意', '○傷、はれもの<br>○目に入らないよう'],
+    ]),
+    'https://www.shop.rohto.co.jp/category/skincare/testcc/2.html': rohtoSpec([['成分', '水、BG、ヒアルロン酸Na'], ['使用上の注意', '○傷']]),
+    // 片方の欄だけのページ・同じ欄が2つあるページは読まない（Gemini に回す）
+    'https://www.shop.rohto.co.jp/category/skincare/testcc/3.html': rohtoSpec([['その他成分', 'エトキシジグリコール、BG、香料']]),
+    'https://www.shop.rohto.co.jp/category/skincare/testcc/4.html': rohtoSpec([['成分', '水、BG'], ['成分', '水、グリセリン']]),
+  };
+  const requested: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => {
+    const url = String(input);
+    requested.push(url);
+    const html = pages[url];
+    if (html === undefined) return new Response('offline in tests', { status: 503 });
+    const res = new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    Object.defineProperty(res, 'url', { value: url });
+    return res;
+  }) as typeof fetch;
+  try {
+    const read = await readProductPages(Object.keys(pages).slice(0, 4), 'テスト');
+    assert.ok(read);
+    assert.ok(!requested.some((u) => u.includes('generateContent')), 'Gemini is not called for these pages');
+    assert.deepStrictEqual(
+      read.products.map((p) => [p.sourceUrl, p.brand, p.name, p.category, p.ingredients, p.activeIngredients, p.isQuasiDrug]),
+      [
+        ['https://lipscosme.com/products/1', 'IHADA', 'イハダ 薬用リセットオイル（医薬部外品）', 'other', ['精製水', '1,3-ブチレングリコール', 'フェノキシエタノール'], ['グリチルリチン酸ジカリウム', '酢酸DL-α-トコフェロール'], true],
+        ['https://lipscosme.com/products/2', 'IHADA', 'イハダ 薬用リセットオイル（医薬部外品）', 'other', ['水', 'BG', 'グリチルリチン酸2K'], [], false],
+        ['https://www.shop.rohto.co.jp/category/skincare/testcc/1.html', 'テストＣＣ', 'テストCC 薬用 美容液', 'serum', ['エトキシジグリコール', 'BG', '香料'], ['アスコルビン酸(活性型ビタミンC)', 'イソプロピルメチルフェノール'], true],
+        ['https://www.shop.rohto.co.jp/category/skincare/testcc/2.html', 'テストＣＣ', 'テストCC 薬用 美容液', 'serum', ['水', 'BG', 'ヒアルロン酸Na'], [], false],
+      ]
+    );
+    const { readSitePage } = await import('../src/lib/services/site-readers');
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      assert.strictEqual(await readSitePage('https://www.shop.rohto.co.jp/category/skincare/testcc/3.html'), null, 'Only one block: not a full label');
+      assert.strictEqual(await readSitePage('https://www.shop.rohto.co.jp/category/skincare/testcc/4.html'), null, 'Two 成分 blocks: which one is unknown');
+    } finally {
+      console.warn = warn;
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('248. Saved products with a split position number or a heading left in an ingredient are dropped on load and on the next write, from any source (live 2026-12-02)', async () => {
+  const { hasStaleLabel, LABEL_FORMAT } = await import('../src/lib/analyzer/label-parser');
+  const web = (id: string, ingredients: string[], activeIngredientsJa?: string[]) =>
+    verifiedProduct({ id, ingredientSource: 'web_page', sourceUrl: 'https://lipscosme.com/products/1', labelFormat: LABEL_FORMAT, ingredients, ...(activeIngredientsJa && { activeIngredientsJa }) });
+  // 保存された3つの壊れた一覧
+  const lipsIhada = web('web_t248_lips', ['グリチルリチン酸ジカリウム', '酢酸DL-α-トコフェロール', '精製水', 'ポリエチレングリコール400', '1', '3-ブチレングリコール', '濃グリセリン']);
+  const cosmeMelano = web('web_t248_cosme', ['●有効成分...アスコルビン酸(活性型ビタミンC)', 'グリチルリチン酸ジカリウム', 'イソプロピルメチルフェノール ●その他の成分...ビタミンCテトライソパルミテート', 'BG']);
+  const midHeading = web('web_t248_mid', ['トラネキサム酸', 'グリセリン ◆その他の成分...水']);
+  const colonHeading = web('web_t248_colon', ['水', 'BG'], ['有効成分:トラネキサム酸']);
+  const obfSplit = verifiedProduct({ id: 'obf_t248_split', labelFormat: LABEL_FORMAT, ingredients: ['水', '1,2', '6-ヘキサントリオール'] });
+  for (const p of [lipsIhada, cosmeMelano, midHeading, colonHeading, obfSplit]) assert.strictEqual(hasStaleLabel(p), true, p.id);
+  // 正しい一覧は残す
+  const kept = [
+    web('web_t248_ok', ['精製水', '1,3-ブチレングリコール', '濃グリセリン'], ['グリチルリチン酸ジカリウム']),
+    web('web_t248_ok2', ['水', '1', 'グリセリン']),
+    web('web_t248_ok3', ['水', 'ハーブ●有効成分エキス']),
+    web('web_t248_short', ['水', 'BG']),
+  ];
+  for (const p of kept) assert.strictEqual(hasStaleLabel(p), false, p.id);
+
+  const { COSMETICS_DATABASE, hydrateVerifiedProducts, rememberVerifiedProducts, resetVerifiedIndexStateForTests } = await import('../src/lib/data/cosmetics-db');
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const broken = [lipsIhada, cosmeMelano, midHeading, colonHeading, obfSplit];
+  await cachePutJSON(VERIFIED_INDEX_KEY, indexEntries([...broken, kept[0]]), 60);
+  resetVerifiedIndexStateForTests();
+  await hydrateVerifiedProducts({ recheck: true });
+  assert.ok(COSMETICS_DATABASE.some((p) => p.id === 'web_t248_ok'));
+  for (const p of broken) assert.ok(!COSMETICS_DATABASE.some((x) => x.id === p.id), `${p.id} is not loaded`);
+  await rememberVerifiedProducts([kept[3]]);
+  assert.deepStrictEqual(indexProducts(await cacheGetJSON(VERIFIED_INDEX_KEY, { fresh: true })).map((p) => p.id).sort(), ['web_t248_ok', 'web_t248_short']);
+  await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+  resetVerifiedIndexStateForTests();
 });

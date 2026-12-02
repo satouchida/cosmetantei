@@ -17,11 +17,41 @@ import { Product } from '../types';
 export const LABEL_FORMAT = 2;
 
 /**
- * 古い方式で分けた成分表示を持つ保存済みの製品か。元の文字列が無く直せないため、読み込まずに取り直す
- * （Web ページ由来の製品は Gemini が1成分ずつ返していたため対象外）
+ * 読み込まずに取り直す保存済みの製品か（元の文字列が無く直せないため）:
+ * - 古い方式で分けた Open Beauty Facts の成分表示（Web ページ由来の製品は Gemini が1成分ずつ返していたため対象外）
+ * - 出典を問わず、今の読み取りとは違う分け方の跡がある成分表示（hasBrokenLabel）
  */
 export function hasStaleLabel(p: Product): boolean {
-  return p.ingredientSource === 'open_beauty_facts' && p.labelFormat !== LABEL_FORMAT;
+  return (p.ingredientSource === 'open_beauty_facts' && p.labelFormat !== LABEL_FORMAT) || hasBrokenLabel(p);
+}
+
+/** 位置番号だけ（「1」「1,2」「1、2」）。項目・項目の初めからの文字の全体を見る */
+const LOCANT_SO_FAR = /^\d{1,2}(?:[,、]\d{1,2}){0,5}$/;
+/** 位置番号の続きで始まる（「3-」「2,6-」「2、6-」） */
+const LOCANT_AHEAD = /^\d{1,2}(?:[,、]\d{1,2}){0,5}-/;
+/**
+ * 項目に残った見出し（「●有効成分…」「有効成分:」「その他の成分」、空白の後の「 ●その他の成分…」）。
+ * 成分名の中の「●」（空白の後でない）は見出しにしない（GROUP_HEADING と同じ）
+ */
+const LEFTOVER_HEADING = /^[※*★☆●◆■]?\s*[【\[<(]?\s*(?:有効成分|その他の成分)|\s[●◆■]\s*(?:有効成分|その他の成分)/;
+
+/**
+ * 今の読み取りとは違う分け方の跡がある成分表示か（docs/plans/saved-data-fixes.md）:
+ * 位置番号だけの項目の次が位置番号の続き（「1」「3-ブチレングリコール」。「1、3-」を「、」で分けた）、
+ * 見出し（「●有効成分」「有効成分:」）が成分名に残った項目。成分表示の長さだけでは決めない（短い成分表示もある）
+ */
+function hasBrokenLabel(p: Product): boolean {
+  // KV の値は形を確かめずに読むので、配列・文字列でない項目は飛ばす（1つの壊れた値で読み込み全体を止めない）
+  return [p.ingredients, p.activeIngredientsJa].some(
+    (items) =>
+      Array.isArray(items) &&
+      items.some(
+        (item, i) =>
+          typeof item === 'string' &&
+          ((item.includes('成分') && LEFTOVER_HEADING.test(item)) ||
+            (LOCANT_SO_FAR.test(item) && typeof items[i + 1] === 'string' && LOCANT_AHEAD.test(items[i + 1])))
+      )
+  );
 }
 
 /** 製品データの上限。サーバーが作った製品が、ブラウザから送り返されたときの検証（validation.ts）を通るようにそろえる */
@@ -54,8 +84,10 @@ const MARK_LEGEND =
  * 「有効成分」「その他の成分」の見出し。文頭・区切りの後・括弧の中、または後ろに「:」が続くもの
  * （「…ジカリウムその他の成分:精製水」のように前の成分に続けて書かれても見出しとわかる）。文中の「有効成分」では区切らない
  */
+// 「●」「◆」「■」（@cosme SHOPPING の「●有効成分…アスコルビン酸 ●その他の成分…」）も見出しの印。見出しとして読むのは
+// 文頭・区切りの後、または後ろに「:」が続くときだけ（成分名の中の「●」では区切らない）
 const GROUP_HEADING =
-  /(?:(?:^|(?<=[\s、,;。]))[※*★☆]?[【\[<(]?\s*(有効成分|その他の成分)\s*[】\]>)]?\s*:?|[【\[<(]?(有効成分|その他の成分)[】\]>)]?\s*:)/g;
+  /(?:(?:^|(?<=[\s、,;。]))[※*★☆●◆■]?[【\[<(]?\s*(有効成分|その他の成分)\s*[】\]>)]?\s*:?|[●◆■]?[【\[<(]?(有効成分|その他の成分)[】\]>)]?\s*:)/g;
 /** 「[医薬部外品]」等の区分の記載（「医薬部外品ではありません」は除く） */
 const QUASI_DRUG_LABEL = /[【\[<(]?\s*医薬部外品(?!\s*(?:では|でな))\s*[】\]>)]?/g;
 /** 「他 n成分」「その他 n 成分」 */
@@ -79,12 +111,16 @@ const CLOSERS = ')]}」』】';
 export function splitIngredientList(text: string): string[] {
   const s = text.normalize('NFKC');
   const isSeparator = (ch: string, i: number, useSecondary: boolean, current: string): boolean => {
-    if (ch === '、' || ch === ';' || ch === '\n' || ch === '\r') return true;
+    if (ch === '、') {
+      // 「、」で書いた位置番号（LIPS の「1、3-ブチレングリコール」）：項目が位置番号だけで、後ろが「3-」「2、6-」のように続く
+      const isLocant = current.length <= 24 && LOCANT_SO_FAR.test(current.trim()) && LOCANT_AHEAD.test(s.slice(i + 1, i + 25));
+      return !isLocant;
+    }
+    if (ch === ';' || ch === '\n' || ch === '\r') return true;
     if (ch === ',') {
       // 位置番号：1〜2桁の数字だけの語の後で、後ろが「2-」「2,6-」のように続く。
       // 見るのは前後の数文字だけ（「1,1,1,…」のような長い列で、「,」ごとに全体を読み直して遅くならないように）
-      const isLocant =
-        /(?:^|[\s(,・/])\d{1,2}$/.test(current.slice(-3)) && /^\d{1,2}(?:,\d{1,2}){0,5}-/.test(s.slice(i + 1, i + 25));
+      const isLocant = /(?:^|[\s(,、・/])\d{1,2}$/.test(current.slice(-3)) && LOCANT_AHEAD.test(s.slice(i + 1, i + 25));
       return !isLocant;
     }
     return useSecondary && (ch === '・' || ch === '/');
@@ -111,7 +147,7 @@ export function splitIngredientList(text: string): string[] {
     }
     items.push({ text: current, sep });
     if (trackBrackets && depth > 0) return split(useSecondary, false);
-    return items.map((p) => ({ ...p, text: cleanItem(p.text) })).filter((p) => p.text);
+    return items.map((p) => ({ ...p, text: withCommaLocant(cleanItem(p.text)) })).filter((p) => p.text);
   };
 
   const primary = split(false);
@@ -121,6 +157,11 @@ export function splitIngredientList(text: string): string[] {
   return primary.flatMap((p) =>
     (p.text.match(/・/g) ?? []).length >= 2 ? splitIngredientList(p.text) : [p.text]
   );
+}
+
+/** 「1、3-ブチレングリコール」の位置番号の「、」を「,」にする（成分の辞書・ほかのサイトの表記とそろえる） */
+function withCommaLocant(item: string): string {
+  return /^\d{1,2}、/.test(item) ? item.replace(/^\d{1,2}(?:[,、]\d{1,2}){1,6}(?=-)/, (m) => m.replace(/、/g, ',')) : item;
 }
 
 interface NamePart {
