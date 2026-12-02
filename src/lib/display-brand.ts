@@ -2,6 +2,7 @@ import { labelBrandName, listedBrandName } from './services/brand-suggest';
 import { displayListingName, withoutShownSize } from './search/listing-name';
 import { readsAlike } from './search/product-identity';
 import type { Product } from './types';
+import { isShopListingProduct } from './product-source';
 
 /**
  * UI表示用の安全なブランド名取得（クライアントでも使えるよう、サーバー専用モジュールに依存しない）
@@ -81,6 +82,14 @@ function brandAndReading(name: string): { brand: string; name: string } | null {
  */
 export function brandLine(p: Pick<Product, 'brand' | 'name'>): string {
   return isKnownBrand(p.brand) ? getDisplayBrand(p.brand, p.name) : p.brand;
+}
+
+/**
+ * リスト・組み合わせのチェックに出すブランドの行と名前。お店の商品説明から成分を読んだ製品（楽天の商品）は、カードと同じく
+ * 飾り・検索用の語を外した名前（listingCardLabels。docs/plans/shop-card-names-day3.md「Step 5」）。保存した名前は変えない
+ */
+export function shownLabels(p: Product): { brand: string; name: string } {
+  return isShopListingProduct(p) ? listingCardLabels(p) : { brand: brandLine(p), name: p.name };
 }
 
 /**

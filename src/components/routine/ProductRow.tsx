@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Trash2 } from 'lucide-react';
-import { brandLine } from '@/lib/display-brand';
+import { shownLabels } from '@/lib/display-brand';
 import type { Product } from '@/lib/types';
 
 interface ProductRowProps {
@@ -29,25 +29,29 @@ export const ProductRow: React.FC<ProductRowProps> = ({
   removeLabel,
   note,
   children,
-}) => (
-  <div className={`bg-white pl-3 pr-1 py-2 rounded-xl border border-sand-200 border-l-[3px] shadow-xs ${accentClassName}`}>
-    <div className="flex items-start justify-between gap-1">
-      <div className="min-w-0 flex-1 py-1">
-        <div className={`text-xs font-semibold truncate ${brandClassName}`}>{brandLine(product)}</div>
-        <div className="text-sm font-semibold text-ink break-keep [overflow-wrap:anywhere] line-clamp-2">
-          {product.name}
+}) => {
+  // お店の商品は名前の飾りを外す（1回の表示で1回だけ）
+  const labels = shownLabels(product);
+  return (
+    <div className={`bg-white pl-3 pr-1 py-2 rounded-xl border border-sand-200 border-l-[3px] shadow-xs ${accentClassName}`}>
+      <div className="flex items-start justify-between gap-1">
+        <div className="min-w-0 flex-1 py-1">
+          <div className={`text-xs font-semibold truncate ${brandClassName}`}>{labels.brand}</div>
+          <div className="text-sm font-semibold text-ink break-keep [overflow-wrap:anywhere] line-clamp-2">
+            {labels.name}
+          </div>
+          {note}
         </div>
-        {note}
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={removeLabel}
+          className="w-12 h-12 shrink-0 flex items-center justify-center rounded-full text-gray-500 hover:text-rose-700 hover:bg-tint-warning active:bg-rose-100 transition-colors"
+        >
+          <Trash2 className="w-5 h-5" aria-hidden />
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label={removeLabel}
-        className="w-12 h-12 shrink-0 flex items-center justify-center rounded-full text-gray-500 hover:text-rose-700 hover:bg-tint-warning active:bg-rose-100 transition-colors"
-      >
-        <Trash2 className="w-5 h-5" aria-hidden />
-      </button>
+      {children && <div className="pr-2">{children}</div>}
     </div>
-    {children && <div className="pr-2">{children}</div>}
-  </div>
-);
+  );
+};

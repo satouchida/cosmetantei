@@ -1,4 +1,5 @@
 import { ProductIdentity } from '../search/product-identity';
+import { shownLabels } from '../display-brand';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findPairFindings, PairContext } from './pair-rules';
@@ -226,7 +227,8 @@ function pairFindingsFor(products: Product[], context: PairContext): PairFinding
 export function checkCurrentUse(products: Product[]): CurrentUseCheckResult {
   const unique = [...new Map(products.map((p) => [p.id, p])).values()];
   return {
-    productNames: unique.map((p) => p.name.trim() || '名前のない製品'),
+    // お店の商品は、カードと同じく飾り・検索用の語を外した名前（「… ボディソープ アットコスメ」のアットコスメを出さない）
+    productNames: unique.map((p) => shownLabels(p).name.trim() || '名前のない製品'),
     findings: pairFindingsFor(unique, 'current'),
   };
 }

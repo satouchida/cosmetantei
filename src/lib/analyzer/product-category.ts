@@ -66,6 +66,19 @@ export function isMakeupName(name: string): boolean {
   return kindFromText(name) === 'makeup';
 }
 
+/** メイク用品・髪の物の語だけをまとめた正規表現（1語ずつ見るとき、種類の語の一覧を毎回すべて回さない） */
+const MAKEUP_WORDS = new RegExp(
+  CATEGORY_WORDS.filter(([, kind]) => kind === 'makeup')
+    .map(([pattern]) => pattern.source)
+    .join('|'),
+  'i'
+);
+
+/** メイク用品・髪の物の語を含むか（「フェイスパウダー」「チーク」）。ほかの種類の語かは見ない */
+export function hasMakeupWord(word: string): boolean {
+  return MAKEUP_WORDS.test(word.normalize('NFKC'));
+}
+
 /**
  * 文章にある種類の語の種類すべて（メイク用品・髪の物は 'makeup'）。categoryFromText は一覧の順で1つだけ選ぶので、検索用に
  * 種類の語を並べたお店の商品名（「… マスクパック セラム フェイスパック」）がほかの種類の語も含むかは、こちらで見る

@@ -10,7 +10,7 @@ import { buildBrandIndex, IndexedBrand, textHasBrand } from './brand-suggest';
 import { findSavedByBarcode, lookupByBarcode } from './search-barcode-service';
 import { API_INTERVAL_MS, isRakutenApiConfigured, isYahooApiConfigured, rakutenItemSearch, ShopItem, yahooItemSearch } from './shop-apis';
 import { ingredientListKey, ingredientsFromCaption, janFromCaption, shopListingProduct } from './shop-ingredients';
-import { brandTagInListingName, listingVariant, LOOSE_NOISE, makerInListingName, notSingleItem, withoutListingNoise, withoutSearchTags } from '../search/listing-name';
+import { brandTagInListingName, listingVariant, LOOSE_NOISE, makerInListingName, notSingleItem, officialTagBrand, withoutListingNoise, withoutSearchTags } from '../search/listing-name';
 import { shopLink } from './shops';
 
 /**
@@ -301,7 +301,8 @@ const GATE_DROP: Record<Exclude<AlternativeGateReason, 'ok'>, ShopDropReason> = 
  */
 export function brandOf(item: ShopItem, brands: IndexedBrand[]): string {
   if (item.brands[0]) return item.brands[0];
-  const tagged = brandTagInListingName(item.name);
+  // 【】の中の先頭の語、または【〇〇公式】の〇〇（docs/plans/shop-card-names-day3.md「Step 2」）
+  const tagged = brandTagInListingName(item.name) || officialTagBrand(item.name);
   const maker = makerInListingName(item.name) || (tagged && !categoryFromText(tagged) ? tagged : '');
   const listed = (text: string) => brands.find((b) => textHasBrand(text, b))?.entry.name;
   return maker ? (listed(maker) ?? maker) : (listed(item.name) ?? '');

@@ -1,5 +1,5 @@
 import type { ListingVariant } from '../types';
-import { categoryFromText } from '../analyzer/product-category';
+import { categoryFromText, hasMakeupWord } from '../analyzer/product-category';
 import { formFromText } from '../analyzer/product-form';
 
 /**
@@ -41,12 +41,18 @@ const SEARCH_TAG =
  * 「BLACK FRIDAYはP2倍+2品同時購入で50円OFFクーポン POHO+ …」の「POHO+」より前
  */
 const SALE_MARK =
-  'black\\s*friday|ブラックフライデー|クーポン|\\d+\\s*円\\s*off|\\d+\\s*%\\s*off|同時購入|お買い?物マラソン|スーパー\\s*sale|ポイント\\s*\\d+\\s*倍|(?<![a-z])p\\s*\\d+\\s*倍';
+  'black\\s*friday|ブラックフライデー|クーポン|\\d+\\s*円\\s*off|\\d+\\s*%\\s*off|同時購入|お買い?物マラソン|スーパー\\s*sale|ポイント\\s*\\d+\\s*倍|(?<![a-z])p\\s*\\d+\\s*倍|' +
+  // セールの日付と時刻（「12/3 20時〜」「12/4(金) 20:00〜12/11(金) 1:59まで」。docs/plans/shop-card-names-day3.md「Step 1」）。
+  // 日付は月が1〜12のときだけ（「24/7」は日付ではない）、時刻は「〜」「から」「まで」が続くときだけ（「24時間保湿」は名前）
+  // 日付の前に数字・英字・「.」があれば日付ではない（「No.1/2」）。曜日だけの語（「12/4 (金) 20:00〜」の「(金)」）も外す
+  '(?<![\\d.a-z])(?:1[0-2]|0?[1-9])\\/(?:3[01]|[12]\\d|0?[1-9])(?![\\d/])|(?<!\\d)\\d{1,2}(?::\\d{2}|時)(?=[〜~-]|から|まで)|\\([月火水木金土日祝]\\)';
 /** 先頭から続く、売り文句の語を含む語と、その後の記号だけの語（「ポイント2倍!」の倍を外した後の「!」） */
 const LEADING_SALE = new RegExp(`^(?:\\S*?(?:${SALE_MARK})\\S*\\s*)+(?:[!！?？・/|]+(?:\\s+|$))*`, 'i');
 
 /** 種類・形の語（「ボディローション」「化粧水」「ジェル」「ミルク」） */
 const isKindWord = (word: string) => !!categoryFromText(word) || !!formFromText(word);
+/** 名前の続きの語か（種類・形の語、番号）。無ければ false */
+const continuesName = (word: string | undefined) => !!word && (isKindWord(word) || VARIANT_NUMERAL.test(word));
 /** 効能を並べた語とみなす、続いた種類の語の数 */
 const MIN_KIND_RUN = 3;
 /**
@@ -111,6 +117,10 @@ function withoutNameTail(words: string[]): string[] {
     return kept.slice(0, i).some(sameKind) || (repeated && i >= MIN_WORDS_BEFORE_REPEAT);
   });
   if (plain > 0) kept = kept.slice(0, plain);
+  // 種類の語の後に、効能・肌質・素材の語が並ぶところから後ろ（「リペア フェイスパウダー テカリ防止 皮脂吸着 …」
+  // 「… エマルジョン 35g. 福光屋 しっとり 乳液 日本酒 …」。docs/plans/shop-card-names-day3.md「Step 3」）
+  const benefit = benefitTailStart(kept);
+  if (benefit > 0) kept = kept.slice(0, benefit + 1);
   while (kept.length > 1) {
     const last = kept[kept.length - 1];
     const before = kept.slice(0, -1);
@@ -121,6 +131,37 @@ function withoutNameTail(words: string[]): string[] {
     kept = before;
   }
   return kept;
+}
+
+/** 種類・形の語か、メイク用品の語（「フェイスパウダー」）。効能の並びの前の、名前の終わりの語 */
+const namesAKind = (word: string) => isKindWord(word) || hasMakeupWord(word);
+/** 効能・肌質・素材・宣伝の語（成分の名前・商品の名前には単独では使わない語の一部）。ハリ・ツヤ・艶・隠 は語の頭だけ（「ハリウッド」） */
+const BENEFIT_WORD =
+  /^(?:ハリ|ツヤ|艶|隠)|防止|吸着|カバー|毛穴|しっとり|さっぱり|うるおい|潤い|保湿|乾燥|肌$|^肌|天然|植物|由来|無添加|ノンケミカル|トーンアップ|美容|テカリ|皮脂|紫外線|ブロック|コラーゲン|ヒアルロン酸|スキンケア|成分|シミ|くすみ|ニキビ|エイジング|弾力|低刺激|オーガニック|お米|日本酒|敏感|べたつかない|プチプラ|韓国コスメ/;
+/** 効能の並びとみなす語の数の下限 */
+const MIN_BENEFIT_TAIL = 4;
+/**
+ * 効能の並びの前の、名前の終わりの語の位置（無ければ -1）。その語の後ろの、かっこ・容量でない語が4語以上で、その半分より多くが
+ * 効能・肌質・種類の語のとき。次の語が種類・形の語か番号なら、まだ名前（「モイスト化粧水 化粧水 II …」「ハトムギ化粧水 クリーム …」）。
+ * 語ごとの判定は1回だけにし、後ろからの数で見る（お店の商品のたびに呼ぶので、語の数の2乗にしない）
+ */
+function benefitTailStart(words: string[]): number {
+  const kind = words.map(namesAKind);
+  const counted = words.map((w) => !NOT_KEYWORD.test(w));
+  // after[i]: i より後ろの、数える語の数と、そのうち効能・肌質・種類の語の数
+  const after: { all: number; benefit: number }[] = new Array(words.length);
+  let all = 0;
+  let benefit = 0;
+  for (let i = words.length - 1; i >= 0; i--) {
+    after[i] = { all, benefit };
+    if (counted[i]) {
+      all++;
+      if (kind[i] || BENEFIT_WORD.test(words[i])) benefit++;
+    }
+  }
+  return words.findIndex(
+    (_, i) => i > 0 && kind[i] && !continuesName(words[i + 1]) && after[i].all >= MIN_BENEFIT_TAIL && after[i].benefit * 2 > after[i].all
+  );
 }
 
 /** 縦線（NFKC の後なので「｜」も「|」） */
@@ -227,6 +268,21 @@ export function brandTagInListingName(name: string): string {
   return '';
 }
 
+/** 【〇〇公式】【〇〇 公式ショップ】の〇〇（docs/plans/shop-card-names-day3.md「Step 2」）。「【日本公式販売店】」は当たらない */
+const OFFICIAL_TAG = /【\s*([^【】\s]{2,20}?)\s*公式(?:ショップ|ストア|店|サイト)?\s*】/;
+/** 公式の印に付いても、ブランドではない語（売り方・お店の語を含むもの。「【ドラッグストア公式】」「【正規販売店公式】」） */
+const NOT_OFFICIAL_BRAND =
+  /^(?:日本|国内|メーカー)$|正規|販売|取扱|取り扱い|直営|オフィシャル|通販|ドラッグ|薬局|送料|限定|ポイント|クーポン|セール|あす楽|ショップ|ストア|楽天|amazon|yahoo/i;
+
+/**
+ * 「【リソウ公式】リペア フェイスパウダー …」のリソウ。楽天の商品にはブランドの欄が無いので、一覧に無いブランドのときの
+ * お店の商品のブランド名に使う。種類・売り方・品質の語は除く。無ければ ''
+ */
+export function officialTagBrand(name: string): string {
+  const word = OFFICIAL_TAG.exec(name.normalize('NFKC'))?.[1] ?? '';
+  return word && !NOT_A_BRAND_WORD.test(word) && !NOT_OFFICIAL_BRAND.test(word) && !categoryFromText(word) ? word : '';
+}
+
 /**
  * 商品名にある、まとめ売り・中古・ふるさと納税の返礼品など、1個の店頭の価格ではないもの。
  * - 本体と詰替用を一緒に売るもの（「本体+詰替用」「80ml 大容量 リフィル50ml セット」「詰替用付き」）も1個ではない
@@ -265,7 +321,7 @@ export function variantLabel(variant: ListingVariant): string {
  * listingVariant の SIZE_IN_NAME とは別（価格の横の容量の読み方は変えない）
  */
 const SHOWN_SIZE =
-  /(?:内容量\s*[:：]?\s*)?(?:約\s*)?(?<![a-z\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:ml|g|l)(?![a-wyz])(?:\s*[x×]\s*\d+)?(?:\s*入り?)?/gi;
+  /(?:内容量\s*[:：]?\s*)?(?:約\s*)?(?<![a-z\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:ml|g|l)(?![a-wyz])(?:\s*[x×]\s*\d+)?(?:\s*入り?)?(?:\.(?=\s|$))?/gi;
 /** 容量を外した後に残る空のかっこ（「(12g)」→「()」） */
 const EMPTY_BRACKETS = /\(\s*\)|\[\s*\]|【\s*】/g;
 /** 容量を外した後に重なった区切り（「ローション / 180mL / 無香料」→「ローション / / 無香料」） */

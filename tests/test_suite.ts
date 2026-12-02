@@ -12881,7 +12881,8 @@ test('194. 「グリセリンフリー」「パラベンフリー」 avoid that 
   const { readFileSync } = await import('node:fs');
   const read = (f: string) => readFileSync(f, 'utf8');
   assert.match(read('src/components/chat/AnalysisCardHeader.tsx'), /\{brandLine\(product\)\}/);
-  assert.match(read('src/components/routine/ProductRow.tsx'), /\{brandLine\(product\)\}/);
+  // リストの行は shownLabels（お店の商品は listingCardLabels、ほかは brandLine。docs/plans/shop-card-names-day3.md「Step 5」）
+  assert.match(read('src/components/routine/ProductRow.tsx'), /const labels = shownLabels\(product\)[\s\S]*\{labels\.brand\}/);
   assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 2);
   for (const f of ['src/components/chat/AnalysisCardHeader.tsx', 'src/components/routine/ProductRow.tsx', 'src/components/chat/DifferentialResultCard.tsx', 'src/components/chat/AmazonAlternativeCard.tsx', 'src/components/search/ShopProductSummary.tsx', 'src/components/chat/ProductSuggestionCard.tsx']) {
     assert.doesNotMatch(read(f), /\{(p|product)\.brand\}/, f);
@@ -15566,4 +15567,51 @@ test('254. A product whose name has no subkind word gets it from the page (「�
   assert.strictEqual(shared?.badProducts[0]?.kindText, 'クレンジング');
   // ボタンの文は、ゲートで代わりの商品探しとして扱う
   for (const label of ['💡 メイク落としで探す', '💡 口紅で探す', '💡 リップケアで探す']) assert.strictEqual(QUICK_REPLY_INTENTS[label], 'find_alternative');
+});
+
+test('255. Shop cards read cleanly: a sale date and time before the name is not the brand (「12/3 20時〜…」), 【〇〇公式】 gives the brand, a tail of benefit and skin-type words after the kind word is cut, a size with a 「.」 leaves no 「.」, and the lists and the current-use card show the cleaned name (live 2026-12-02, day 3 finding 5)', async () => {
+  const { brandOf } = await import('../src/lib/services/shop-alternatives');
+  const { SEED_INDEX } = await import('../src/lib/services/brand-suggest');
+  const { listingCardLabels, shownLabels } = await import('../src/lib/display-brand');
+  const { listingVariant, officialTagBrand, listingSearchName } = await import('../src/lib/search/listing-name');
+  const { checkCurrentUse } = await import('../src/lib/analyzer/differential-analysis');
+  const card = (name: string) => {
+    const brand = brandOf({ brands: [], name } as never, SEED_INDEX);
+    return listingCardLabels({ brand, name, shopPrice: { yen: 1, taxIncluded: true, variant: listingVariant(name) } } as Product);
+  };
+
+  // Step 1・2：先頭の売り出しの日時はブランドではなく、【リソウ公式】のリソウがブランド。Step 3：効能・肌質の語の並びを外す
+  const risou = '12/3 20時〜【最大25％OFF】【リソウ公式】リペア フェイスパウダー テカリ防止 皮脂吸着 トーンアップ ファンデーション パウダー ノンケミカル カバー力 毛穴 隠す シミ隠し 紫外線 ブロック 美容液 天然 植物 由来 成分 乾燥 保湿 美容';
+  assert.deepStrictEqual(card(risou), { brand: 'リソウ', name: 'リペア フェイスパウダー' });
+  assert.strictEqual(listingSearchName(risou), 'リペア フェイスパウダー');
+  assert.deepStrictEqual(card('【ポイント5倍 12/4(金) 20:00〜12/11(金) 1:59まで】ビューティブーケ うるおい泡洗顔料 ボトル 1本').brand, 'ビューティブーケ');
+  // 日付・時刻に見えても名前の語は残す（「24時間保湿」、月が13以上の「24/7」）
+  assert.ok(listingSearchName('24時間保湿 クリーム 50g').startsWith('24時間保湿'));
+  assert.ok(listingSearchName('24/7 モイスト クリーム').startsWith('24/7'));
+  // 公式の印でも、ブランドでない語は使わない
+  assert.strictEqual(officialTagBrand('【日本公式販売店】 Torriden トリデン セラム'), '');
+  assert.strictEqual(officialTagBrand('【化粧水公式】 テスト'), '');
+  assert.strictEqual(officialTagBrand('【送料無料】 テスト'), '');
+  assert.strictEqual(officialTagBrand('【ドラッグストア公式】 テスト'), '');
+  assert.strictEqual(officialTagBrand('【正規販売店公式】 テスト'), '');
+  // 比率・番号の「1/2」は日付ではない。曜日だけの語は日時の続き
+  assert.ok(listingSearchName('No.1/2 モイスト クリーム').startsWith('No.1/2'));
+  assert.strictEqual(card('12/4 (金) 20:00〜 テストブランド ハトムギ 化粧水').brand, 'テストブランド');
+
+  // Step 3・4：アミノリセの「35g.」と、後ろの「福光屋 しっとり 乳液 日本酒 …」を外す
+  const amino = 'アミノリセ ナチュラル モイスト エマルジョン 35g. 福光屋 しっとり 乳液 日本酒 お米の美容 無添加 コラーゲン ヒアルロン酸 スキンケア 肌 福光屋 乾燥肌 敏感肌 オイリー肌 混合肌 普通肌';
+  assert.deepStrictEqual(card(amino), { brand: 'アミノリセ', name: 'ナチュラル モイスト エマルジョン' });
+  assert.strictEqual(card('アミノリセ ナチュラル モイスト エマルジョン 35g.').name, 'ナチュラル モイスト エマルジョン', 'a size ending in 「.」');
+  // 種類の語の後の色・番号・短い並びは名前のまま
+  assert.strictEqual(card('テストリップ リップ 01 ピンク').name, 'リップ 01 ピンク');
+  assert.strictEqual(card('テスト モイスト化粧水 化粧水 II しっとり 保湿 敏感肌').name, 'モイスト化粧水 化粧水 II しっとり 保湿 敏感肌');
+
+  // Step 5：リストと組み合わせのチェックは、お店の商品の名前をカードと同じに出す（保存したほかの製品はそのまま）
+  const shopShampoo = { id: 'shoptext_rakuten_x:1', brand: 'ミノン', name: 'ミノン ミノン全身シャンプー泡タイプ 本体/無香料 500mL ボディソープ アットコスメ', ingredientSource: 'shop_listing', category: 'cleanser', country: 'JP', ingredients: ['水', 'BG', 'グリセリン'] } as Product;
+  assert.ok(!shownLabels(shopShampoo).name.includes('アットコスメ'), shownLabels(shopShampoo).name);
+  const saved = { id: 'web_x', brand: '花王', name: 'キュレル 潤浸保湿 乳液', ingredientSource: 'web_page', category: 'cream', country: 'JP', ingredients: ['水', 'BG', 'グリセリン'] } as Product;
+  assert.deepStrictEqual(shownLabels(saved), { brand: 'キュレル', name: 'キュレル 潤浸保湿 乳液' });
+  const names = checkCurrentUse([shopShampoo, saved]).productNames;
+  assert.ok(!names.join().includes('アットコスメ'), names.join());
+  assert.ok(names.includes('キュレル 潤浸保湿 乳液'));
 });

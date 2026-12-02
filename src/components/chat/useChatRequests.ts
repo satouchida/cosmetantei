@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { ChatMessage, Product, UserRoutineState } from '@/lib/types';
-import { productLabel } from '@/lib/display-brand';
+import { productLabel, shownLabels } from '@/lib/display-brand';
 import { ChatResponse, postChat } from '@/lib/client/chat-request';
 import type { UsableEntry } from '@/lib/usable-products';
 import type { LabelInput } from '../label/LabelInputModal';
@@ -336,9 +336,10 @@ export function useChatRequests(deps: ChatRequestDeps) {
     const inUse = usable.filter((e) => e.inUse);
     if (inUse.length < 2) return;
     // 送った時点の、3か月以上前に追加した製品（結果のカードで確かめてもらう）
-    const staleProductNames = staleEntries.map((e) => e.product.name);
+    // 名前は結果のカードと同じ（お店の商品は飾り・検索用の語を外した名前。shownLabels）
+    const staleProductNames = staleEntries.map((e) => shownLabels(e.product).name);
     await runChatAction(
-      `🧴 今使っているコスメ（${inUse.map((e) => e.product.name).join('、')}）の組み合わせを調べてください`,
+      `🧴 今使っているコスメ（${inUse.map((e) => shownLabels(e.product).name).join('、')}）の組み合わせを調べてください`,
       // 比較リストは使わないので送らない
       {
         action: 'check_current_use',
