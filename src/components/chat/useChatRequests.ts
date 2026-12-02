@@ -17,6 +17,7 @@ import {
   WAIT_MESSAGE,
 } from './chat-helpers';
 import { dispatchQuickReply } from './quick-reply-dispatch';
+import { withoutSizeVariants } from '@/lib/search/size-option';
 import type { AddResult, ShowToast } from './useRoutineLists';
 
 /** useChatRequests が使う、ほかのフック・ChatContainer の値と処理 */
@@ -268,7 +269,8 @@ export function useChatRequests(deps: ChatRequestDeps) {
     return !!data?.singleAnalysis;
   };
 
-  const handleSelectProductToAnalyze = async (product: Product) => {
+  const handleSelectProductToAnalyze = async (shown: Product) => {
+    const product = withoutSizeVariants(shown);
     // お店の商品検索の製品は成分が分からない。サーバーがバーコード、商品名の順に調べる
     if (product.id.startsWith('shop_')) {
       await lookupShopProduct(product);

@@ -13,6 +13,7 @@ import { productSourceInfo } from '@/lib/product-source';
 import { quasiDrugActives } from '@/lib/quasi-drug';
 import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
 import { CautionIngredientsNote } from './CautionIngredientsNote';
+import { SizeOptionPicker } from './SizeOptionPicker';
 import {
   activesLine,
   badge,
@@ -82,6 +83,8 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
   busy = false,
   credits = [],
 }) => {
+  // カードごとに選んだ容量・詰替用（sizeVariants の何番目か。0 は最初に出す写し）
+  const [chosenSize, setChosenSize] = React.useState<Record<string, number>>({});
   if (!products || products.length === 0) return null;
   const anyFromWeb = products.some((p) => productSourceInfo(p)?.fromWebSearch);
 
@@ -100,7 +103,10 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
         </p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {products.map((p) => {
+        {products.map((group) => {
+          // 同じ製品の容量違いは1枚のカードにまとめてあり、選んだ写しの名前・出典・JAN を出して、その写しをリストに入れる
+          const sizeOptions = [group, ...(group.sizeVariants ?? [])];
+          const p = sizeOptions[chosenSize[group.id] ?? 0] ?? group;
           const actives = quasiDrugActives(p);
           const qoo10Url = isAlternatives ? buildQoo10AffiliateUrl(p.brand, p.name) : null;
           const yahooSearchUrl = isAlternatives ? buildYahooAffiliateUrl(p.brand, p.name) : null;
@@ -110,7 +116,7 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
           const spokenName = isAlternatives ? `${label.brand} ${label.name}` : p.name;
           return (
             <div
-              key={p.id}
+              key={group.id}
               className={`${innerCard} p-3.5 shadow-xs flex flex-col justify-between text-ink`}
             >
               <div>
@@ -151,6 +157,15 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
                     <span className={badge('neutral')}>アルコールフリー</span>
                   )}
                 </div>
+
+                {sizeOptions.length > 1 && (
+                  <SizeOptionPicker
+                    options={sizeOptions}
+                    selected={sizeOptions.indexOf(p)}
+                    onSelect={(i) => setChosenSize((prev) => ({ ...prev, [group.id]: i }))}
+                    spokenName={spokenName}
+                  />
+                )}
 
                 {isAlternatives && <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />}
 

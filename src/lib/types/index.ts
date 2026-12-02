@@ -117,6 +117,11 @@ export interface Product {
    * 共有のキャッシュに入れない。画面に「ほかのサイトの情報」と出す（表示だけに使い、サーバーは信用しない）
    */
   sharedSource?: false;
+  /**
+   * 同じ製品の、容量・詰替用の違う写し（別のサイトで調べた「大サイズボトル 300ml」など）。チャットの答えのカードで
+   * 選べるようにする（src/lib/search/product-copies.ts）。表示だけに使い、リストに入れる・送る製品には付けない
+   */
+  sizeVariants?: Product[];
 }
 
 export interface AnalyzedIngredient {

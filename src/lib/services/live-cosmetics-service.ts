@@ -8,6 +8,7 @@ import { isShopListingProduct } from '../product-source';
 import { runAfterResponse } from '../server/cloudflare';
 import { filterSearchResults } from './search-filter';
 import { onePerBarcode, queryNamesBrand, rankProducts, searchKey, withoutOtherBrands } from '../search/product-match';
+import { onePerProductWithSizes } from '../search/product-copies';
 import { isGreetingOrConsultation, isNonCosmeticSearchQuery } from './query-check';
 import { hasVerifiedIngredientList, isActualCosmeticProduct } from './product-filter';
 import { searchOpenBeautyFacts } from './open-beauty-facts';
@@ -224,12 +225,18 @@ function pickAnswers(
   // （ブランド名だけの一致・Web で読んだ別の製品）は出さない（「…リキッド」を調べてルージュを出さない。2026-11-03 のログ）
   const strict = options.webResearch && clean && !isGreetingOrConsultation(clean);
   // 検索語が書いたブランドの製品が合っていれば、名前だけで合ったほかのブランドの製品は出さない（withoutOtherBrands）
-  const validProducts = (strict ? withoutOtherBrands(valid.filter((p) => namesSearchedProduct(p, clean)), clean) : valid).slice(0, limit);
+  // 別のサイトで調べた同じ製品（JAN の無い写し・表記の違う写し）は1枚のカードにし、ほかの容量は選べるようにする
+  const answers = strict ? withoutOtherBrands(valid.filter((p) => namesSearchedProduct(p, clean)), clean) : valid;
+  const validProducts = onePerProductWithSizes(answers, hasVerifiedIngredientList, limit);
 
   // 合う製品が無いとき：検索語にあるブランドの、全成分を確認した製品を近い候補にする（答えとしては出さない）
   const closeMatches =
     strict && validProducts.length === 0
-      ? valid.filter((p) => hasVerifiedIngredientList(p) && queryNamesBrand(p, clean)).slice(0, MAX_CLOSE_MATCHES)
+      ? onePerProductWithSizes(
+          valid.filter((p) => hasVerifiedIngredientList(p) && queryNamesBrand(p, clean)),
+          hasVerifiedIngredientList,
+          MAX_CLOSE_MATCHES
+        )
       : [];
   if (strict && validProducts.length === 0) logSearchMiss(researched, valid, closeMatches.length);
   return { validProducts, closeMatches };

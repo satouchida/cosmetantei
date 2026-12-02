@@ -7177,6 +7177,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'chat/PairFindingList': 'inside DifferentialResultCard and CurrentUseResultCard',
     'chat/ProductSourceLink': 'inside the cards',
     'chat/CautionIngredientsNote': 'inside the alternative cards (checked in /dev/gallery)',
+    'chat/SizeOptionPicker': 'inside ProductSuggestionCard (checked in /dev/gallery)',
     'chat/RegisteredProducts': 'context and hook, no layout of its own',
     'chat/IngredientDetailPanel': 'inside IngredientAnalysisCard (opens when an ingredient is tapped)',
     'chat/AnalysisCardHeader': 'part of IngredientAnalysisCard (checked in /dev/gallery)',
@@ -7598,8 +7599,9 @@ test('123. Live review fixes: shop cards looked up by barcode then name, one car
     });
     const found = await searchCosmeticsLive('キュレル 潤浸保湿 乳液', 6, { openBeautyFacts: false });
     const ids = found.map((x) => x.id).filter((id) => id.startsWith('t123_'));
-    assert.strictEqual(ids.filter((id) => id === 't123_milk' || id === 't123_milk_net').length, 1, ids.join());
-    assert.ok(ids.includes('t123_milk_renewed'), ids.join());
+    // 2026-12-02（テスト 244）：答えは JAN だけでなく同じ製品の判定（isSameProduct）でまとめる。「リニューアル」の版は
+    // JAN が違っても同じ製品（入力途中の候補と同じ）なので、3つの写しで1枚
+    assert.strictEqual(ids.filter((id) => id.startsWith('t123_milk')).length, 1, ids.join());
 
     // 4. ブランドの表示：一覧のブランドの名前にそろえる。語の一部では照らさない。会社名とブランド名ならブランド名
     const shown = (brand: string) => getDisplayBrand(brand, '乳液');
@@ -15130,4 +15132,68 @@ test('243. A search that names a listed brand does not answer with another brand
   assert.deepStrictEqual(rankProducts([dpCollab, dpPlain], 'ミノン ローション EX', undefined, { brandScoped: true }).map((x) => x.id).sort(), ['dpa', 'dpb']);
   // 空白の無い文の中のブランドは読まない（今までどおり）
   assert.deepStrictEqual(queryListedBrands('dプログラムのモイストケアローションを調べて'), []);
+});
+
+test('244. The same product saved from two sites shows as one card, and its other sizes are options on that card: chat answers merge copies with the full same-product check (not only the JAN); 「（医薬部外品）」 and 「本体」 are not part of a name; a brand field 「花王 キュレル」 is read as キュレル (live 2026-12-02, day 1 finding 3, day 2 finding 8)', async () => {
+  const { isSameProduct, productIdentityKey } = await import('../src/lib/search/product-identity');
+  const { onePerProductWithSizes } = await import('../src/lib/search/product-copies');
+  const { sizeOptionLabels, withoutSizeVariants } = await import('../src/lib/search/size-option');
+  const { searchCosmeticsLive } = await import('../src/lib/services/live-cosmetics-service');
+  const p = (id: string, brand: string, name: string, ingredients: string[], extra: Partial<Product> = {}) =>
+    ({ id, brand, name, ingredients, country: 'JP', category: 'cleanser', ...extra }) as Product;
+
+  // Step 2：「（医薬部外品）」「/ 本体 /」は名前に数えない（live の写し。イハダは LIPS の写しの全成分が 1,3-BG で分かれている）
+  const ihadaOthers = '精製水、ポリエチレングリコール400、1,3-ブチレングリコール、濃グリセリン、ジプロピレングリコール、ポリオキシエチレン(17)ポリオキシプロピレン(4)ジメチルエーテル、塩化マグネシウム、ポリオキシエチレンポリオキシプロピレンデシルテトラデシルエーテル、L-テアニン、トリエタノールアミン、ヒアルロン酸ナトリウム(2)、エデト酸ニナトリウム、ピロ亜硫酸ナトリウム、トウキエキス(1)、ワセリン、シュガースクワラン、フェノキシエタノール'.split('、');
+  const ihadaLips = ['グリチルリチン酸ジカリウム', '酢酸DL-α-トコフェロール', '精製水', 'ポリエチレングリコール400', '1', '3-ブチレングリコール', ...ihadaOthers.slice(3)];
+  assert.ok(isSameProduct(p('a', 'IHADA', 'イハダ　薬用リセットオイル（医薬部外品）', ihadaLips), p('b', '資生堂', 'イハダ 薬用リセットオイル', ihadaOthers)));
+  assert.ok(isSameProduct(p('a', 'メラノＣＣ', 'メラノCC 薬用 しみ 集中対策 美容液', ['水']), p('b', 'メラノCC', '薬用 しみ 集中対策 美容液 / 本体 / 20ml', ['水', 'BG'], { barcode: '4987241169658' })));
+  // 長い語の一部なら外さない。型の違い（I・II）は別の製品のまま
+  assert.ok(productIdentityKey('テスト', '薬用医薬部外品ローション').includes('医薬部外品'));
+  assert.ok(productIdentityKey('テスト', 'ミスト本体用').includes('本体'));
+  const curelList = ['水', 'グリセリン', 'BG', 'ベタイン', 'フェノキシエタノール', 'クエン酸'];
+  assert.ok(!isSameProduct(p('a', 'キュレル', '潤浸保湿 化粧水 I', curelList), p('b', 'キュレル', '潤浸保湿 化粧水 II', curelList)));
+
+  // Step 3：brand 欄「花王 キュレル」はキュレル（live の写し。全成分 21 は同じ）。同じ花王のほかのブランドの同じ名前とは別
+  const balm = 'ジメチコン、シリカ、硫酸Ba、水添ポリイソブテン、BG、グリセリン、スクワラン、(ジメチコン/ビニルジメチコン)クロスポリマー、水、DPG、セチルPGヒドロキシエチルパルミタミド、パルミチン酸デキストリン、ユーカリ葉エキス、(ジメチコン/(PEG-10/15))クロスポリマー、ヒドロキシウンデカン酸、プルラン、コレステロール(羊毛)、ステアロイルメチルタウリンNa、PEG-60水添ヒマシ油、コハク酸、酸化亜鉛'.split('、');
+  assert.ok(isSameProduct(p('a', 'Curel', '潤浸保湿 パウダーバーム 34g', balm, { barcode: '4901301433343' }), p('b', '花王 キュレル', 'キュレル 潤浸保湿 パウダーバーム', balm)));
+  assert.ok(!isSameProduct(p('a', '花王 キュレル', 'パウダーバーム', []), p('b', '花王 ビオレ', 'パウダーバーム', [])), 'another 花王 brand is another product');
+
+  // Step 1：チャットの答え（Web リサーチつき）で、JAN の無い写しを1枚にする。全成分を確かめた写しを残す
+  const stored = { ingredientSource: 'web_page' as const, sourceUrl: 'https://example.jp/p' };
+  const gokujunList = ['水', 'BG', 'グリセリン', 'ヒアルロン酸Na', 'メチルパラベン', 'クエン酸'];
+  addProductToDynamicCache(p('t244_gj_a', '肌ラボ', '極潤ヒアルロン液', [], { category: 'toner' }));
+  addProductToDynamicCache(p('t244_gj_b', '肌ラボ', '極潤ヒアルロン液 / 170ml', gokujunList, { category: 'toner', ...stored }));
+  const gokujun = await searchCosmeticsLive('肌ラボ 極潤ヒアルロン液', 6, { webResearch: true, openBeautyFacts: false });
+  assert.deepStrictEqual(gokujun.map((x) => x.id), ['t244_gj_b']);
+  assert.strictEqual(gokujun[0].sizeVariants, undefined, 'a copy with no size is the same size, not an option');
+
+  // 容量の違う写し（自分の JAN を持つ 300ml）は、同じカードの選択肢になる
+  // 泡洗顔料の写しは live の一覧からもう消えていて、全成分は取れなかった。成分DBで分かる成分の多い代わりの一覧（2つの写しで同じ）
+  const foamList = ['水', 'グリセリン', 'BG', 'セラミド', 'ヒアルロン酸Na', 'メチルパラベン', 'フェノキシエタノール'];
+  addProductToDynamicCache(p('t244_foam', 'キュレル', '潤浸保湿 泡洗顔料', foamList, { barcode: '4901301272140', ...stored }));
+  addProductToDynamicCache(p('t244_foam_l', 'Curel キュレル', 'キュレル 潤浸保湿 泡洗顔料 大サイズボトル ３００ｍｌ', foamList, { barcode: '4901301411525', ...stored }));
+  const foam = await searchCosmeticsLive('キュレル 潤浸保湿 泡洗顔料', 6, { webResearch: true, openBeautyFacts: false });
+  const foamCards = foam.filter((x) => x.id.startsWith('t244_foam'));
+  assert.deepStrictEqual(foamCards.map((x) => [x.id, x.sizeVariants?.map((v) => v.id)]), [['t244_foam', ['t244_foam_l']]]);
+  assert.deepStrictEqual(sizeOptionLabels([foamCards[0], ...foamCards[0].sizeVariants!].map((x) => x.name)), ['通常サイズ', '大容量 300mL']);
+  assert.strictEqual(withoutSizeVariants(foamCards[0]).sizeVariants, undefined);
+
+  // 資生堂と資生堂インターナショナルの同じ全成分の写し（dプログラム）は1枚。I と II は2枚のまま
+  const dpList = ['水', 'グリセリン', 'BG', 'ジプロピレングリコール', 'ヒアルロン酸Na', 'メチルパラベン', 'フェノキシエタノール', 'セラミド'];
+  const dp = [p('dp1', '資生堂', 'ｄ プログラム モイストケア ローション ＥＸ', dpList, stored), p('dp2', '資生堂インターナショナル', 'モイストケア ローション ＥＸ', dpList, stored)];
+  assert.deepStrictEqual(onePerProductWithSizes(dp, () => true, 6).map((x) => x.id), ['dp1']);
+  const curelPair = [p('c1', 'キュレル', '潤浸保湿 化粧水 I', curelList), p('c2', 'キュレル', '潤浸保湿 化粧水 II', curelList)];
+  assert.deepStrictEqual(onePerProductWithSizes(curelPair, () => true, 6).map((x) => x.id), ['c1', 'c2']);
+  // 上限より多い製品は上限まで（1つの製品の写しは数えない）
+  const many = [...curelPair, p('c3', 'キュレル', '潤浸保湿 フェイスクリーム', curelList), p('c1b', 'Curel', 'キュレル 潤浸保湿 化粧水 I 150ml', curelList)];
+  assert.deepStrictEqual(onePerProductWithSizes(many, () => true, 2).map((x) => x.id), ['c1', 'c2']);
+  // 本体と詰替用は選択肢（容量の分からない本体は「本体」）
+  const refill = onePerProductWithSizes([p('r1', 'キュレル', '潤浸保湿 泡洗顔料', foamList), p('r2', 'キュレル', '潤浸保湿 泡洗顔料 つめかえ用 130ml', foamList)], () => true, 6);
+  assert.deepStrictEqual(refill.map((x) => [x.id, x.sizeVariants?.map((v) => v.id)]), [['r1', ['r2']]]);
+  assert.deepStrictEqual(sizeOptionLabels([refill[0], ...refill[0].sizeVariants!].map((x) => x.name)), ['本体', '詰替用 130mL']);
+  // 容量の分からない写しと、大きさの語の無い容量の写しは同じ選択肢（「極潤ヒアルロン液」と「… / 170ml」）。ミニサイズは別
+  const sized = onePerProductWithSizes([p('s1', '肌ラボ', '極潤ヒアルロン液', foamList), p('s2', '肌ラボ', '極潤ヒアルロン液 / 170ml', foamList), p('s3', '肌ラボ', '極潤ヒアルロン液 ミニサイズ 20ml', foamList)], () => true, 6);
+  assert.deepStrictEqual(sized.map((x) => [x.id, x.sizeVariants?.map((v) => v.id)]), [['s1', ['s3']]]);
+  assert.deepStrictEqual(sizeOptionLabels(['極潤ヒアルロン液', '極潤ヒアルロン液 ミニサイズ 20ml']), ['通常サイズ', 'ミニサイズ 20mL']);
+  assert.deepStrictEqual(sizeOptionLabels(['泡洗顔料', '泡洗顔料 大サイズボトル 300ml', '泡洗顔料 つめかえ用 130ml']), ['通常サイズ', '大容量 300mL', '詰替用 130mL']);
 });

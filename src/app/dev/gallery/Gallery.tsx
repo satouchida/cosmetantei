@@ -29,6 +29,7 @@ import {
   longJapanese,
   longLatinName,
   melano,
+  curelWithSizes,
   noIngredients,
   priceOk,
   priceUnavailable,
@@ -175,6 +176,16 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => (
         <Bubble>
           <ProductSuggestionCard products={[melano, longJapanese, longLatinName, noIngredients]} {...cardHandlers} />
+        </Bubble>
+      ),
+    },
+    {
+      id: 'suggestions-sizes',
+      title: '製品の候補カード（同じ製品の容量・詰替用を選ぶ）',
+      layout: 'chat',
+      render: () => (
+        <Bubble>
+          <ProductSuggestionCard products={[curelWithSizes, melano]} {...cardHandlers} />
         </Bubble>
       ),
     },

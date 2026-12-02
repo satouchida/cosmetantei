@@ -116,6 +116,17 @@ export const curel: Product = {
   amazonSearchUrl: AMAZON,
 };
 
+/** 同じ製品の、容量・詰替用の違う写しをまとめたカード（docs/plans/duplicate-product-cards.md）。選択肢は3つ */
+export const curelWithSizes: Product = {
+  ...curel,
+  id: 'gallery_curel_sizes',
+  barcode: '4901301272140',
+  sizeVariants: [
+    { ...curel, id: 'gallery_curel_large', brand: 'Curel キュレル', name: 'キュレル 潤浸保湿 泡洗顔料 大サイズボトル ３００ｍｌ', barcode: '4901301411525' },
+    { ...curel, id: 'gallery_curel_refill', name: '潤浸保湿 泡洗顔料 つめかえ用 130ml', barcode: '4901301272157' },
+  ],
+};
+
 export const ihada: Product = {
   id: 'gallery_ihada',
   name: '薬用ローション とてもしっとり',

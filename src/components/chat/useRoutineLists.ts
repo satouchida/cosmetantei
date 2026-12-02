@@ -12,6 +12,7 @@ import {
 } from '@/lib/usable-products';
 import { MAX_ROUTINE_PRODUCTS } from '@/lib/product-validation';
 import { currentTime } from './chat-helpers';
+import { withoutSizeVariants } from '@/lib/search/size-option';
 
 /** 画面の下に短い案内を出す（ChatContainer の showToast） */
 export type ShowToast = (msg: string, kind?: 'info' | 'error' | 'progress') => void;
@@ -56,7 +57,8 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   const listsKey = `${badProducts.map((p) => p.id).join(',')}|${usable.map((e) => e.product.id).join(',')}`;
 
   /** 肌荒れしたコスメに追加する。使えるコスメにあれば、移すか削除するかを聞く（1つの製品は1つのリストだけ） */
-  const handleAddToBad = (product: Product): AddResult => {
+  const handleAddToBad = (shown: Product): AddResult => {
+    const product = withoutSizeVariants(shown);
     if (badRef.current.some((p) => p.id === product.id)) {
       showToast('すでに肌荒れしたコスメに登録されています', 'error');
       return 'exists';
@@ -76,7 +78,8 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   };
 
   /** 使えるコスメに追加する（今も使っている製品として）。肌荒れしたコスメにあれば、移すか削除するかを聞く */
-  const handleAddToUsable = (product: Product): AddResult => {
+  const handleAddToUsable = (shown: Product): AddResult => {
+    const product = withoutSizeVariants(shown);
     // 再描画の前に続けて押されても正しく数えるよう、最新のリストで確かめる
     const latest = getUsableSnapshot();
     const inBad = badRef.current.some((p) => p.id === product.id);

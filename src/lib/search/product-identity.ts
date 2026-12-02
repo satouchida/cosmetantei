@@ -39,7 +39,13 @@ const EDITION_WORD = /(?<=^|[\s・()（）[\]【】])(new|renewal|リニュー�
  * 公式サイトは付け、お店は付けないことが多い。製品の名前の一部ではない（NFKC で「：」は「:」になる）
  */
 const SALES_NAME_LABEL = /販売名\s*:?/g;
-const withoutNonNameWords = (name: string) => name.normalize('NFKC').replace(EDITION_WORD, ' ').replace(SALES_NAME_LABEL, ' ');
+/**
+ * 品目・売り方を示すだけの語（「イハダ 薬用リセットオイル（医薬部外品）」「… 美容液 / 本体 / 20ml」）。単独の語のときだけ。
+ * 容量と同じく、どの製品かではなく、どんな品かを言う（docs/plans/duplicate-product-cards.md「Step 2」）
+ */
+const ITEM_KIND_WORD = /(?<=^|[\s・/()[\]【】])(医薬部外品|本体)(?=$|[\s・/()[\]【】])/g;
+const withoutNonNameWords = (name: string) =>
+  name.normalize('NFKC').replace(EDITION_WORD, ' ').replace(SALES_NAME_LABEL, ' ').replace(ITEM_KIND_WORD, ' ');
 
 /**
  * ページごとに表記が違う同じ製品を同一視するためのキー
@@ -47,6 +53,22 @@ const withoutNonNameWords = (name: string) => name.normalize('NFKC').replace(EDI
  * 「Curel / キュレル 潤浸保湿 モイストリペアシートマスク」と「キュレル / 潤浸保湿 モイストリペアシートマスク」も同じ
  */
 export function productIdentityKey(brandField: string, name: string): string {
+  const cacheKey = `${brandField}\n${name}`;
+  const cached = identityKeyCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const key = buildIdentityKey(brandField, name);
+  if (identityKeyCache.size > 2000) identityKeyCache.clear();
+  identityKeyCache.set(cacheKey, key);
+  return key;
+}
+
+/**
+ * 作った名前のキー。同じ製品の写しをまとめるときは、1つの製品をほかの多くの製品と比べるので、同じキーを何度も作らない
+ * （Workers の CPU の上限。docs/plans/ingredient-match-cpu.md）
+ */
+const identityKeyCache = new Map<string, string>();
+
+function buildIdentityKey(brandField: string, name: string): string {
   // brand 欄が会社名なら、商品名の中のブランドで比べる（「花王」の「キュレル ハンドクリーム」と「キュレル」の「ハンドクリーム」）
   const brand = identityBrand(brandField, name);
   // 容量（150ml・つめかえ用の 130ml 等）は成分が同じなので区別しない
@@ -63,8 +85,20 @@ export function productIdentityKey(brandField: string, name: string): string {
   return key || compact(name);
 }
 
-/** 比べるブランド：brand 欄が会社名で、商品名に一覧のブランドがあればそのブランド（labelBrandName）、なければ brand 欄 */
-const identityBrand = (brand: string, name: string): string => labelBrandName(brand, name) ?? brand;
+/**
+ * brand 欄が「会社名 ブランド」（「花王 キュレル」）なら、後ろの語の、一覧の会社でないブランド（キュレル）。無ければ null。
+ * 一覧のブランドの判定（listedBrandKeys）は検索にも使うので、そちらは変えずにここだけで読む
+ */
+function brandAfterMaker(brandField: string): string | null {
+  const [first, ...rest] = brandField.normalize('NFKC').trim().split(/\s+/);
+  return rest.length > 0 && isCompanyBrandField(first) ? labelBrandName(first, rest.join(' ')) : null;
+}
+
+/**
+ * 比べるブランド：brand 欄が会社名で、商品名に一覧のブランドがあればそのブランド（labelBrandName）。brand 欄が
+ * 「会社名 ブランド」ならそのブランド（brandAfterMaker）。どちらでもなければ brand 欄
+ */
+const identityBrand = (brand: string, name: string): string => labelBrandName(brand, name) ?? brandAfterMaker(brand) ?? brand;
 
 /** JAN コードの比較用の形（数字だけ・先頭の 0 を除く） */
 export const normalJan = (code: string | undefined): string => (code ? code.replace(/\D/g, '').replace(/^0+/, '') : '');
@@ -193,8 +227,19 @@ function similarIngredients(a: string[] | undefined, b: string[] | undefined): b
   return shared.all === 0 || shared.ratio >= MIN_SHARED_KNOWN;
 }
 
-/** 成分DBで分かる成分の id（「BG」と「ブチレングリコール」は同じ id） */
-const knownIds = (list: string[]) => new Set(list.map((n) => findMatchingKnownIngredient(n)?.id).filter((id) => id !== undefined));
+/**
+ * 成分DBで分かる成分の id（「BG」と「ブチレングリコール」は同じ id）。全成分の一覧ごとに1回だけ作る（同じ製品の写しを
+ * まとめるとき、1つの一覧をほかの多くの製品と比べる。成分の照合は重い。docs/plans/ingredient-match-cpu.md）
+ */
+const knownIdsCache = new WeakMap<readonly string[], Set<string>>();
+function knownIds(list: readonly string[]): Set<string> {
+  let ids = knownIdsCache.get(list);
+  if (!ids) {
+    ids = new Set(list.map((n) => findMatchingKnownIngredient(n)?.id).filter((id) => id !== undefined));
+    knownIdsCache.set(list, ids);
+  }
+  return ids;
+}
 
 /** 成分DBで分かる成分の、両方を合わせた数と、そのうち両方にある割合 */
 function sharedKnown(a: string[], b: string[]): { all: number; ratio: number } {
@@ -283,12 +328,23 @@ const VARIANT_MARK_START = /^[ivx0-9]/;
 function containedName(a: ProductIdentity, b: ProductIdentity): boolean {
   // お店の商品名は飾り・かっこの検索用の語・容量を外してから（「ミノンアミノモイストモイストチャージミルク(100g)【MINON(ミノン)】
   // [敏感肌 乾燥肌 低刺激 …]」→「ミノンアミノモイストモイストチャージミルク」。Amazon・Qoo10 の検索語と同じ）
-  const key = (p: ProductIdentity) => productIdentityKey(p.brand, listingSearchName(p.name) || p.name);
+  const key = (p: ProductIdentity) => productIdentityKey(p.brand, searchName(p.name));
   const [shorter, longer] = [key(a), key(b)].sort((x, y) => x.length - y.length);
   if (shorter.length < MIN_CONTAINED_KEY) return false;
   const at = longer.indexOf(shorter);
   if (at < 0) return false;
   return !(VARIANT_MARK_END.test(shorter) && VARIANT_MARK_START.test(longer.slice(at + shorter.length)));
+}
+
+/** お店の商品名の飾りを外した名前（containedName）。名前のキーと同じく、同じ名前で何度も作らない */
+const searchNameCache = new Map<string, string>();
+function searchName(name: string): string {
+  const cached = searchNameCache.get(name);
+  if (cached !== undefined) return cached;
+  const cleaned = listingSearchName(name) || name;
+  if (searchNameCache.size > 2000) searchNameCache.clear();
+  searchNameCache.set(name, cleaned);
+  return cleaned;
 }
 
 /** 全成分の数が近い（sameIngredientList の安い前段。成分を照らし合わせる前に外す） */
