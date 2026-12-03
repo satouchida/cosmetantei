@@ -16289,3 +16289,70 @@ test('264. Day 4 fixes (live 2026-12-03): a seller\'s shop page is never a share
   assert.strictEqual(withCleanNames({ brand: 'ナチュリエ', name: 'ナチュリエ ハトムギ化粧水（ナチュリエ スキンコンディショナーR）' }).name, 'ナチュリエ ハトムギ化粧水');
   assert.strictEqual(withCleanNames({ brand: 'キュレル', name: 'キュレル 潤浸保湿 クリーム (ジャー)' }).name, 'キュレル 潤浸保湿 クリーム (ジャー)');
 });
+
+test('265. Pick-N and buy-one-get-one bundles (「【選べる2コ】」「選べる3点」「2個選べる」「よりどり」「(1+1)」「2+1」) are not single items, in prices and every other shop path; a colour or size choice, SPF50+ and 「10+亜鉛」 still are (live 2026-12-03: a 楽天 「【選べる2コ】… (1+1)」 bundle of three different products was listed at 3,790円 among the ダイブイン セラム prices)', async () => {
+  const { notSingleItem } = await import('../src/lib/search/listing-name');
+  const { researchPrices } = await import('../src/lib/services/price-service');
+  const balla = '【選べる2コ】Torriden トリデン ダイブイン ヒアルロン酸 セラム 50ml / バランスフル シカ セラム 50ml / セルメイジング ビタミンC アンプル 30ml 韓国コスメ (1+1) 美容液 保湿 アンプル 敏感肌 角質【海外通販】';
+  for (const name of [
+    balla,
+    'トリデン ダイブイン セラム 選べる3点',
+    'ダイブイン セラム 2個選べる',
+    'よりどり2点 トリデン セラム',
+    'お好きな2点 トリデン セラム',
+    'トリデン ダイブイン セラム 50ml 1+1',
+    'トリデン ダイブイン セラム 50ml 2＋1',
+  ]) {
+    assert.ok(notSingleItem(name, false), name);
+  }
+  for (const name of [
+    'トリデン ダイブイン セラム 50ml',
+    '【選べるおまけ付き】トリデン ダイブイン セラム',
+    'トリデン ダイブイン セラム 選べる香り',
+    '【選べる 国内正規品】トリデン ダイブイン セラム 1本/2本',
+    'トリデン ダイブイン セラム 40ml / 50ml / 70ml 選択',
+    'スキンアクア UV SPF50+ PA++++ 80g',
+    'スキンアクア SPF35+ 1本',
+    'ナイアシンアミド10+亜鉛 セラム',
+    'ナイアシンアミド 2+10% セラム',
+    'リップ 選べる2色',
+    // code-improver review：コース、まとめて買うと得になる案内、数の無い「よりどり」、数のある特典は1個
+    'トリデン ダイブイン セラム 選べる3コース',
+    'よりどり3点で10%OFF トリデン ダイブイン セラム',
+    'よりどり2点以上で送料無料 トリデン ダイブイン セラム',
+    'よりどりカラー リップ',
+    '【選べる2点おまけ付き】トリデン ダイブイン セラム',
+  ]) {
+    assert.ok(!notSingleItem(name, false), name);
+  }
+
+  // 価格：まとめ売りの出品は出さず、1個の出品は今までどおり
+  const item = (itemName: string, itemPrice: number, path: string) => ({
+    itemName, itemPrice, itemUrl: `https://item.rakuten.co.jp/torriden/${path}/`, shopName: 'トリデン公式', taxFlag: 0, availability: 1,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') {
+      return Response.json({
+        items: [
+          item(balla, 3790, 'balla'), item('トリデン ダイブイン セラム 50ml 1+1', 2900, 'bogo'),
+          item('Torriden トリデン ダイブイン セラム 50ml', 1650, 'serum50'), item('Torriden トリデン ダイブイン セラム 80ml 大容量', 2750, 'serum80'),
+        ],
+      });
+    }
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+  try {
+    const prices = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(prices.offers.map((o) => o.priceYen), [1650, 2750]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID']) delete process.env[key];
+    clearMemoryCacheForTests();
+  }
+});
