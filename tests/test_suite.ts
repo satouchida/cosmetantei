@@ -16112,3 +16112,42 @@ test('262. Small data fixes (live check days 1–3): common moisturizers and 微
     }
   }
 });
+
+test('263. Everyday names: a commonly used nickname, written as a word next to its brand, is searched as the product\'s own words (「アネッサ 金」→ パーフェクトUV スキンケアミルク), for saved products, the research query and the answer\'s name check (live 2026-11-24, day 1 finding 5)', async () => {
+  const { withNicknamesReplaced } = await import('../src/lib/search/nicknames');
+  const { PRODUCT_NICKNAMES } = await import('../src/lib/data/product-nicknames');
+  const { BRANDS_JP } = await import('../src/lib/data/brands-jp');
+  const { searchCosmeticsLive } = await import('../src/lib/services/live-cosmetics-service');
+
+  // 一覧：ブランドは brands-jp.ts にあり、呼び名はブランドの中で重ならない
+  for (const n of PRODUCT_NICKNAMES) {
+    assert.ok(BRANDS_JP.some((b) => b.name === n.brand), n.brand);
+    assert.strictEqual(new Set(n.nicknames).size, n.nicknames.length, n.brand);
+  }
+
+  // 読み替え：ブランドがあり、呼び名が語のときだけ
+  assert.strictEqual(withNicknamesReplaced('アネッサ 金'), 'アネッサ パーフェクトUV スキンケアミルク');
+  assert.strictEqual(withNicknamesReplaced('ANESSA ゴールド'), 'ANESSA パーフェクトUV スキンケアミルク');
+  assert.strictEqual(withNicknamesReplaced('金アネッサ'), 'アネッサ パーフェクトUV スキンケアミルク', 'A nickname that includes the brand keeps the brand');
+  assert.strictEqual(withNicknamesReplaced('ニベア 青缶'), 'ニベア ニベアクリーム');
+  assert.strictEqual(withNicknamesReplaced('アルビオン スキコン'), 'アルビオン 薬用スキンコンディショナー エッセンシャル');
+  assert.strictEqual(withNicknamesReplaced('SK-II ピテラ エッセンス'), 'SK-II フェイシャル トリートメント エッセンス', 'A nickname written as two words');
+  assert.strictEqual(withNicknamesReplaced('エスティローダー ANR'), 'エスティローダー アドバンス ナイト リペア');
+  assert.strictEqual(withNicknamesReplaced('金'), null, 'Not without the brand');
+  assert.strictEqual(withNicknamesReplaced('キュレル 金'), null, 'Not with another brand');
+  assert.strictEqual(withNicknamesReplaced('アネッサ 金箔'), null, 'Only as a whole word');
+  assert.strictEqual(withNicknamesReplaced('アネッサ ミルク'), null);
+  assert.strictEqual(withNicknamesReplaced('アネッサ 金 パーフェクトUV スキンケアミルク'), 'アネッサ パーフェクトUV スキンケアミルク', 'Product words already typed are not added again');
+  // 読み替えて長くなり、外の検索（お店・Web リサーチ）に出せないときは、入力のまま
+  const { withNicknamesForSearch } = await import('../src/lib/services/live-cosmetics-service');
+  assert.strictEqual(withNicknamesForSearch('アネッサ 金'), 'アネッサ パーフェクトUV スキンケアミルク');
+  const long = 'アルビオン スキコン 化粧水 ジャンボ ボトル 500ml';
+  assert.strictEqual(withNicknamesForSearch(long), long);
+
+  // 保存した製品が、呼び名の検索で見つかる
+  const gold = addProductToDynamicCache(verifiedProduct({ id: 't263_gold', brand: 'アネッサ', name: 'パーフェクトUV スキンケアミルク NA 60mL', category: 'sunscreen' }));
+  const found = await searchCosmeticsLive('アネッサ 金', 6, { webResearch: true, openBeautyFacts: false });
+  assert.ok(found.some((p) => p.id === gold.id), JSON.stringify(found.map((p) => p.name)));
+  const typed = await searchCosmeticsLive('金アネッサ', 6, { openBeautyFacts: false });
+  assert.ok(typed.some((p) => p.id === gold.id));
+});

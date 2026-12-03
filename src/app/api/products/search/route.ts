@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { searchCosmeticsLive } from '@/lib/services/live-cosmetics-service';
+import { searchCosmeticsLive, withNicknamesForSearch } from '@/lib/services/live-cosmetics-service';
 import { isActualCosmeticProduct } from '@/lib/services/product-filter';
 import { brandProducts, BrandSuggestion, buildBrandIndex, resolveBrand, suggestBrands } from '@/lib/services/brand-suggest';
 import { searchKey } from '@/lib/search/product-match';
@@ -12,6 +12,7 @@ import { classifyWithHeuristics } from '@/lib/services/chat-gate';
 import { toProductSearchQuery } from '@/lib/services/page-search';
 import { COSMETICS_DATABASE, hydrateVerifiedProducts, isStoredSource } from '@/lib/data/cosmetics-db';
 import { loadReadingsFor } from '@/lib/server/readings';
+
 
 const DEFAULT_LIMIT = 6;
 const MAX_LIMIT = 10;
@@ -29,7 +30,9 @@ async function handleGet(request: NextRequest) {
   }
 
   const { searchParams } = new URL(request.url);
-  const q = (searchParams.get('q') || '').trim().slice(0, MAX_QUERY_LENGTH);
+  const typed = (searchParams.get('q') || '').trim().slice(0, MAX_QUERY_LENGTH);
+  // よく使われる呼び名は、製品名の語で探す（「アネッサ 金」。docs/plans/everyday-names.md）
+  const q = withNicknamesForSearch(typed);
   const requested = parseInt(searchParams.get('limit') || '', 10);
   const limit = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), MAX_LIMIT) : DEFAULT_LIMIT;
 
@@ -58,7 +61,7 @@ async function handleGet(request: NextRequest) {
   // 保存済みのブランドの製品だけで足りるなら、外部に問い合わせない
   const brandOnly = onePerProduct(byBrand, isVerified, limit);
   if (brandOnly.length >= limit) {
-    return NextResponse.json({ query: q, results: brandOnly, brands, brand });
+    return NextResponse.json({ query: typed, results: brandOnly, brands, brand });
   }
 
   // ブランド名を入力している途中（「しせ」）は Open Beauty Facts に問い合わせない（ブランドの候補を出せば足り、待たせない）
@@ -74,14 +77,14 @@ async function handleGet(request: NextRequest) {
   const cacheKey = await hashedCacheKey('search:v6', `${key}|${limit}|${useOpenBeautyFacts ? 'obf' : 'local'}`);
   const cached = await cacheGetJSON<Product[]>(cacheKey);
   if (cached) {
-    return NextResponse.json({ query: q, results: withBrandFirst(cached), brands, brand });
+    return NextResponse.json({ query: typed, results: withBrandFirst(cached), brands, brand });
   }
 
   // キャッシュ済みの製品 ＋ Open Beauty Facts による探索
   const external = await searchCosmeticsLive(q, limit, { openBeautyFacts: useOpenBeautyFacts });
   await cachePutJSON(cacheKey, external, external.length > 0 ? RESULTS_TTL_SECONDS : EMPTY_RESULTS_TTL_SECONDS);
 
-  return NextResponse.json({ query: q, results: withBrandFirst(external), brands, brand });
+  return NextResponse.json({ query: typed, results: withBrandFirst(external), brands, brand });
 }
 
 /** ほかのサイトからの呼び出しを断り、有料の呼び出しにルート名と利用者を付ける（src/lib/server/api-route.ts） */

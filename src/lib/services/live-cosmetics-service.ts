@@ -7,6 +7,7 @@ import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
 import { runAfterResponse } from '../server/cloudflare';
 import { loadReadingsFor } from '../server/readings';
+import { withNicknamesReplaced } from '../search/nicknames';
 import { filterSearchResults } from './search-filter';
 import { onePerBarcode, queryNamesBrand, rankProducts, searchKey, withoutOtherBrands } from '../search/product-match';
 import { onePerProductWithSizes } from '../search/product-copies';
@@ -84,6 +85,16 @@ export async function searchCosmeticsLive(
   return (await searchCosmeticsLiveWithCloseMatches(query, limit, options)).products;
 }
 
+/**
+ * 呼び名を製品名の語にした検索語（docs/plans/everyday-names.md）。読み替えて長くなり、外の検索に出せなくなる
+ * （toProductSearchQuery が null）ときは、入力のまま（お店・Web リサーチの検索を失わない）
+ */
+export function withNicknamesForSearch(typed: string): string {
+  const replaced = withNicknamesReplaced(typed);
+  if (!replaced) return typed;
+  return toProductSearchQuery(replaced) !== null || toProductSearchQuery(typed) === null ? replaced : typed;
+}
+
 /** 近い候補の件数の上限 */
 const MAX_CLOSE_MATCHES = 4;
 
@@ -96,7 +107,10 @@ export async function searchCosmeticsLiveWithCloseMatches(
   limit = 6,
   options: LiveSearchOptions = {}
 ): Promise<{ products: Product[]; closeMatches: Product[]; researchPending: boolean }> {
-  const clean = query ? query.replace(/\u3000/g, ' ').trim() : '';
+  const typed = query ? query.replace(/\u3000/g, ' ').trim() : '';
+  // よく使われる呼び名は、製品名の語で探す（「アネッサ 金」→ パーフェクトUV スキンケアミルク。照合・Web リサーチ・
+  // 答えの名前の確かめのすべてで。docs/plans/everyday-names.md）
+  const clean = withNicknamesForSearch(typed);
 
   const collected: Product[] = [];
   // Web リサーチで見つけた製品（合う製品が無かったときのログ用）
