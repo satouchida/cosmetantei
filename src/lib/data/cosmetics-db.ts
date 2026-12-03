@@ -5,6 +5,7 @@ import { cacheGetJSON, cacheGetJSONStrict, cachePutJSON } from '../server/cache'
 import { hasStaleLabel } from '../analyzer/label-parser';
 import { mayShareWebProduct } from './trusted-sites';
 import { freeOfFlags } from '../analyzer/free-of';
+import { withCleanNames } from '../utils/saved-name';
 import { categoryFromText } from '../analyzer/product-category';
 
 /**
@@ -86,8 +87,11 @@ function isWeakerDuplicate(prev: Product, next: Product): boolean {
   return prev.id !== next.id && prev.ingredientSource === 'open_beauty_facts' && next.ingredientSource === 'web_page';
 }
 
-export function addProductToDynamicCache(product: Product): Product {
-  if (!isShareable(product)) return product;
+export function addProductToDynamicCache(input: Product): Product {
+  if (!isShareable(input)) return input;
+  // 名前・ブランド名は半角の英数字にそろえ、種類の数の書き添え（「(全2種)」）を外す（保存・読み込みのどちらも通る。
+  // docs/plans/small-data-fixes.md「Step 3」「Step 4」）
+  const product: Product = withCleanNames(input);
   const existingIdx = RUNTIME_CACHE.findIndex((p) => isSameProduct(p, product));
 
   // 無香料・アルコールフリーの印は全成分から付け直す（印を持たずに保存された Web のページ・お店の製品にも付く）

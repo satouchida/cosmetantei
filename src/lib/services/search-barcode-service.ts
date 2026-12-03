@@ -1,4 +1,5 @@
 import { COSMETICS_DATABASE, addProductToDynamicCache, isShareable, rememberVerifiedProducts } from '../data/cosmetics-db';
+import { withCleanNames } from '../utils/saved-name';
 import { Product } from '../types';
 import { buildAmazonAffiliateUrl } from './amazon-affiliate';
 import { LABEL_FORMAT, LABEL_LIMITS, hasStaleLabel, labelProductFields, parseIngredientLabel } from '../analyzer/label-parser';
@@ -218,7 +219,9 @@ export async function lookupByBarcode(barcode: string, { webResearch = true }: {
   const recentlyFailed = await cacheGetJSON<boolean>(`${kvKey}:fail`);
 
   // 3. Open Beauty Facts API 問い合わせ (4秒タイムアウト付き)
-  const fromObf = await fetchObfProduct(cleanCode);
+  const fetched = await fetchObfProduct(cleanCode);
+  // 保存する名前は半角の英数字にそろえる（docs/plans/small-data-fixes.md「Step 3」）
+  const fromObf = fetched && withCleanNames(fetched);
   if (fromObf) {
     addProductToDynamicCache(fromObf);
     await cachePutJSON(kvKey, fromObf, BARCODE_TTL_SECONDS);

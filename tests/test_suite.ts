@@ -16032,3 +16032,83 @@ test('261. Seeding: every seeded product gets its turn at the daily paid lookup 
     console.warn = originalWarn;
   }
 });
+
+test('262. Small data fixes (live check days 1–3): common moisturizers and 微粒子酸化Ti are rated, kao-kirei.com is trusted, saved names get half-width letters and digits and lose 「(全2種)」, the price button works on a shop card, and the refusal doesn\'t invite a consultation', async () => {
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { isTrustedSource } = await import('../src/lib/data/trusted-sites');
+  const { cleanSavedName } = await import('../src/lib/utils/saved-name');
+  const { OFF_TOPIC_REPLY_JA } = await import('../src/lib/services/gemini');
+
+  // Step 1：よく使う保湿剤と、医薬部外品の表示名の酸化チタン
+  assert.strictEqual(findMatchingKnownIngredient('イソペンチルジオール')?.id, 'isopentyldiol');
+  assert.strictEqual(findMatchingKnownIngredient('PCA-Na')?.id, 'sodium_pca');
+  assert.strictEqual(findMatchingKnownIngredient('ピロリドンカルボン酸Na')?.id, 'sodium_pca');
+  assert.strictEqual(findMatchingKnownIngredient('微粒子酸化Ti')?.id, 'titanium_dioxide');
+  assert.strictEqual(findMatchingKnownIngredient('微粒子酸化チタン')?.id, 'titanium_dioxide');
+  for (const name of ['イソペンチルジオール', 'PCA-Na']) assert.strictEqual(findMatchingKnownIngredient(name)?.riskLevel, 'safe', name);
+
+  // Step 2：花王の公式ショップ（よく似た別のドメインは信頼しない）
+  assert.strictEqual(isTrustedSource('https://www.kao-kirei.com/ja/products/4901301236173/'), true);
+  assert.strictEqual(isTrustedSource('https://kao-kirei.com.example.net/x'), false);
+
+  // Step 3・4：保存する名前（半角の英数字、種類の数の書き添えを外す。かな・漢字はそのまま）
+  assert.strictEqual(cleanSavedName('リップモンスターＱ Ｑ０１ ５６ｇ'), 'リップモンスターQ Q01 56g');
+  assert.strictEqual(cleanSavedName('イハダ　薬用リセットオイル（医薬部外品）'), 'イハダ 薬用リセットオイル(医薬部外品)');
+  assert.strictEqual(cleanSavedName('ｄ プログラム'), 'd プログラム');
+  assert.strictEqual(cleanSavedName('ビタミン10ポアストリクスセラム (全2種)'), 'ビタミン10ポアストリクスセラム');
+  assert.strictEqual(cleanSavedName('リップティント（全3色）'), 'リップティント');
+  assert.strictEqual(cleanSavedName('全2種セット'), '全2種セット', 'Only the parenthesised count is removed');
+  const saved = addProductToDynamicCache(verifiedProduct({ id: 't262_full', brand: 'ＫＡＴＥ', name: 'リップモンスターＱ Ｑ０１ (全2種)' }));
+  assert.strictEqual(saved.name, 'リップモンスターQ Q01');
+  assert.strictEqual(saved.brand, 'KATE');
+  // ページから作る製品も同じ名前に（id は読んだままの名前から作る：今までの保存と同じ id）
+  const { toProduct } = await import('../src/lib/services/web-research');
+  const page = { sourceUrl: 'https://www.kao-kirei.com/ja/t262/', brand: 'ＫＡＴＥ', name: 'リップモンスターＱ Ｑ０２ (全2種)', category: 'lip' as Product['category'], ingredients: ['水', 'グリセリン', 'BG'], activeIngredients: [], isQuasiDrug: false, undisclosedCount: 0 };
+  const fromPage = await toProduct(page);
+  assert.strictEqual(fromPage.name, 'リップモンスターQ Q02');
+  assert.strictEqual(fromPage.brand, 'KATE');
+  assert.strictEqual(fromPage.id, (await toProduct({ ...page, sourceUrl: page.sourceUrl })).id);
+  assert.notStrictEqual(fromPage.id, (await toProduct({ ...page, name: 'リップモンスターQ Q02' })).id, 'The id still comes from the name as read');
+  // PCA-Na の注意は、安全の評価と別の文（短い説明の欄でも残る）
+  assert.ok(/安全としています。亜硝酸塩/.test(findMatchingKnownIngredient('PCA-Na')!.reasonJa));
+
+  // Step 6：断りの文は、肌の相談に誘わない
+  assert.ok(!OFF_TOPIC_REPLY_JA.includes('ご相談'));
+
+  // Step 5：お店の商品のカードの価格のボタン（カードに出す名前で、お店の無料の API だけ）
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const call = async (body: unknown) =>
+    (await POST(new NextRequest('http://localhost/api/chat', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.62' }, body: JSON.stringify(body) }))).json();
+  const requests: URL[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') return requests.push(url), Response.json({ items: [] });
+    if (url.hostname === 'shopping.yahooapis.jp') return requests.push(url), Response.json({ hits: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  const savedEnv = { gate: process.env.CHAT_GATE_MODE, app: process.env.RAKUTEN_APPLICATION_ID, key: process.env.RAKUTEN_ACCESS_KEY, yahoo: process.env.YAHOO_CLIENT_ID };
+  process.env.CHAT_GATE_MODE = 'off';
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+  try {
+    const listing = verifiedProduct({ id: 'shoptext_rakuten_t262', brand: 'アミノリセ', name: '【公式】アミノリセ ナチュラル モイスト エマルジョン 35g 送料無料', ingredientSource: 'shop_listing' as Product['ingredientSource'] });
+    const res = await call({ action: 'price_lookup', selectedProduct: listing });
+    assert.ok(res.priceResult, `A shop card gets a price lookup: ${res.reply}`);
+    const yahoo = requests.find((u) => u.hostname === 'shopping.yahooapis.jp')?.searchParams.get('query') ?? '';
+    assert.ok(yahoo.includes('ナチュラル モイスト エマルジョン') && !/公式|送料無料/.test(yahoo), `Searched with the card's name: ${yahoo}`);
+    // サーバーが持っていない、お店の商品でない製品は、今までどおり調べない
+    const before = requests.length;
+    const refused = await call({ action: 'price_lookup', selectedProduct: verifiedProduct({ id: 't262_unknown', brand: 'テスト', name: '送られただけの商品' }) });
+    assert.strictEqual(refused.priceResult, undefined);
+    assert.strictEqual(requests.length, before);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of [['CHAT_GATE_MODE', savedEnv.gate], ['RAKUTEN_APPLICATION_ID', savedEnv.app], ['RAKUTEN_ACCESS_KEY', savedEnv.key], ['YAHOO_CLIENT_ID', savedEnv.yahoo]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

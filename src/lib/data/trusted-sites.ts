@@ -23,6 +23,8 @@ export const TRUSTED_DOMAINS: readonly string[] = [
   // 花王・カネボウ（キュレル・ビオレ・ソフィーナ・エストほか）
   'kao.co.jp',
   'kao.com',
+  // 花王の公式ショップ（My Kao Mall。docs/plans/small-data-fixes.md「Step 2」）
+  'kao-kirei.com',
   'kanebo-cosmetics.co.jp',
   'nivea.co.jp',
   // コーセー（雪肌精・コスメデコルテ・ヴィセほか）

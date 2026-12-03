@@ -1,4 +1,5 @@
 import 'server-only';
+import { withCleanNames } from '../utils/saved-name';
 import { Product } from '../types';
 import {
   addProductToDynamicCache,
@@ -324,8 +325,10 @@ export async function refreshNextProduct(now = Date.now()): Promise<RefreshOutco
   const changed = !sameIngredientList(stored, product);
   // このアイソレートのメモリの古い成分表示も入れ替える（ほかのアイソレートは、savedAt が新しくなったことで入れ替える）
   removeFromDynamicCache(stored.id);
-  addProductToDynamicCache(product);
-  await rememberVerifiedProducts([product], { now, refresh: true });
+  // 保存する名前は半角の英数字にそろえる（自動の保存と同じ。docs/plans/small-data-fixes.md「Step 3」）
+  const named = withCleanNames(product);
+  addProductToDynamicCache(named);
+  await rememberVerifiedProducts([named], { now, refresh: true });
   // 成分の中身はログに出さない（id と、変わったかだけ）
   console.log(`[verified-refresh] ${stored.id} ${changed ? 'changed' : 'unchanged'}`);
   return { result: changed ? 'changed' : 'unchanged', paid, productId: stored.id };

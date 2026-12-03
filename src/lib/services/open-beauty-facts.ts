@@ -1,4 +1,5 @@
 import { Product } from '../types';
+import { withCleanNames } from '../utils/saved-name';
 import { reserveSpend } from '../server/spend-cap';
 import { addProductToDynamicCache, rememberVerifiedProducts } from '../data/cosmetics-db';
 import { buildAmazonAffiliateUrl } from './amazon-affiliate';
@@ -80,8 +81,10 @@ export async function searchOpenBeautyFacts(query: string, limit = 4): Promise<P
       });
 
       if (isActualCosmeticProduct(product)) {
-        addProductToDynamicCache(product);
-        results.push(product);
+        // 保存する名前は半角の英数字にそろえる（メモリと KV で同じ名前。docs/plans/small-data-fixes.md「Step 3」）
+        const named = withCleanNames(product);
+        addProductToDynamicCache(named);
+        results.push(named);
       }
     }
 

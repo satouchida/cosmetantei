@@ -47,9 +47,10 @@ export function isActualCosmeticProduct(p: Product | string): boolean {
       return false;
     }
 
-    // 架空製品名・テンプレート名・アイテム連番の厳格除外
+    // 架空製品名・テンプレート名・アイテム連番の厳格除外（保存する名前は半角にそろえるので、「＆」は「&」でも。
+    // docs/plans/small-data-fixes.md「Step 3」）
     const FAKE_NAMES =
-      /(炭＆植物スクラブ|薬用 炭クレイ スクラブ|ディープクリア 炭スクラブ|低刺激 炭スクラブ|酵素＆炭スクラブ|アイテム\d+|アイテム \d+)/i;
+      /(炭[＆&]植物スクラブ|薬用 炭クレイ スクラブ|ディープクリア 炭スクラブ|低刺激 炭スクラブ|酵素[＆&]炭スクラブ|アイテム\d+|アイテム \d+)/i;
     if (FAKE_NAMES.test(p.name)) {
       return false;
     }

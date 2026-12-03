@@ -10,6 +10,8 @@ const REVIEWED = '2026-10-12';
 const REVIEWED_2026_10_18 = '2026-10-18';
 /** 香料の別名にカタカナの「フレグランス」「パルファム」を足した日 */
 const REVIEWED_2026_11_19 = '2026-11-19';
+/** 2026-12-03：よく使う保湿剤の評価（docs/plans/small-data-fixes.md「Step 1」） */
+const REVIEWED_2026_12_03 = '2026-12-03';
 
 const UV_ABSORBER_ADVICE =
   '肌が敏感な時期は刺激を感じることがあります。日焼け止めで赤みやかゆみが出たことがある場合は、紫外線吸収剤を使わない「ノンケミカル」の製品と比べてみてください。';
@@ -112,6 +114,14 @@ const REF = {
   octocryleneReview: {
     title: 'de Groot & Roberts. Contact and photocontact allergy to octocrylene: a review. Contact Dermatitis 2014',
     url: 'https://pubmed.ncbi.nlm.nih.gov/24628344/',
+  },
+  cirAlkaneDiols: {
+    title: 'CIR. Safety assessment of alkane diols as used in cosmetics. Int J Toxicol 2024',
+    url: 'https://journals.sagepub.com/doi/10.1177/10915818231224234',
+  },
+  cirPca: {
+    title: 'CIR. Final report on the safety assessment of PCA (2-pyrrolidone-5-carboxylic acid) and sodium PCA. Int J Toxicol 1999',
+    url: 'https://journals.sagepub.com/doi/10.1177/109158189901800206',
   },
   cirCeramides: {
     title: 'CIR. Safety assessment of ceramides as used in cosmetics. Int J Toxicol 2020',
@@ -665,7 +675,8 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     id: 'titanium_dioxide',
     nameJa: '酸化チタン',
     nameEn: 'Titanium Dioxide',
-    aliases: ['酸化チタン', '二酸化チタン', 'titanium dioxide', 'ci 77891'],
+    // 「微粒子酸化チタン」は医薬部外品の表示名（「Ti」の略号はチタンと読む。docs/plans/small-data-fixes.md「Step 1」）
+    aliases: ['酸化チタン', '二酸化チタン', 'titanium dioxide', 'ci 77891', '微粒子酸化チタン'],
     category: 'uv_filter',
     riskLevel: 'safe',
     reasonJa: '紫外線を反射・散乱させて防ぐ無機の粉体（紫外線散乱剤）です。EUの規則（Annex VI）で紫外線防止剤として認められています。白い色を付ける顔料としても使われます。',
@@ -820,6 +831,30 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     sensitiveSkinAdviceJa: '多くの化粧品に含まれる基本成分です。',
     sources: [REF.butyleneGlycolAllergy],
     reviewedAt: REVIEWED,
+  },
+  {
+    id: 'isopentyldiol',
+    nameJa: 'イソペンチルジオール',
+    nameEn: 'Isopentyldiol',
+    aliases: ['イソペンチルジオール', 'isopentyldiol', 'イソプレングリコール', 'isoprene glycol'],
+    category: 'moisturizer',
+    riskLevel: 'safe',
+    reasonJa: '保湿剤・溶剤として使われる多価アルコール（ジオール）。米国の安全性評価（CIR）は、化粧品での今の使い方で安全としています。',
+    sensitiveSkinAdviceJa: '化粧水・美容液によく使われる保湿成分です。',
+    sources: [REF.cirAlkaneDiols],
+    reviewedAt: REVIEWED_2026_12_03,
+  },
+  {
+    id: 'sodium_pca',
+    nameJa: 'PCA-Na（ピロリドンカルボン酸Na）',
+    nameEn: 'Sodium PCA',
+    aliases: ['pca-na', 'pcaソーダ', 'ピロリドンカルボン酸na', 'ピロリドンカルボン酸ナトリウム', 'sodium pca', 'pca', 'ピロリドンカルボン酸'],
+    category: 'moisturizer',
+    riskLevel: 'safe',
+    reasonJa: '角層にもともとある保湿成分（天然保湿因子）のひとつ。米国の安全性評価（CIR）は化粧品での使用を安全としています。亜硝酸塩などニトロソ化を起こす成分と一緒には配合しないこととしています。',
+    sensitiveSkinAdviceJa: '肌のうるおいを保つ成分として広く使われています。',
+    sources: [REF.cirPca],
+    reviewedAt: REVIEWED_2026_12_03,
   },
   {
     // 「鉱物油フリー」の頼みを読むための項目（docs/plans/mineral-oil-avoid-request.md）。評価はルールの「エモリエント油」と同じ。

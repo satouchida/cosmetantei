@@ -49,4 +49,5 @@ export function isCosmeticTopicRelevant(userText: string, hasContextData: boolea
 
 /** 化粧品と無関係な相談・指示の書き換えを断る定型文 */
 export const OFF_TOPIC_REPLY_JA =
-  '申し訳ありません。コスメ探偵は化粧品成分・スキンケア分析専用のAIアシスタントです。化粧品名や成分、肌荒れ・スキンケアに関するご相談をお聞かせください。';
+  // 本人の肌の相談に誘わない（医療の相談は別の定型文で断る。docs/plans/small-data-fixes.md「Step 6」）
+  '申し訳ありません。コスメ探偵は化粧品成分・スキンケア分析専用のAIアシスタントです。調べたい化粧品名や成分名を入力してください。';

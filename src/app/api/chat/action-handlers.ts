@@ -18,7 +18,9 @@ import { brandLineup, shopProductQuery } from '@/lib/services/shop-lineup';
 import { buildBrandIndex, findBrand } from '@/lib/services/brand-suggest';
 import { currentSpendLimit } from '@/lib/server/usage';
 import { spendLimitMessage } from '@/lib/spend-limit';
-import { isSellerTextProduct, isUserLabelProduct } from '@/lib/product-source';
+import { isSellerTextProduct, isShopListingProduct, isUserLabelProduct } from '@/lib/product-source';
+import { listingCardLabels } from '@/lib/display-brand';
+import { toPriceSearchQuery } from '@/lib/services/price-service';
 import { ChatContext, IntentContext, priceReply, RESEARCH_BUCKETS } from './shared';
 
 const SINGLE_ANALYSIS_REPLIES = [
@@ -249,6 +251,13 @@ export async function priceLookupReply({ action, selectedProduct, sentProduct, r
   if (priced === sentProduct && !isUserLabelProduct(sentProduct)) {
     await hydrateVerifiedProducts({ recheck: true });
     priced = await resolveClientProduct(sentProduct);
+  }
+  // お店の商品のカード（代わりの商品・検索の候補）：サーバーは持っていないが、価格の検索はお店の無料の API だけなので、
+  // カードに出している名前（飾りを外したブランド名＋商品名）で調べる。商品名と言えない文は調べない（toPriceSearchQuery）
+  // （docs/plans/small-data-fixes.md「Step 5」）
+  if ((!priced || priced === sentProduct) && isShopListingProduct(sentProduct)) {
+    const labels = listingCardLabels(sentProduct);
+    return priceReply(toPriceSearchQuery(`${labels.brand} ${labels.name}`), getClientIp(request.headers), productCategory(sentProduct));
   }
   if (!priced || priced === sentProduct) {
     return NextResponse.json({

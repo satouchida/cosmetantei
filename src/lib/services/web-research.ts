@@ -1,4 +1,5 @@
 import 'server-only';
+import { withCleanNames } from '../utils/saved-name';
 import { Product } from '../types';
 import { isSameProduct, productIdentityKey } from '../search/product-identity';
 import { addProductToDynamicCache, isVerifiedSource, rememberVerifiedProducts } from '../data/cosmetics-db';
@@ -98,10 +99,12 @@ async function pageProductId(p: PageProduct): Promise<string> {
  */
 export async function toProduct(p: PageProduct): Promise<Product> {
   const hasIngredients = p.ingredients.length > 0;
+  // id は読んだままの名前から作り（今までの保存と同じ id）、名前は半角の英数字にそろえる（docs/plans/small-data-fixes.md「Step 3」）
+  const names = withCleanNames({ name: p.name, brand: p.brand });
   return withFreeOfFlags({
     id: await pageProductId(p),
-    name: p.name,
-    brand: p.brand,
+    name: names.name,
+    brand: names.brand,
     country: 'JP',
     category: p.category,
     barcode: p.barcode,
