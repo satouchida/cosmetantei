@@ -4,6 +4,7 @@ import { toProductSearchQuery } from './page-search';
 import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
 import { matchesProductWords, queryNamesBrand, searchKey, withNameAliases } from '../search/product-match';
+import { readingText } from '../search/reading-key';
 
 /**
  * 製品が、チャットで調べた商品名そのものか（答えにするか・有料の Web リサーチを省くか）。
@@ -47,6 +48,17 @@ function namesProductName(p: Product, query: string): boolean {
   // 候補の照合（rankProducts）と同じキーで比べる。ひらがなで聞かれても、確認済みの製品があれば有料の Web リサーチをしない
   const q = searchKey(query);
   if (!q) return false;
+  if (namesText(q, [p.name, `${p.brand} ${p.name}`])) return true;
+  // 書き方の違う同じ語（漢字・ローマ字）でも：検索語の読みが、製品名の読み（カタカナの名前・ローマ字・保存した読み）にあれば
+  // （「ヴィセ nenmaku」「ヴィセ 粘膜フェイク」で、保存したネンマクフェイクに合えば調べない。docs/plans/same-phrase-any-script.md）
+  const reading = searchKey(readingText(query));
+  if (!reading || reading === q) return false;
+  const names = [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])];
+  return namesText(reading, names.flatMap((n) => [n, `${p.brand} ${n}`]));
+}
+
+/** 照合キー q が、どれかの名前に（語の切れ目をまたいで）あるか */
+function namesText(q: string, texts: string[]): boolean {
   // 英字で終わる検索語（「ローション II」）は後ろに英字が続かない位置、数字で終わる検索語（「50」）は後ろに数字が
   // 続かない位置で合うときだけ（「II」で「III」、「50」で「500」に合わせない）。
   // 製品名の語の切れ目（空白）は \u0001 で残し、検索語の文字の間にはあってもよいとする：切れ目の後の語は続きとみなさない
@@ -55,5 +67,5 @@ function namesProductName(p: Product, query: string): boolean {
   const escaped = Array.from(q, (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\u0001?');
   const pattern = new RegExp(`${escaped}${tail}`);
   const spaced = (text: string) => text.split(/\s+/).map(searchKey).filter(Boolean).join('\u0001');
-  return pattern.test(spaced(p.name)) || pattern.test(spaced(`${p.brand} ${p.name}`));
+  return texts.some((t) => pattern.test(spaced(t)));
 }

@@ -15891,6 +15891,11 @@ test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji
     assert.strictEqual(matchesProductWords(visee, 'ヴィセ nenmaku'), true);
     assert.strictEqual(matchesProductWords(visee, 'ヴィセ ねんまくふぇいく'), true);
     assert.strictEqual(matchesProductWords(visee, 'ヴィセ nenmatsu'), false);
+    // 保存した製品がその商品だと分かれば、有料の Web リサーチをしない（live 2026-12-03：「ヴィセ nenmaku」が調べ直した）
+    const { namesProduct } = await import('../src/lib/services/searched-name');
+    assert.strictEqual(namesProduct(visee, 'ヴィセ nenmaku'), true);
+    assert.strictEqual(namesProduct(visee, 'ヴィセ 粘膜フェイク'), true);
+    assert.strictEqual(namesProduct(visee, 'ヴィセ nenmatsu'), false);
 
     // 読めないファイルは、次の要求でまた試す
     let failing = true;
