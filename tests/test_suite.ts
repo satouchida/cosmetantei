@@ -16202,6 +16202,9 @@ test('264. Day 4 fixes (live 2026-12-03): a seller\'s shop page is never a share
   assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', torriden), ['インテンシブ']);
   assert.deepStrictEqual(siblingWords('トリデン ダイブイン インテンシブ セラム', torriden), []);
   assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', [torriden[1]]), [], 'A brand spelling before the searched words is not a sibling mark');
+  // 保存した製品のブランドが英字（live 2026-12-03: brand 「Torriden」の保存した製品が兄弟と分からず、インテンシブの出品が残った）
+  assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', [{ brand: 'Torriden', name: 'ダイブイン インテンシブ セラム' }]), ['インテンシブ'], 'A saved product whose brand is written in another listed spelling is still a sibling');
+  assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', [{ brand: 'Torriden', name: 'NEW ダイブイン セラム' }]), []);
   const multi = listingVariant('送料無料【トリデン】 ダイブインセラム 40ml / 50ml / 70ml 選択 スキンケア');
   assert.strictEqual(multi.choice, true);
   assert.strictEqual(variantLabel(multi), '容量を選ぶ商品');

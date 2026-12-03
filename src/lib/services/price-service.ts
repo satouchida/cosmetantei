@@ -9,6 +9,7 @@ import { isKindWord, listingVariant, notSingleItem, variantLabel, withoutListing
 import { AlternativeCategory, kindsInText, withoutKindWords } from '../analyzer/product-category';
 import { escapeRegExp } from '../utils/regexp';
 import { COSMETICS_DATABASE } from '../data/cosmetics-db';
+import { listedBrandSpellings } from '../search/product-match';
 
 /**
  * 販売価格の確認（T4）。手順: docs/plans/gemini-role-redesign.md「Phases 3 and 4」、docs/plans/shop-prices.md
@@ -210,7 +211,8 @@ export function siblingWords(productQuery: string, products: readonly { brand: s
   if (tokens.length < 2) return [];
   const out = new Set<string>();
   for (const p of products) {
-    if (!offerMatchesQuery(p.brand, p.name, productQuery)) continue;
+    // 保存した製品のブランドは英字のことがある（Torriden）。一覧のブランドの書き方（トリデン）でも比べる
+    if (![p.brand, ...listedBrandSpellings(p.brand)].some((b) => offerMatchesQuery(b, p.name, productQuery))) continue;
     const words = p.name.normalize('NFKC').split(/\s+/).map(compact).filter(Boolean);
     const matched = words.map((w) => tokens.some((t) => w.includes(t) || t.includes(w)));
     const first = matched.indexOf(true);
