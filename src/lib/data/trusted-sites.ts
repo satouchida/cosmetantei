@@ -135,6 +135,25 @@ export function sourceHost(url: string | undefined): string | null {
   }
 }
 
+/**
+ * 信頼しないと決めたホスト（NEVER_TRUSTED_DOMAINS：出品者が書く店のページ・個人の投稿）の URL か。どのモードでも、ここの製品は
+ * 共有せず、ページも読まない（docs/plans/never-trusted-sources.md）
+ */
+export function isNeverTrustedSource(url: string | undefined): boolean {
+  // 信頼するかの判定（sourceHost）より広く：http・ポート付きの URL でも、ホストが当たれば信頼しない
+  if (!url) return false;
+  try {
+    return isNeverTrustedHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isNeverTrustedHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '');
+  return NEVER_TRUSTED_DOMAINS.some((d) => matchesDomain(h, d));
+}
+
 /** 共有してよいサイトの URL か（TRUSTED_PATHS のサイトは製品ページか見る） */
 export function isTrustedSource(url: string | undefined): boolean {
   const host = sourceHost(url);
@@ -155,12 +174,20 @@ export function isWebPageProduct(p: SourceFields): boolean {
   return p.id.startsWith('web_') || p.ingredientSource === 'web_page' || !!p.sourceUrl;
 }
 
+/** Web 検索で見つけたページを読んで作った製品か（toProduct の ID の頭 web_ と、web_page の印） */
+function isReadWebPage(p: SourceFields): boolean {
+  return p.id.startsWith('web_') || p.ingredientSource === 'web_page';
+}
+
 /**
  * 全員で共有してよい製品か。enforce のときだけ、Web の製品を信頼するサイトのものに絞る。
  * sharedSource: false（サーバーが「共有しない」と決めた製品。出典の URL が後から信頼するサイトに変わっても）は共有しない
  */
 export function mayShareWebProduct(p: SourceFields): boolean {
   if (p.sharedSource === false) return false;
+  // Web 検索で読んだ出品者の店のページ・個人の投稿は、shadow でも共有しない（楽天の API の商品説明と同じく、確かめた成分表示ではない）。
+  // お店の API で作る製品（Yahoo! の商品説明の shop_yahoo。出典は販売ページ）は、それぞれの決まりのまま
+  if (isReadWebPage(p) && isNeverTrustedSource(p.sourceUrl)) return false;
   return !isWebPageProduct(p) || trustedSitesMode() !== 'enforce' || isTrustedSource(p.sourceUrl);
 }
 

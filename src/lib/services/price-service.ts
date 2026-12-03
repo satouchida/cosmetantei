@@ -5,9 +5,10 @@ import { rakutenOffers, ShopOfferCandidate, yahooOffers } from './shop-apis';
 import { ShopId, shopLink, shopOfUrl, SHOPS } from './shops';
 import { toProductSearchQuery } from './page-search';
 import { isPlainLabelText } from '../utils/safe-text';
-import { listingVariant, notSingleItem, variantLabel, withoutListingNoise } from '../search/listing-name';
+import { isKindWord, listingVariant, notSingleItem, variantLabel, withoutListingNoise } from '../search/listing-name';
 import { AlternativeCategory, kindsInText, withoutKindWords } from '../analyzer/product-category';
 import { escapeRegExp } from '../utils/regexp';
+import { COSMETICS_DATABASE } from '../data/cosmetics-db';
 
 /**
  * 販売価格の確認（T4）。手順: docs/plans/gemini-role-redesign.md「Phases 3 and 4」、docs/plans/shop-prices.md
@@ -144,6 +145,7 @@ export async function researchPrices(productQuery: string, kind?: AlternativeCat
 
   const offers: Candidate[] = [];
   const perPage = new Map<string, number>();
+  const siblings = siblingWords(productQuery);
   const seen = new Set<string>();
   for (const { offers: candidates, credit } of outcomes) {
     for (const c of candidates ?? []) {
@@ -186,13 +188,51 @@ export async function researchPrices(productQuery: string, kind?: AlternativeCat
     }
   }
 
-  offers.sort((a, b) => comparablePrice(a) - comparablePrice(b));
-  for (const { credit, ...offer } of pickByVariant(offers)) {
+  // 兄弟の製品の出品（「ダイブイン インテンシブ セラム」を「ダイブイン セラム」の価格に入れない。docs/plans/price-sibling-products.md）
+  const marks = rareSiblingWords(siblings, offers.map((o) => o.productName));
+  const own = marks.length > 0 ? offers.filter((o) => !marks.some((w) => compact(o.productName).includes(w))) : offers;
+  own.sort((a, b) => comparablePrice(a) - comparablePrice(b));
+  for (const { credit, ...offer } of pickByVariant(own)) {
     result.offers.push(offer);
     if (credit && !result.credits.includes(credit)) result.credits.push(credit);
   }
   if (result.offers.length === 0 && someFailed) result.status = 'unavailable';
   return result;
+}
+
+/**
+ * 調べた商品の兄弟の製品（保存した製品で、調べた商品名の語のあいだに別の語がある：「ダイブイン インテンシブ セラム」）の、
+ * その語（「インテンシブ」）。出品の名前にこの語があれば、兄弟の製品の出品なので価格に入れない
+ * （docs/plans/price-sibling-products.md「Step 1」）。名前の前後の語（ブランドの書き方など）は数えない
+ */
+export function siblingWords(productQuery: string, products: readonly { brand: string; name: string }[] = COSMETICS_DATABASE): string[] {
+  const tokens = productQuery.split(' ').map(compact).filter(Boolean);
+  if (tokens.length < 2) return [];
+  const out = new Set<string>();
+  for (const p of products) {
+    if (!offerMatchesQuery(p.brand, p.name, productQuery)) continue;
+    const words = p.name.normalize('NFKC').split(/\s+/).map(compact).filter(Boolean);
+    const matched = words.map((w) => tokens.some((t) => w.includes(t) || t.includes(w)));
+    const first = matched.indexOf(true);
+    const last = matched.lastIndexOf(true);
+    for (let i = first + 1; i < last; i++) {
+      const w = words[i];
+      // 数字・容量・種類違いの語（本体・詰替）・種類の語（日焼け止め・クリーム）・短い語は、兄弟の印にしない
+      if (matched[i] || w.length < 3 || /\d/.test(w) || NOT_SIBLING_WORD.test(w) || isKindWord(w)) continue;
+      out.add(w);
+    }
+  }
+  return [...out];
+}
+
+const NOT_SIBLING_WORD = /^(?:本体|詰替|詰め替え|つめかえ|レフィル|限定|新|医薬部外品|薬用|大容量|ミニ|トライアル|お試し)/;
+
+/**
+ * 兄弟の印の語のうち、出品の半分より少ないものだけ（その語が多くの出品にあれば、調べた製品の名前の一部：公式の名前の
+ * 「ダイブイン 低分子ヒアルロン酸 セラム」の「低分子ヒアルロン酸」は、多くの出品にある。兄弟の製品の語は少ない）
+ */
+function rareSiblingWords(words: string[], names: string[]): string[] {
+  return words.filter((w) => names.filter((n) => compact(n).includes(w)).length * 2 < names.length);
 }
 
 /** 確かめた出品（種類は必ずある） */
@@ -209,7 +249,8 @@ function pickByVariant(offers: Candidate[]): (PriceOffer & { credit?: PriceApiCr
   const groups = new Map<string, Candidate[]>();
   for (const offer of offers) {
     const known = sizes(offer.variant.refill);
-    const variant = offer.variant.size || known.size !== 1 ? offer.variant : { ...offer.variant, size: [...known][0] };
+    // 容量を選ぶ出品（容量が2つ以上書かれている）は、どの容量の価格か分からないので、ほかの容量の組に入れない
+    const variant = offer.variant.size || offer.variant.choice || known.size !== 1 ? offer.variant : { ...offer.variant, size: [...known][0] };
     const key = variantLabel(variant);
     groups.set(key, [...(groups.get(key) ?? []), { ...offer, variant }]);
   }

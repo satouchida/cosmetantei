@@ -3,6 +3,7 @@ import { Product } from '../types';
 import { runWebSearch, WebSearchItem, WebSearchProvider } from '../server/web-search';
 import { isPlainLabelText } from '../utils/safe-text';
 import { CONTACT_PATTERN, isInstructionLike, PERSONAL_PATTERN } from './research-guards';
+import { isNeverTrustedHost } from '../data/trusted-sites';
 
 /**
  * Web リサーチの検索（web-research.ts）。商品名だけの検索語を作り、Web 検索し、読むページを選ぶ
@@ -89,7 +90,9 @@ export function pickPagesToRead(items: WebSearchItem[], max = MAX_PAGES_TO_READ)
     const norm = normalizeUrl(item.url);
     if (!norm || seen.has(norm)) continue;
     const { hostname, pathname } = new URL(item.url);
-    if (SKIP_HOST_PATTERN.test(hostname.toLowerCase()) || SKIP_PATH_PATTERN.test(pathname)) continue;
+    // 信頼しないと決めたホスト（楽天・Amazon・Yahoo!ショッピングの店のページ、個人の投稿）は読まない（読んでも使わない。
+    // docs/plans/never-trusted-sources.md）
+    if (SKIP_HOST_PATTERN.test(hostname.toLowerCase()) || SKIP_PATH_PATTERN.test(pathname) || isNeverTrustedHost(hostname)) continue;
     // 正規化した URL を使う（空白・制御文字はエンコードされ、プロンプトに余計な文字が入らない）
     const href = new URL(item.url).href;
     if (/\s/.test(href)) continue;

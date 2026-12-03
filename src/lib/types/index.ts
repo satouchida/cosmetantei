@@ -258,6 +258,8 @@ export interface ListingVariant {
   refill: boolean;
   /** 容量（「180mL」「50g」）。商品名に1つだけ書かれているとき */
   size?: string;
+  /** 商品名に容量が2つ以上ある（「40ml / 50ml / 70ml 選択」）。どの容量の価格か分からない（docs/plans/price-sibling-products.md） */
+  choice?: boolean;
 }
 
 /** 価格の取得に使った API（API の利用規約で、表示にクレジットが必要） */

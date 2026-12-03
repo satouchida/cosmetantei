@@ -63,7 +63,7 @@ export const ShopProductSummary: React.FC<ShopProductSummaryProps> = ({ product 
         </div>
       )}
       <div className="min-w-0">
-        <div className="text-xs font-semibold text-sage-700 truncate">{label.brand}</div>
+        {label.brand && <div className="text-xs font-semibold text-sage-700 truncate">{label.brand}</div>}
         <h3 className="text-[0.9375rem] font-semibold text-ink line-clamp-2 leading-snug mt-0.5 break-keep [overflow-wrap:anywhere]">
           {label.name}
         </h3>

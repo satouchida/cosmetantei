@@ -7,7 +7,7 @@ import { AlertTriangle, ShieldCheck, Search, ExternalLink } from 'lucide-react';
 import { buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
-import { getDisplayBrand, listingCardLabels } from '@/lib/display-brand';
+import { listingCardLabels, savedCardLabels } from '@/lib/display-brand';
 import { shopPriceVariantLabel } from '@/lib/search/listing-name';
 import { productSourceInfo } from '@/lib/product-source';
 import { quasiDrugActives } from '@/lib/quasi-drug';
@@ -111,9 +111,9 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
           const qoo10Url = isAlternatives ? buildQoo10AffiliateUrl(p.brand, p.name) : null;
           const yahooSearchUrl = isAlternatives ? buildYahooAffiliateUrl(p.brand, p.name) : null;
           // 代わりの商品はお店の商品名のことがあるので、【公式】などの飾りを外して出す（ブランドの行も飾りを外した名前から）
-          const label = isAlternatives ? listingCardLabels(p) : { brand: getDisplayBrand(p.brand, p.name), name: p.name };
+          const label = isAlternatives ? listingCardLabels(p) : savedCardLabels(p);
           // 読み上げの商品名も見えている名前から（お店の商品名の「ポイント10倍」などを読ませない）
-          const spokenName = isAlternatives ? `${label.brand} ${label.name}` : p.name;
+          const spokenName = isAlternatives ? `${label.brand} ${label.name}`.trim() : p.name;
           return (
             <div
               key={group.id}
@@ -123,7 +123,7 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
                 <div className="flex items-start gap-2.5">
                   {isAlternatives && p.imageUrl && <ShopPhoto src={p.imageUrl} />}
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-sage-700">{label.brand}</div>
+                    {label.brand && <div className="text-xs font-semibold text-sage-700">{label.brand}</div>}
                     <h2 className="text-[0.9375rem] font-semibold line-clamp-2 mt-0.5 leading-snug break-keep [overflow-wrap:anywhere]">
                       {label.name}
                     </h2>

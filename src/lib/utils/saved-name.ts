@@ -12,9 +12,14 @@ export function toHalfWidthAscii(text: string): string {
 
 /** 「(全2種)」「（全3色）」「(全2種類)」（半角にした後の形） */
 const VARIANT_COUNT = /\s*\(\s*全\s*\d+\s*(?:種類?|色)\s*\)/g;
+/**
+ * 表示の名前に要らない表示の注記（docs/plans/name-display-day4.md「Step 2」）：薬機法の販売名「(販売名:…)」と、
+ * 「【医薬部外品】」「(医薬部外品)」（医薬部外品かは isQuasiDrug で持ち、カードの印に出す）
+ */
+const LABEL_NOTE = /\s*\(\s*販売名\s*[:：](?:[^()]|\([^()]*\))*\)|\s*【\s*医薬部外品\s*】|\s*\(\s*医薬部外品\s*\)/g;
 
 export function cleanSavedName(text: string): string {
-  return toHalfWidthAscii(text).replace(VARIANT_COUNT, '').replace(/\s+/g, ' ').trim();
+  return toHalfWidthAscii(text).replace(VARIANT_COUNT, '').replace(LABEL_NOTE, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -22,5 +27,21 @@ export function cleanSavedName(text: string): string {
  * 別の製品と見ない。保存する一覧・調べた結果のキャッシュも同じ名前にする）
  */
 export function withCleanNames<T extends { name: string; brand: string }>(p: T): T {
-  return { ...p, name: cleanSavedName(p.name) || p.name, brand: cleanSavedName(p.brand) };
+  const brand = cleanSavedName(p.brand);
+  const name = withoutBrandSalesName(cleanSavedName(p.name), brand);
+  return { ...p, name: name || p.name, brand };
+}
+
+/**
+ * 名前の後ろの、ブランド名で始まるかっこ（「ハトムギ化粧水 (ナチュリエ スキンコンディショナーR)」）。「販売名:」の見出しを付けない
+ * 販売名で、上の LABEL_NOTE と同じ注記（見出しのある写しと、同じ名前になる）
+ */
+function withoutBrandSalesName(name: string, brand: string): string {
+  const b = brand.split(/[/／,、]/)[0].trim();
+  if (b.length < 2) return name;
+  const at = name.lastIndexOf('(');
+  const inner = name.slice(at + 1, -1).trim();
+  // 数字のあるかっこは色番号・容量・数（「(ちふれ 口紅 105)」）で、販売名ではない（別の製品をまとめない）
+  if (at <= 0 || !name.endsWith(')') || !inner.startsWith(b) || /\d/.test(inner)) return name;
+  return name.slice(0, at).trim() || name;
 }

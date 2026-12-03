@@ -4,7 +4,7 @@ import React from 'react';
 import { ApiCredits } from '../ui/ApiCredits';
 import { Product, SHOP_ID_PREFIX } from '@/lib/types';
 import { Search, X, Sparkles, AlertTriangle, ShieldCheck, Tag } from 'lucide-react';
-import { getDisplayBrand } from '@/lib/display-brand';
+import { savedCardLabels } from '@/lib/display-brand';
 import { isSellerTextProduct } from '@/lib/product-source';
 import { ordinaryIngredients, quasiDrugActives } from '@/lib/quasi-drug';
 import {
@@ -148,11 +148,11 @@ export const LiveSearchCandidateTray: React.FC<LiveSearchCandidateTrayProps> = (
                     <ShopProductSummary product={product} />
                   ) : (
                     <div>
-                      <div className="text-xs font-semibold text-sage-700 truncate">
-                        {getDisplayBrand(product.brand, product.name)}
-                      </div>
+                      {savedCardLabels(product).brand && (
+                        <div className="text-xs font-semibold text-sage-700 truncate">{savedCardLabels(product).brand}</div>
+                      )}
                       <h3 className="text-[0.9375rem] font-semibold text-ink line-clamp-2 leading-snug mt-0.5 break-keep [overflow-wrap:anywhere]">
-                        {product.name}
+                        {savedCardLabels(product).name}
                       </h3>
 
                       {/* バッジは名前の下（ProductSuggestionCard と同じ並び） */}

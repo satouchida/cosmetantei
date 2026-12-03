@@ -12753,7 +12753,7 @@ test('192. A shop card reads out and searches Amazon with the cleaned name, not 
   // 読み上げの名前（リンクの隠し文・ボタンの aria-label）は、見えているブランドの行と名前から
   const { readFileSync } = await import('node:fs');
   const card = readFileSync('src/components/chat/ProductSuggestionCard.tsx', 'utf8');
-  assert.match(card, /const spokenName = isAlternatives \? `\$\{label\.brand\} \$\{label\.name\}` : p\.name;/);
+  assert.match(card, /const spokenName = isAlternatives \? `\$\{label\.brand\} \$\{label\.name\}`(\.trim\(\))? : p\.name;/);
   // 販売ページ・Yahoo!ショッピング・Amazon・Qoo10・Yahoo!ショッピングの検索のリンク（docs/plans/alternatives-live-review-2026-11-23.md
   // 「Step 6」、docs/plans/yahoo-search-link.md）
   assert.strictEqual((card.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 5);
@@ -16053,7 +16053,8 @@ test('262. Small data fixes (live check days 1–3): common moisturizers and 微
 
   // Step 3・4：保存する名前（半角の英数字、種類の数の書き添えを外す。かな・漢字はそのまま）
   assert.strictEqual(cleanSavedName('リップモンスターＱ Ｑ０１ ５６ｇ'), 'リップモンスターQ Q01 56g');
-  assert.strictEqual(cleanSavedName('イハダ　薬用リセットオイル（医薬部外品）'), 'イハダ 薬用リセットオイル(医薬部外品)');
+  // 「(医薬部外品)」は表示の注記として外す（docs/plans/name-display-day4.md「Step 2」。医薬部外品かは isQuasiDrug）
+  assert.strictEqual(cleanSavedName('イハダ　薬用リセットオイル（医薬部外品）'), 'イハダ 薬用リセットオイル');
   assert.strictEqual(cleanSavedName('ｄ プログラム'), 'd プログラム');
   assert.strictEqual(cleanSavedName('ビタミン10ポアストリクスセラム (全2種)'), 'ビタミン10ポアストリクスセラム');
   assert.strictEqual(cleanSavedName('リップティント（全3色）'), 'リップティント');
@@ -16150,4 +16151,138 @@ test('263. Everyday names: a commonly used nickname, written as a word next to i
   assert.ok(found.some((p) => p.id === gold.id), JSON.stringify(found.map((p) => p.name)));
   const typed = await searchCosmeticsLive('金アネッサ', 6, { openBeautyFacts: false });
   assert.ok(typed.some((p) => p.id === gold.id));
+});
+
+test('264. Day 4 fixes (live 2026-12-03): a seller\'s shop page is never a shared or checked source and isn\'t read; shop names joined with 「|」 and free-from tails are cleaned and no card shows 「実在コスメ」; prices leave out a saved sibling product and mark multi-size listings; names don\'t repeat their brand and lose 「(販売名:…)」「【医薬部外品】」', async () => {
+  const { mayShareWebProduct, isNeverTrustedSource } = await import('../src/lib/data/trusted-sites');
+  const { pickPagesToRead } = await import('../src/lib/services/page-search');
+  const { listingCardLabels, nameWithoutBrand, getDisplayBrand } = await import('../src/lib/display-brand');
+  const { siblingWords } = await import('../src/lib/services/price-service');
+  const { listingVariant, variantLabel, shopPriceVariantLabel } = await import('../src/lib/search/listing-name');
+  const { cleanSavedName } = await import('../src/lib/utils/saved-name');
+  const { isShareable } = await import('../src/lib/data/cosmetics-db');
+
+  // 1. 出品者の店のページ（Web 検索で読んだもの）は、shadow でも共有しない。知らないサイト・信頼するサイトは今までどおり
+  const saved = process.env.TRUSTED_SITES_MODE;
+  process.env.TRUSTED_SITES_MODE = 'shadow';
+  try {
+    const web = (url: string) => ({ id: 'web_t264', sourceUrl: url, ingredientSource: 'web_page' as Product['ingredientSource'] });
+    assert.strictEqual(mayShareWebProduct(web('https://fast-delivery-mart.rakuten.co.jp/item/1/')), false);
+    assert.strictEqual(mayShareWebProduct(web('https://www.amazon.co.jp/dp/x')), false);
+    assert.strictEqual(mayShareWebProduct(web('https://www.mrmax.jp/item/1')), true, 'Unknown sites keep shadow behaviour');
+    assert.strictEqual(mayShareWebProduct(web('https://www.kao.co.jp/curel/')), true);
+    // お店の API で作る Yahoo! の商品説明の製品は、それぞれの決まりのまま
+    assert.strictEqual(mayShareWebProduct({ id: 'yahoo_t264', sourceUrl: 'https://store.shopping.yahoo.co.jp/x/1.html', ingredientSource: 'shop_yahoo' }), true);
+    const rakutenPage = verifiedProduct({ id: 'web_t264_rakuten', brand: 'キャンメイク', name: 'テスト264 ルージュ', sourceUrl: 'https://fast-delivery-mart.rakuten.co.jp/item/1/' });
+    assert.strictEqual(isShareable(rakutenPage), false, 'Not shared, so dropped from the saved list on load');
+  } finally {
+    if (saved === undefined) delete process.env.TRUSTED_SITES_MODE;
+    else process.env.TRUSTED_SITES_MODE = saved;
+  }
+  assert.strictEqual(isNeverTrustedSource('https://item.rakuten.co.jp/shop/1/'), true);
+  assert.deepStrictEqual(
+    pickPagesToRead([{ url: 'https://fast-delivery-mart.rakuten.co.jp/item/1/' }, { url: 'https://www.amazon.co.jp/dp/x' }, { url: 'https://www.canmake.com/products/1' }] as never),
+    ['https://www.canmake.com/products/1'],
+    'Pages that would not be used are not read'
+  );
+
+  // 2. 「|」で続けた検索用の語と、名前の後ろの「〇〇フリー」。ブランドの分からない名前は、ブランドの行を出さない
+  const como = listingCardLabels({ brand: '', name: 'コモエースEXクリーム|保湿 センシティブ 肌荒れ 敏感肌 弱酸性 アレルギーテスト済 パッチテスト済 パラベンフリー アルコールフリー 鉱物油フリー 無香料 無着色 セリシン コモエース' });
+  assert.deepStrictEqual(como, { brand: '', name: 'コモエースEXクリーム' });
+  assert.deepStrictEqual(listingCardLabels({ brand: '', name: 'EGLANTIER クリーム キレイ キレイシリーズ エクソソームクリーム パラベン 鉱物油フリー' }), { brand: 'EGLANTIER', name: 'クリーム キレイ キレイシリーズ エクソソームクリーム' });
+  assert.strictEqual(listingCardLabels({ brand: 'オルビス', name: 'ORBIS オルビス | アクアフォース ローション M しっとりタイプ 180ml 化粧水 保湿 乾燥' }).name, 'ORBIS オルビス | アクアフォース ローション', 'A brand-only start before 「|」 is not cut');
+  assert.strictEqual(listingCardLabels({ brand: 'ミノン', name: 'ミノン全身シャンプー泡タイプ 無香料' }).name, 'ミノン全身シャンプー泡タイプ 無香料', '無香料 is a variant word and stays');
+  assert.strictEqual(getDisplayBrand('', 'あいうえおかきくけこさしすせそたち'), '');
+
+  // 3. 保存した兄弟の製品の語（名前の検索語のあいだの語だけ）。容量を選ぶ出品
+  const torriden = [
+    { brand: 'トリデン', name: 'ダイブイン インテンシブ セラム' },
+    { brand: 'トリデン', name: 'Torriden トリデン ダイブイン セラム 50ml' },
+  ];
+  assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', torriden), ['インテンシブ']);
+  assert.deepStrictEqual(siblingWords('トリデン ダイブイン インテンシブ セラム', torriden), []);
+  assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', [torriden[1]]), [], 'A brand spelling before the searched words is not a sibling mark');
+  const multi = listingVariant('送料無料【トリデン】 ダイブインセラム 40ml / 50ml / 70ml 選択 スキンケア');
+  assert.strictEqual(multi.choice, true);
+  assert.strictEqual(variantLabel(multi), '容量を選ぶ商品');
+  assert.strictEqual(shopPriceVariantLabel(multi), '容量を選ぶ商品');
+  assert.strictEqual(listingVariant('トリデン ダイブイン セラム 50ml').choice, undefined);
+
+  // 4. 名前の先頭のブランド（空白・幅の違いを見ない。語の途中では切らない）と、表示の注記
+  assert.strictEqual(nameWithoutBrand('dプログラム', 'd プログラム モイストケア ローション EX'), 'モイストケア ローション EX');
+  assert.strictEqual(nameWithoutBrand('キュレル', 'キュレル 潤浸保湿 化粧水'), '潤浸保湿 化粧水');
+  assert.strictEqual(nameWithoutBrand('ビオレ', 'ビオレUV アクアリッチ'), 'ビオレUV アクアリッチ');
+  assert.strictEqual(nameWithoutBrand('キュレル', 'キュレル'), 'キュレル');
+  assert.strictEqual(cleanSavedName('ナチュリエ ハトムギ化粧水(販売名:ナチュリエ スキンコンディショナー R)'), 'ナチュリエ ハトムギ化粧水');
+  assert.strictEqual(cleanSavedName('ルシード 薬用アドバンスドリペア スキンクリーム 90g【医薬部外品】'), 'ルシード 薬用アドバンスドリペア スキンクリーム 90g');
+  assert.strictEqual(cleanSavedName('イハダ 薬用リセットオイル（医薬部外品）'), 'イハダ 薬用リセットオイル');
+  assert.strictEqual(cleanSavedName('ハトムギ化粧水 (販売名:ナチュリエ スキンコンディショナー(R))'), 'ハトムギ化粧水', 'Nested brackets in a sales name');
+
+  // コードレビューの後：
+  // 兄弟の印にしない語（種類の語・短い語）。多くの出品にある語は、調べた製品の名前の一部
+  assert.deepStrictEqual(siblingWords('アネッサ ミルク', [{ brand: 'アネッサ', name: 'アネッサ 日焼け止め ミルク' }]), []);
+  assert.deepStrictEqual(siblingWords('トリデン ダイブイン セラム', [{ brand: 'トリデン', name: 'ダイブイン 低分子ヒアルロン酸 セラム' }]), ['低分子ヒアルロン酸'], 'A mark candidate; the price search keeps it only if few listings have it');
+  // 「選べる香り」は容量を選ぶ出品ではない
+  assert.strictEqual(listingVariant('ボディミルク 選べる香り 200ml (詰替 150ml)').choice, undefined);
+  assert.strictEqual(listingVariant('ダイブインセラム 40ml 50ml 容量選択').choice, true);
+  // 色番号のあるかっこは販売名ではない（色違いをまとめない）
+  const { withCleanNames: clean } = await import('../src/lib/utils/saved-name');
+  assert.strictEqual(clean({ brand: 'ちふれ', name: 'ルージュ (ちふれ 口紅 105)' }).name, 'ルージュ (ちふれ 口紅 105)');
+  // 前が短く、後ろに別の製品の名前がある「|」は切らない
+  assert.ok(listingCardLabels({ brand: '', name: 'ロート製薬 ハンドクリーム | メンソレータム 薬用 ハンドベール 乾燥バリアクリーム' }).name.includes('ハンドベール'));
+  // ブランド欄が空の保存した製品：ブランドの行に出した最初の語を、名前から外す
+  const { savedCardLabels } = await import('../src/lib/display-brand');
+  assert.deepStrictEqual(savedCardLabels({ brand: '', name: 'ヴィセ リップ テスト264' }), { brand: 'ヴィセ', name: 'リップ テスト264' });
+  // http・ポート付きでも、信頼しないホスト
+  assert.strictEqual(isNeverTrustedSource('http://item.rakuten.co.jp/shop/1/'), true);
+  // 近い候補のブランド：ブランドの分からない製品が混ざれば、「〇〇の」と書かない
+  const { summarizeCloseMatches } = await import('../src/lib/services/chat-replies');
+  assert.ok(!summarizeCloseMatches([{ brand: 'キュレル', name: 'キュレル 乳液' }, { brand: '', name: 'あいうえおかきくけこさしすせそたち' }] as Product[]).includes('キュレルの'));
+  // 価格：兄弟の製品の出品は外し、多くの出品にある語（調べた製品の名前の一部）では外さない
+  const { researchPrices } = await import('../src/lib/services/price-service');
+  const sibs = [
+    addProductToDynamicCache(verifiedProduct({ id: 't264_intensive', brand: 'トリデン', name: 'ダイブイン インテンシブ セラム', category: 'serum' })),
+    addProductToDynamicCache(verifiedProduct({ id: 't264_full', brand: 'トリデン', name: 'ダイブイン 低分子ヒアルロン酸 セラム', category: 'serum' })),
+  ];
+  const item = (shop: string, name: string, price: number, i: number) => ({ itemName: `トリデン ${name}`, itemPrice: price, itemUrl: `https://item.rakuten.co.jp/${shop}/t264-${i}/`, shopName: shop, taxFlag: 0, availability: 1 });
+  const items = [
+    item('a', 'ダイブイン 低分子ヒアルロン酸 セラム 50ml', 1650, 1),
+    item('b', 'ダイブイン 低分子ヒアルロン酸 セラム 50ml', 1700, 2),
+    item('c', 'ダイブイン セラム 50ml', 1750, 3),
+    item('d', 'ダイブイン インテンシブ セラム 50ml', 1200, 4),
+  ];
+  const priceEnv = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'RAKUTEN_AFFILIATE_ID', 'YAHOO_CLIENT_ID', 'YAHOO_AFFILIATE_LINK_TEMPLATE'];
+  const savedPriceEnv = Object.fromEntries(priceEnv.map((k) => [k, process.env[k]]));
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items });
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  try {
+    for (const k of ['RAKUTEN_AFFILIATE_ID', 'YAHOO_AFFILIATE_LINK_TEMPLATE']) delete process.env[k];
+    process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+    process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+    process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+    const prices = await researchPrices('トリデン ダイブイン セラム');
+    const shops = prices.offers.map((o) => o.shop).sort();
+    assert.ok(!shops.includes('d'), `The sibling's listing is left out: ${shops}`);
+    // 同じ容量の出品は1つのモールで2件まで（pickByVariant）。安い2件は、正式な名前（低分子ヒアルロン酸）の自分の出品
+    assert.deepStrictEqual(shops, ['a', 'b'], `The product's own listings stay, also under its full name: ${shops}`);
+  } finally {
+    globalThis.fetch = fetchBefore;
+    for (const [k, v] of Object.entries(savedPriceEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    for (const x of sibs) {
+      const at = COSMETICS_DATABASE.findIndex((y) => y.id === x.id);
+      if (at >= 0) COSMETICS_DATABASE.splice(at, 1);
+    }
+  }
+  // 見出しの無い販売名（ブランド名で始まるかっこ）も外す：見出しのある写しと同じ名前になる
+  const { withCleanNames } = await import('../src/lib/utils/saved-name');
+  assert.strictEqual(withCleanNames({ brand: 'ナチュリエ', name: 'ナチュリエ ハトムギ化粧水（ナチュリエ スキンコンディショナーR）' }).name, 'ナチュリエ ハトムギ化粧水');
+  assert.strictEqual(withCleanNames({ brand: 'キュレル', name: 'キュレル 潤浸保湿 クリーム (ジャー)' }).name, 'キュレル 潤浸保湿 クリーム (ジャー)');
 });

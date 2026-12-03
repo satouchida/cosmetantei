@@ -141,8 +141,9 @@ export function summarizeProductResults(products: Product[], researchPending = f
  * （別の製品を、調べた製品として選ばないように）
  */
 export function summarizeCloseMatches(products: Product[]): string {
+  // ブランドの分からない製品（''）は別のブランドとして数える（全部が同じブランドのときだけ「〇〇の」と書く）
   const brands = uniq(products.map((p) => getDisplayBrand(p.brand, p.name)));
-  const brand = brands.length === 1 ? `${brands[0]}の` : '';
+  const brand = brands.length === 1 && brands[0] ? `${brands[0]}の` : '';
   return [
     `お探しの商品にぴったり合う製品は見つかりませんでした。${brand}近い製品（全成分を確認済み）：`,
     'この中にお探しの商品があればカードを選んでください。無ければ、パッケージに書かれた商品名で調べ直すか、バーコードを読み取ってください。',

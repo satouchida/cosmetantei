@@ -3,6 +3,7 @@ import { displayListingName, withoutShownSize } from './search/listing-name';
 import { readsAlike } from './search/product-identity';
 import type { Product } from './types';
 import { isShopListingProduct } from './product-source';
+import { searchKey } from './search/product-match';
 
 /**
  * UI表示用の安全なブランド名取得（クライアントでも使えるよう、サーバー専用モジュールに依存しない）
@@ -30,7 +31,9 @@ export function getDisplayBrand(
       return firstWord;
     }
   }
-  return '実在コスメ';
+  // ブランドが分からなければ、ブランドの行は出さない（「実在コスメ」のような仮の語をブランドに見せない。
+  // docs/plans/shop-names-bar-and-placeholder.md「Step 3」）
+  return '';
 }
 
 /**
@@ -53,6 +56,8 @@ function brandAndName(p: Pick<Product, 'brand' | 'name'>): { brand: string; name
   const brand = getDisplayBrand(p.brand, cleaned);
   // 名前から外すのは、ブランドの行に出したブランド（会社名の brand 欄なら、商品名の中のブランド）
   const fromLabel = isKnownBrand(p.brand) ? labelBrandName(p.brand, cleaned) : null;
+  // ブランドの分からない名前で、最初の語を外すと何も残らない（「コモエースEXクリーム」1語）なら、それは名前（ブランドの行は出さない）
+  if (!isKnownBrand(p.brand) && cleaned.trim() === brand) return { brand: '', name: cleaned };
   return { brand, name: displayListingName(p.name, fromLabel ?? (isKnownBrand(p.brand) ? p.brand : brand)) };
 }
 
@@ -103,6 +108,36 @@ export function shownProductLabel(p: Pick<Product, 'brand' | 'name'>): string {
 }
 
 /** 「ブランド 商品名」。商品名にブランド名（「ちふれ化粧品 / ちふれ」のどれか）が入っていれば商品名だけ */
+/** ブランドの後の区切り（ここで切れていれば、ブランドの語は終わっている） */
+const AFTER_BRAND = /[\s・/|:：]/;
+/** 名前の先頭でブランドを探す長さの上限（文字数） */
+const MAX_BRAND_PREFIX = 30;
+
+/**
+ * カードに出す名前：先頭にブランドが書かれていれば外す（ブランドの行と重ねない。「dプログラム」の行の下の「d プログラム
+ * モイストケア ローション EX」→「モイストケア ローション EX」）。ブランドは空白・幅・かなの違いを見ずに比べ（searchKey）、
+ * 語の途中では切らない（「ビオレUV …」の「ビオレ」は外さない）。何も残らなければ、そのまま（docs/plans/name-display-day4.md）
+ */
+export function nameWithoutBrand(brand: string, name: string): string {
+  if (!isKnownBrand(brand)) return name;
+  const keys = new Set(
+    [brand, listedBrandName(brand), getDisplayBrand(brand, name)].filter((b): b is string => !!b).map(searchKey).filter((k) => k.length >= 2)
+  );
+  for (let i = 1; i <= Math.min(name.length, MAX_BRAND_PREFIX); i++) {
+    if (i < name.length && !AFTER_BRAND.test(name[i])) continue;
+    if (!keys.has(searchKey(name.slice(0, i)))) continue;
+    const rest = name.slice(i).replace(/^[\s・/|:：]+/, '');
+    return rest || name;
+  }
+  return name;
+}
+
+/** 保存した製品のカードのブランドの行と名前（名前からは、ブランドの行に出したブランドを外す。ブランド欄が空なら名前の最初の語） */
+export function savedCardLabels(p: Pick<Product, 'brand' | 'name'>): { brand: string; name: string } {
+  const brand = getDisplayBrand(p.brand, p.name);
+  return { brand, name: nameWithoutBrand(brand, p.name) };
+}
+
 export function productLabel(p: Pick<Product, 'brand' | 'name'>): string {
   const tokens = p.brand.split(/[/／・|,、]/).map((t) => t.trim()).filter((t) => t.length >= 2);
   return tokens.some((t) => p.name.includes(t)) ? p.name : [p.brand, p.name].filter(Boolean).join(' ');

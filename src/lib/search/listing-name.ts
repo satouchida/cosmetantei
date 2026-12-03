@@ -50,7 +50,7 @@ const SALE_MARK =
 const LEADING_SALE = new RegExp(`^(?:\\S*?(?:${SALE_MARK})\\S*\\s*)+(?:[!！?？・/|]+(?:\\s+|$))*`, 'i');
 
 /** 種類・形の語（「ボディローション」「化粧水」「ジェル」「ミルク」） */
-const isKindWord = (word: string) => !!categoryFromText(word) || !!formFromText(word);
+export const isKindWord = (word: string) => !!categoryFromText(word) || !!formFromText(word);
 /** 名前の続きの語か（種類・形の語、番号）。無ければ false */
 const continuesName = (word: string | undefined) => !!word && (isKindWord(word) || VARIANT_NUMERAL.test(word));
 /** 効能を並べた語とみなす、続いた種類の語の数 */
@@ -164,6 +164,12 @@ function benefitTailStart(words: string[]): number {
   );
 }
 
+/**
+ * 名前の後ろに並べた「〇〇フリー」「パラベン」「無着色」などの語（「… エクソソームクリーム パラベン 鉱物油フリー」）。
+ * 「無香料」は、お店のカードで使う種類違いの語なので残す（docs/plans/shop-names-bar-and-placeholder.md「Step 2」）
+ */
+const FREE_FROM_WORD = /^(?:.+フリー|パラベン|無添加|無着色|弱酸性|(?:アレルギー|パッチ|スティンギング)テスト済み?)$/;
+
 /** 縦線（NFKC の後なので「｜」も「|」） */
 const BAR = /\s*\|\s*/;
 /** 縦線で切るのは、前にこの数以上の名前の語があるときだけ（「ORBIS オルビス | アクアフォース …」のブランドの二重書きは名前ではない） */
@@ -179,7 +185,14 @@ function withoutBarKeywords(name: string): string {
   for (let i = 1; i < parts.length; i++) {
     const before = parts.slice(0, i).join(' ').split(/\s+/).filter((w) => w && !NOT_KEYWORD.test(w));
     const after = parts.slice(i).join(' ').split(/\s+/).filter((w) => w && !NOT_KEYWORD.test(w));
-    if (before.length >= MIN_WORDS_BEFORE_BAR && after.length >= MIN_KEYWORD_TAIL && after.some(isKindWord)) {
+    // 前が製品の名前（種類の語がある。ブランドだけなら無い）なら、1〜2語でも切る。後ろは種類の語か、効能・肌質・〇〇フリーの語が多い
+    // （「コモエースEXクリーム|保湿 センシティブ 肌荒れ 敏感肌 … 鉱物油フリー …」。docs/plans/shop-names-bar-and-placeholder.md）
+    const longBefore = before.length >= MIN_WORDS_BEFORE_BAR;
+    const namesProduct = longBefore || before.some(isKindWord);
+    const mostlyKeywords = after.filter((w) => namesAKind(w) || BENEFIT_WORD.test(w) || FREE_FROM_WORD.test(w)).length * 2 > after.length;
+    // 前が短い（1〜2語）ときは、後ろが検索用の語ばかりのときだけ（後ろに別の製品の名前がある「… | メンソレータム 薬用 ハンドベール …」は切らない）
+    const keywordTail = (longBefore && after.some(isKindWord)) || mostlyKeywords;
+    if (namesProduct && after.length >= MIN_KEYWORD_TAIL && keywordTail) {
       return parts.slice(0, i).join(' | ');
     }
   }
@@ -200,7 +213,14 @@ export function withoutSearchTags(name: string): string {
   const start = words.findIndex((w) => !SEARCH_TAG.test(w));
   if (start < 0) return words.join(' ');
   const end = words.findIndex((w, i) => i > start && SEARCH_TAG.test(w));
-  return withoutNameTail(words.slice(start, end < 0 ? undefined : end)).join(' ');
+  return withoutFreeFromTail(withoutNameTail(words.slice(start, end < 0 ? undefined : end))).join(' ');
+}
+
+/** 名前の後ろの「〇〇フリー」の語の並びを外す（その前に種類の語があるときだけ。名前を空にしない） */
+function withoutFreeFromTail(words: string[]): string[] {
+  let end = words.length;
+  while (end > 1 && FREE_FROM_WORD.test(words[end - 1])) end--;
+  return end < words.length && words.slice(0, end).some(isKindWord) ? words.slice(0, end) : words;
 }
 
 /**
@@ -304,15 +324,28 @@ const SIZE_IN_NAME = /(\d+(?:\.\d+)?)\s*(ml|g|l)(?![a-wyz])/gi;
  * お店の商品名から、同じ製品の中の種類（本体・詰替用と容量）を読む。成分は同じなので製品は分けず、価格の横に書く。
  * 容量は1つだけ書かれているときだけ（「180ml 詰替150ml」は分からない）
  */
+/**
+ * 容量を選ばせる書き方：容量を「/」「・」「、」で並べる、または容量・サイズの語や容量のすぐ近くの「選択」「選べる」
+ * （「選べる香り」の「選べる」は容量ではない）
+ */
+const SIZE_CHOICE =
+  /\d+(?:\.\d+)?\s*(?:ml|g|l)\s*[/／・、]\s*\d|(?:容量|サイズ)[^\s\d]{0,6}(?:選択|選べる)|(?:選択|選べる)[^\s\d]{0,6}(?:容量|サイズ)|\d\s*(?:ml|g|l)[^\s\d]{0,3}\s*(?:選択|選べる)/i;
+
 export function listingVariant(name: string): ListingVariant {
   const n = name.normalize('NFKC').replace(/(?<=\d),(?=\d{3}(?!\d))/g, '');
   const unit = (u: string) => ({ ml: 'mL', g: 'g', l: 'L' })[u.toLowerCase() as 'ml' | 'g' | 'l'];
   const sizes = new Set([...n.matchAll(SIZE_IN_NAME)].map((m) => `${Number(m[1])}${unit(m[2])}`));
-  return { refill: REFILL_WORD.test(n.replace(REFILL_MENTION, ' ')), ...(sizes.size === 1 && { size: [...sizes][0] }) };
+  return {
+    refill: REFILL_WORD.test(n.replace(REFILL_MENTION, ' ')),
+    ...(sizes.size === 1 && { size: [...sizes][0] }),
+    // 容量を並べて選ばせる出品（「40ml / 50ml / 70ml 選択」）。「180ml 詰替150ml」のような本体と詰替用の書き添えは違う
+    ...(sizes.size > 1 && SIZE_CHOICE.test(n) && { choice: true }),
+  };
 }
 
 /** 種類の表示（「本体 180mL」「詰替用 150mL」「詰替用」） */
 export function variantLabel(variant: ListingVariant): string {
+  if (variant.choice) return variant.refill ? '詰替用（容量を選ぶ商品）' : '容量を選ぶ商品';
   return [variant.refill ? '詰替用' : '本体', variant.size].filter(Boolean).join(' ');
 }
 
@@ -352,7 +385,7 @@ export function withoutShownSize(name: string, variant: ListingVariant | undefin
  * お店の商品1つの価格の横に書く種類。詰替用か、容量が分かるときだけ（「本体」とだけ書いても分からない）
  */
 export function shopPriceVariantLabel(variant: ListingVariant | undefined): string | undefined {
-  return variant && (variant.refill || variant.size) ? variantLabel(variant) : undefined;
+  return variant && (variant.refill || variant.size || variant.choice) ? variantLabel(variant) : undefined;
 }
 
 /**

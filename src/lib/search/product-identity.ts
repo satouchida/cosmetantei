@@ -1,4 +1,5 @@
 import { Product } from '../types';
+import { withCleanNames } from '../utils/saved-name';
 import { findMatchingKnownIngredient } from '../analyzer/ingredient-match';
 import { brandFieldParts, listedBrandKeys, listedBrandSpellings } from './product-match';
 import { isCompanyBrandField, labelBrandName } from '../services/brand-suggest';
@@ -37,9 +38,10 @@ function brandTokens(brand: string): string[] {
 const EDITION_WORD = /(?<=^|[\s・()（）[\]【】])(new|renewal|リニューアル)(?=$|[\s・()（）[\]【】])/gi;
 /**
  * 届け出た名前の前に付く見出し（「ハトムギ化粧水（販売名：ナチュリエ スキンコンディショナー R）」）。
- * 公式サイトは付け、お店は付けないことが多い。製品の名前の一部ではない（NFKC で「：」は「:」になる）
+ * 公式サイトは付け、お店は付けないことが多い。製品の名前の一部ではない（NFKC で「：」は「:」になる）。見出しから後ろの販売名ごと外す
+ * （保存する名前は、かっこの販売名を外す：saved-name.ts。docs/plans/name-display-day4.md）
  */
-const SALES_NAME_LABEL = /販売名\s*:?/g;
+const SALES_NAME_LABEL = /販売名\s*:?.*$/;
 /**
  * 品目・売り方を示すだけの語（「イハダ 薬用リセットオイル（医薬部外品）」「… 美容液 / 本体 / 20ml」）。単独の語のときだけ。
  * 容量と同じく、どの製品かではなく、どんな品かを言う（docs/plans/duplicate-product-cards.md「Step 2」）
@@ -57,7 +59,9 @@ export function productIdentityKey(brandField: string, name: string): string {
   const cacheKey = `${brandField}\n${name}`;
   const cached = identityKeyCache.get(cacheKey);
   if (cached !== undefined) return cached;
-  const key = buildIdentityKey(brandField, name);
+  // 保存する名前と同じに整えてから比べる（ブラウザのリストに残る前の書き方の名前「…(医薬部外品)」「…(ナチュリエ スキンコンディショナーR)」と、
+  // 整えた名前を同じ製品とみなす。docs/plans/name-display-day4.md）
+  const key = buildIdentityKey(brandField, withCleanNames({ brand: brandField, name }).name);
   if (identityKeyCache.size > 2000) identityKeyCache.clear();
   identityKeyCache.set(cacheKey, key);
   return key;
