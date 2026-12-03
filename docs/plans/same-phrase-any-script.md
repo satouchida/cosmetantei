@@ -1,6 +1,11 @@
 # Plan: the same phrase matches whether it's written in kanji, katakana, hiragana or romaji
 
-Written 2026-12-03, revised the same day: the owner chose a reading dictionary served as static files (no AI call for searches). Status: approved by the owner 2026-12-03 (plan committed first, d497de9); implemented 2026-12-03, not committed or deployed. Test 260 (test 215 updated); gates green (260/260). Changed from the plan while implementing:
+Written 2026-12-03, revised the same day: the owner chose a reading dictionary served as static files (no AI call for searches). Status: approved by the owner 2026-12-03 (plan committed first, d497de9); deployed 2026-12-03 (a60a67c, version 524c776e). Checked live:
+- `/readings/v1/7c98.json` is served in the browser (粘膜 → ネンマク); a scripted request got 403, which looks like the site's bot protection.
+- 「ヴィセ　粘膜フェイクリッププランパー」 → 「1件の商品が見つかりました」, ネンマクフェイク リッププランパー as an answer, with no paid call (its earlier research was also cached).
+- 「ヴィセ nenmaku」 → the ネンマクフェイク products (リッププランパー, リキッド, ルージュ II), but only after a paid research (a web search and a page read): the check that decides whether a saved product already names the search (`namesProduct`) didn't use readings.
+
+Fixed in 5c7e730 (version 4dd32a57): `namesProduct` also compares readings (test 260). Checked live after the fix: 「ヴィセ nenmaku」 → 2 ネンマクフェイク products, no paid call; 「and us 2イン1カラーリップアンドグロス」 (not saved before) → one paid research, then and us 「2in1カラーリップ&グロス」 (palcloset.jp) as an answer; 「and us 2in1カラーリップ&グロス」 afterwards → the saved product, no paid call. No errors in the logs or the console. Test 260 (test 215 updated); gates green (260/260). Changed from the plan while implementing:
 
 - **Step 0, the dictionary:** SudachiDict `small_lex.csv` and `core_lex.csv`, version 20261015 (`sudachidict-raw/20261015/` on S3; 13.6 MB and 21.7 MB zipped, 1.63 million rows). Columns used: 0 headword, 3 cost, 6–7 part of speech, 11 katakana reading.
 - **Smaller than planned.** Place names and person names (about half the rows) are left out: they almost never appear in a product search. That leaves 365,190 words, 11.9 MB.

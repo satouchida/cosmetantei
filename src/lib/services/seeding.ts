@@ -59,6 +59,23 @@ export { REFRESH_PER_DAY };
  * （オーナーの判断 2026-11-01。先に動く自動の保存が、調べ直しの分を使い切らないように）
  */
 export const SEED_PAID_PER_DAY = 1;
+
+/**
+ * 次の日に自動の保存を始める製品の番号（有料の調べものをした製品の次。docs/plans/seed-coverage.md「Step 1」）。
+ * 有料の調べものは1日1回で、その日に最初に要る製品が使う。日ごとにずらすだけでは、要る製品が並んでいると後ろの製品の番が
+ * まず来ないので、使った製品の次から始めて、要る製品に順に回す
+ */
+const SEED_CURSOR_KEY = 'seed:cursor';
+const SEED_CURSOR_TTL_SECONDS = 90 * 24 * 60 * 60;
+
+export async function seedCursor(): Promise<number | null> {
+  const v = await cacheGetJSON<number>(SEED_CURSOR_KEY, { fresh: true });
+  return Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null;
+}
+
+export async function rememberSeedCursor(next: number): Promise<void> {
+  await cachePutJSON(SEED_CURSOR_KEY, next, SEED_CURSOR_TTL_SECONDS);
+}
 export const REFRESH_PAID_PER_DAY = 1;
 
 export type SeedResult =

@@ -2,7 +2,7 @@ import { SEED_PRODUCTS } from '@/lib/data/seed-products';
 import { readJsonBody, TOO_LARGE } from '@/lib/server/api-route';
 import { sameSecret } from '@/lib/server/signing';
 import { withUsageRoute } from '@/lib/server/usage';
-import { refreshNextProduct, seedProduct } from '@/lib/services/seeding';
+import { refreshNextProduct, rememberSeedCursor, seedCursor, seedProduct } from '@/lib/services/seeding';
 
 /**
  * 製品を1つ自動で保存する（毎日の予定の仕事だけが呼ぶ。src/worker/seed-schedule.ts）。
@@ -11,6 +11,7 @@ import { refreshNextProduct, seedProduct } from '@/lib/services/seeding';
  *   上限（$0.30 = Web リサーチ1回）は効く。有料の Web リサーチは1日1回まで（調べ直しも別に1回）（src/lib/services/seeding.ts）
  * - 調べるのは src/lib/data/seed-products.ts の何番目か（index）だけ。検索語は外から受け取らない
  * - { refresh: true }：一覧の製品のうち、期限の近いものを1つ調べ直す（refreshNextProduct。どれを調べるかはサーバーが決める）
+ * - { start: true }：その日に始める製品の番号（前に有料で調べた製品の次。無ければ null。予定の仕事が最初に聞く）
  */
 
 const NOT_FOUND = () => new Response('Not Found', { status: 404 });
@@ -22,7 +23,9 @@ export async function POST(request: Request): Promise<Response> {
   if (secret.length < 32 || !(await sameSecret(given, secret))) return NOT_FOUND();
 
   const body = await readJsonBody(request, MAX_BODY_BYTES);
-  const fields = body !== TOO_LARGE && body && typeof body === 'object' ? (body as { index?: unknown; refresh?: unknown }) : {};
+  const fields =
+    body !== TOO_LARGE && body && typeof body === 'object' ? (body as { index?: unknown; refresh?: unknown; start?: unknown }) : {};
+  if (fields.start === true) return Response.json({ start: await seedCursor() });
   if (fields.refresh === true) {
     try {
       return Response.json(await withUsageRoute('seed', () => refreshNextProduct())());
@@ -37,6 +40,8 @@ export async function POST(request: Request): Promise<Response> {
   }
   try {
     const outcome = await withUsageRoute('seed', () => seedProduct(SEED_PRODUCTS[index]))();
+    // 有料で調べた製品の次から、次の日を始める（見つかっても、見つからなくても。要る製品に順に回す）
+    if (outcome.paid) await rememberSeedCursor((index + 1) % SEED_PRODUCTS.length);
     return Response.json(outcome);
   } catch (err) {
     // 何番目かだけをログに出す（検索語は一覧にある）

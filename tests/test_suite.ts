@@ -8299,19 +8299,27 @@ test('130. Scheduled seeding: free sources first (Open Beauty Facts, then shop J
     const ok = await call({ 'x-seed-secret': secret }, { index: 0 });
     assert.strictEqual(ok.status, 200);
     assert.deepStrictEqual(await ok.json(), { result: 'cached', paid: false, productId: 'obf_seedtest_0' });
+    // 始める製品の番号（前に有料で調べた製品の次。test 261）。秘密の値が無ければ 404
+    assert.strictEqual((await call({}, { start: true })).status, 404);
+    const startBefore = (await (await call({ 'x-seed-secret': secret }, { start: true })).json()).start;
+    assert.ok(startBefore === null || Number.isInteger(startBefore));
 
     // 予定の仕事：製品ごとに SELF を1回ずつ、秘密の値を付けて呼ぶ。設定が無ければ何もしない
     const seen: { url: string; secret: string | null; index: number }[] = [];
     const SELF = {
       fetch: async (url: string, init?: RequestInit) => {
-        seen.push({ url, secret: new Headers(init?.headers).get('x-seed-secret'), index: JSON.parse(String(init?.body)).index });
+        const body = JSON.parse(String(init?.body));
+        // 始める製品を聞く呼び出し：覚えた番号は無い（日ごとにずらす）
+        if (body.start === true) return Response.json({ start: null });
+        seen.push({ url, secret: new Headers(init?.headers).get('x-seed-secret'), index: body.index });
         return Response.json({ result: seen.length % 2 ? 'cached' : 'open_beauty_facts' });
       },
     };
     assert.deepStrictEqual(await runSeedSchedule({ SELF }), {});
     assert.deepStrictEqual(await runSeedSchedule({ SELF, SEED_SECRET: 'short' }), {});
     assert.strictEqual(seen.length, 0);
-    const counts = await runSeedSchedule({ SELF, SEED_SECRET: secret });
+    // 始める製品は日ごとにずれる（test 261）。1970-01-01 は 0 番から
+    const counts = await runSeedSchedule({ SELF, SEED_SECRET: secret }, 0);
     assert.strictEqual(seen.length, SEED_PRODUCTS.length);
     assert.deepStrictEqual(seen.map((s) => s.index), SEED_PRODUCTS.map((_, i) => i));
     assert.ok(seen.every((s) => s.secret === secret && s.url.endsWith('/api/internal/seed')));
@@ -15946,4 +15954,81 @@ test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji
   const site = await import('../src/lib/site');
   assert.strictEqual(site.LEGAL_REVISED, '2026-12-03');
   assert.strictEqual(site.LEGAL_VERSION, '2026-10-30-2');
+});
+
+test('261. Seeding: every seeded product gets its turn at the daily paid lookup (the run starts at a different product each UTC day) and the log names the products still missing by index (live 2026-11-24, day 1 finding 2: ビオレUV アクアリッチ at index 26 was researched at a visitor\'s cost)', async () => {
+  const { runSeedSchedule, seedStartIndex } = await import('../src/worker/seed-schedule');
+  const { SEED_PRODUCTS } = await import('../src/lib/data/seed-products');
+  const DAY = 86_400_000;
+  const count = SEED_PRODUCTS.length;
+  // 日ごとに1つずつずれ、count 日でどの製品も1回は最初になる
+  assert.strictEqual(seedStartIndex(0, count), 0);
+  assert.strictEqual(seedStartIndex(DAY * 26 + 5, count), 26 % count);
+  assert.notStrictEqual(seedStartIndex(DAY * 3, count), seedStartIndex(DAY * 4, count));
+  assert.strictEqual(new Set(Array.from({ length: count }, (_, d) => seedStartIndex(d * DAY, count))).size, count);
+  assert.strictEqual(seedStartIndex(DAY, 0), 0);
+  // UTC の日の変わり目
+  assert.strictEqual(seedStartIndex(DAY * 26 - 1, count), 25 % count);
+  assert.strictEqual(seedStartIndex(DAY * 26, count), 26 % count);
+  // 予定の仕事は、製品ごとに1回と始める製品を聞く1回を呼ぶ。無料プランの1回の上限（50）に収まる
+  assert.ok(count + 1 <= 45, 'One subrequest per product plus one; the free plan allows 50 per invocation');
+
+  const secret = 'x'.repeat(40);
+  const order: number[] = [];
+  let remembered: number | null = null;
+  // 26 番の日：26 番が有料で保存され、その後の有料の要る製品は回数が足りない
+  const SELF = {
+    fetch: async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.start === true) return Response.json({ start: remembered });
+      const index = body.index as number;
+      order.push(index);
+      if (index === 26) return Response.json({ result: 'web_research', paid: true });
+      if (index === 11 || index === 30) return Response.json({ result: 'paid_limit' });
+      if (index === 5) return new Response('busy', { status: 503 });
+      return Response.json({ result: 'cached' });
+    },
+  };
+  const logs: string[] = [];
+  const originalLog = console.log;
+  const originalWarn = console.warn;
+  console.log = (...args: unknown[]) => void logs.push(args.join(' '));
+  console.warn = () => {};
+  try {
+    const counts = await runSeedSchedule({ SELF, SEED_SECRET: secret }, DAY * 26);
+    assert.strictEqual(order[0], 26, 'Day 26 starts at product 26');
+    assert.deepStrictEqual([...order].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i), 'Every product is called once');
+    assert.strictEqual(counts.web_research, 1);
+    const line = logs.find((l) => l.startsWith('[seed] '))!;
+    const logged = JSON.parse(line.slice('[seed] '.length));
+    assert.strictEqual(logged.start, 26);
+    assert.strictEqual(logged.paid, 26, 'The log names the product that used the paid lookup');
+    assert.deepStrictEqual(logged.missing, [5, 11, 30], 'Missing products are logged by index only, sorted');
+    assert.ok(!SEED_PRODUCTS.some((name) => line.includes(name)), 'No product names in the log');
+
+    // ふだんは、前に有料で調べた製品の次から始める（日ではなく）：要る製品が並んでいても、順に番が来る
+    order.length = 0;
+    remembered = 27;
+    await runSeedSchedule({ SELF, SEED_SECRET: secret }, DAY * 3);
+    assert.strictEqual(order[0], 27);
+    assert.strictEqual(order.length, count);
+
+    // サーバーは、有料で調べた製品の次の番号を覚え、{ start: true } で返す
+    const { rememberSeedCursor, seedCursor } = await import('../src/lib/services/seeding');
+    await rememberSeedCursor(12);
+    assert.strictEqual(await seedCursor(), 12);
+    const { POST } = await import('../src/app/api/internal/seed/route');
+    const savedSecret = process.env.SEED_SECRET;
+    process.env.SEED_SECRET = secret;
+    try {
+      const res = await POST(new Request('https://cosmetantei.app/api/internal/seed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-seed-secret': secret }, body: JSON.stringify({ start: true }) }));
+      assert.deepStrictEqual(await res.json(), { start: 12 });
+    } finally {
+      if (savedSecret === undefined) delete process.env.SEED_SECRET;
+      else process.env.SEED_SECRET = savedSecret;
+    }
+  } finally {
+    console.log = originalLog;
+    console.warn = originalWarn;
+  }
 });
