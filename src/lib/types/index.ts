@@ -123,6 +123,11 @@ export interface Product {
    */
   kindText?: string;
   /**
+   * 製品名の読み（カタカナ）。Web のページを読んだとき、AI が名前と一緒に返す（「潤浸保湿 乳液」→ ジュンシンホシツ ニュウエキ）。
+   * 漢字の名前を、ひらがな・カタカナ・ローマ字の検索で見つけるのに使う（docs/plans/same-phrase-any-script.md「Step 4」。100文字まで）
+   */
+  nameReading?: string;
+  /**
    * 同じ製品の、容量・詰替用の違う写し（別のサイトで調べた「大サイズボトル 300ml」など）。チャットの答えのカードで
    * 選べるようにする（src/lib/search/product-copies.ts）。表示だけに使い、リストに入れる・送る製品には付けない
    */

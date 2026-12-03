@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --conditions=react-server --test tests/test_suite.ts",
     "check:responsive": "node scripts/check-responsive.mjs",
-    "build:cloudflare": "opennextjs-cloudflare build",
+    "build:readings": "tsx scripts/build-readings.mts",
+    "build:cloudflare": "tsx scripts/build-readings.mts && opennextjs-cloudflare build",
     "preview": "opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare deploy"
   },

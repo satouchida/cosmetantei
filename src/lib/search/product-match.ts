@@ -1,4 +1,5 @@
 import { soundKey } from './name-sound';
+import { readingText } from './reading-key';
 import { AMBIGUOUS_BRAND_SPELLINGS, BRANDS_JP } from '../data/brands-jp';
 import { NAME_ALIASES } from '../data/name-aliases';
 import { Product } from '../types';
@@ -277,7 +278,17 @@ export function withNameAliases(p: Product): Product[] {
 /** 製品ごとの照合キー（入力のたびに作り直さない。製品が差し替わればオブジェクトが変わるので作り直す） */
 const productKeyCache = new WeakMap<
   Product,
-  { name: string; brand: string; full: string; brands: string[]; fulls: string[]; kindOnly: boolean; maker: boolean }
+  {
+    name: string;
+    brand: string;
+    full: string;
+    brands: string[];
+    fulls: string[];
+    /** 読みのキー（ローマ字・保存した名前の読みをカタカナにした「ブランド名＋製品名」。fulls と同じものは除く） */
+    readings: string[];
+    kindOnly: boolean;
+    maker: boolean;
+  }
 >();
 
 function productKeys(p: Product) {
@@ -287,18 +298,32 @@ function productKeys(p: Product) {
     const brand = searchKey(p.brand);
     // 一覧のブランドの書き方（名前のキー）でも「ブランド名＋製品名」を作る（英字のブランド欄を「メイベリン」で探せるように）
     const brands = listedBrandKeys(p.brand || '');
+    const fulls = [brand + name, ...brands.map((b) => b + name)];
     keys = {
       name,
       brand,
       full: brand + name,
       brands,
-      fulls: [brand + name, ...brands.map((b) => b + name)],
+      fulls,
+      readings: productReadings(p, brand, brands, fulls),
       kindOnly: isKindOnlyName(p.name),
       maker: isMakerKey(brand),
     };
     productKeyCache.set(p, keys);
   }
   return keys;
+}
+
+/**
+ * 製品の読みのキー（docs/plans/same-phrase-any-script.md「Step 3」）：名前のローマ字をカタカナにした形と、保存した名前の読み
+ * （nameReading）。製品の名前の漢字は辞書では読まない（読み込んだ辞書で変わると、キャッシュが合わなくなる。漢字の名前は
+ * nameReading で読む）
+ */
+function productReadings(p: Product, brand: string, brands: string[], fulls: string[]): string[] {
+  const names = [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])].map(searchKey).filter(Boolean);
+  const out = new Set<string>();
+  for (const n of names) for (const b of [brand, ...brands]) out.add(b + n);
+  return [...out].filter((r) => !fulls.includes(r));
 }
 
 /** 検索語を照合用にしたもの（製品ごとに作り直さない） */
@@ -311,11 +336,21 @@ interface PreparedQuery {
   brandedTokens: string[];
   /** 製品がどれも1つのブランドのもので、検索語はブランドを除いた残り（brandProducts・入力途中の候補の製品一覧） */
   brandScoped: boolean;
+  /** 語（tokens）の読みのキー（漢字・ローマ字をカタカナにした形）。語と同じなら無い */
+  readings: Map<string, string>;
 }
 
 function prepareQuery(query: string, brandScoped = false): PreparedQuery {
   const brandedWords = brandedTokens(query);
+  // 語の読み（「粘膜フェイク」→ ネンマクフェイク、「nenmaku」→ ネンマク）。送りがな（落とし）が辞書の語と合うよう、元の書き方から読む
+  const readings = new Map<string, string>();
+  for (const raw of query.split(/[\s　]+/)) {
+    const token = searchKey(raw);
+    const reading = token && searchKey(readingText(raw));
+    if (reading && reading !== token) readings.set(token, reading);
+  }
   return {
+    readings,
     q: searchKey(query),
     branded: brandedWords.join(''),
     digits: query.replace(/[\s\-]/g, ''),
@@ -329,12 +364,19 @@ function prepareQuery(query: string, brandScoped = false): PreparedQuery {
 }
 
 /** rankProducts の点数（0 は合わない。BRAND_ONLY はブランド名だけの一致） */
-function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTokens, brandScoped }: PreparedQuery): number {
-  const { name, brand, full, brands, fulls, kindOnly } = productKeys(product);
+function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTokens, brandScoped, readings: tokenReadings }: PreparedQuery): number {
+  const { name, brand, full, brands, fulls, readings, kindOnly } = productKeys(product);
   const categories = Object.hasOwn(CATEGORY_KEYS, product.category) ? CATEGORY_KEYS[product.category] : [];
   // 種類の語は、その語の下位の種類がこの製品の下位の種類と合うときだけ種類で当てる（「乳液」をフェイスクリームに当てない。
   // 製品の下位の種類が分からなければ今までどおり。docs/plans/name-search-kind-word.md）
-  const inFields = (t: string) => fulls.some((f) => f.includes(t)) || categories.some((c) => c.key.includes(t) && kindWordFits(product, c.word));
+  // 語は、書き方の違う同じ語（漢字・ひらがな・カタカナ・ローマ字）でも合う：語の読みが、製品の読み（カタカナの名前・
+  // ローマ字・保存した名前の読み）にあるとき（docs/plans/same-phrase-any-script.md「Step 3」）
+  const byReading = (t: string) => {
+    const r = tokenReadings.get(t);
+    return readings.some((f) => f.includes(r ?? t)) || (!!r && fulls.some((f) => f.includes(r)));
+  };
+  const inFields = (t: string) =>
+    fulls.some((f) => f.includes(t)) || byReading(t) || categories.some((c) => c.key.includes(t) && kindWordFits(product, c.word));
 
   // Yahoo! の商品説明の製品のバーコードは出品者1人が書いた値なので、バーコードの一致として先頭に出さない
   // （search-barcode-service の matchesOwnBarcode と同じ）

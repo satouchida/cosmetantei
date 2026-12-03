@@ -143,6 +143,7 @@ export default function TermsPage() {
             <li><strong>Google Gemini API</strong>：Google LLC</li>
             <li><strong>Cloudflare（Workers、Turnstile、Workers AI、AI Gateway等）</strong>：Cloudflare, Inc.</li>
             <li><strong>Open Beauty Facts</strong>：Open Food Facts（ODbL 1.0 および CC BY-SA 3.0 ライセンスに基づくオープンデータ）</li>
+            <li><strong>SudachiDict</strong>：株式会社ワークスアプリケーションズ（Apache License 2.0 に基づく辞書データ。漢字の語の読みに使用）</li>
             <li><strong>Exa API</strong>：Exa Labs Inc.</li>
             <li><strong>Linkup API</strong>：Linkup SAS</li>
             <li><strong>楽天市場 / 楽天ウェブサービス</strong>：楽天グループ株式会社</li>
@@ -178,6 +179,17 @@ export default function TermsPage() {
           、個別の画像・コンテンツは{' '}
           <ExternalLink href="https://creativecommons.org/licenses/by-sa/3.0/deed.ja">Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0)</ExternalLink>
           {' '}に基づきライセンスされています。
+        </li>
+        <li>
+          <strong>【SudachiDict ライセンスクレジット】</strong>
+          本サービスは、商品名の検索で漢字の語の読みを調べるために、SudachiDict（
+          <ExternalLink href="https://github.com/WorksApplications/SudachiDict" />
+          、Copyright (c) 2017-2023 Works Applications Co., Ltd.）から作った読みの辞書を利用しています。SudachiDict は{' '}
+          <ExternalLink href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</ExternalLink>
+          {' '}に基づきライセンスされており、UniDic（Copyright (c) 2011-2013, The UniDic Consortium）と NEologd の一部を含みます。
+          ライセンスの全文は、読みの辞書と一緒に公開しています（
+          <ExternalLink href="/readings/v1/SudachiDict-LEGAL.txt" />
+          ）。
         </li>
       </ol>
 

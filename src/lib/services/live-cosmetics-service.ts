@@ -6,6 +6,7 @@ import { shopIngredientProducts } from './shop-ingredients';
 import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
 import { runAfterResponse } from '../server/cloudflare';
+import { loadReadingsFor } from '../server/readings';
 import { filterSearchResults } from './search-filter';
 import { onePerBarcode, queryNamesBrand, rankProducts, searchKey, withoutOtherBrands } from '../search/product-match';
 import { onePerProductWithSizes } from '../search/product-copies';
@@ -111,6 +112,9 @@ export async function searchCosmeticsLiveWithCloseMatches(
   }
 
   // 2. 通常の検索語の場合
+  // 検索語の漢字の語の読み（辞書のファイル。費用なし）。「粘膜」で「ネンマク」の製品に合うように（docs/plans/same-phrase-any-script.md）
+  await loadReadingsFor(clean);
+
   // A. 動的ランタイムキャッシュ（過去に取得した実在データ。KV の成分確認済み製品を含む）から、よく合う順に探索。
   //    ひらがな・カタカナ・半角カナの揺れと、空白で区切った複数の語に対応（src/lib/search/product-match.ts）
   addCachedMatches(collected, clean);

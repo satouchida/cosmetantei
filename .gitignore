@@ -68,3 +68,8 @@ AGENTS.md
 /TRIAGE.md
 /.triage-state/
 /security-audit/
+
+# SudachiDict の元の辞書（docs/plans/same-phrase-any-script.md。リポジトリに入れない）
+/data/sudachi/
+# 読みの辞書から作るファイル（ビルドで作る）
+/public/readings/

@@ -1,6 +1,23 @@
 # Plan: the same phrase matches whether it's written in kanji, katakana, hiragana or romaji
 
-Written 2026-12-03, revised the same day: the owner chose a reading dictionary served as static files (no AI call for searches). Status: approved by the owner 2026-12-03; implementation starting with step 0. The plan is committed before any code (owner's request).
+Written 2026-12-03, revised the same day: the owner chose a reading dictionary served as static files (no AI call for searches). Status: approved by the owner 2026-12-03 (plan committed first, d497de9); implemented 2026-12-03, not committed or deployed. Test 260 (test 215 updated); gates green (260/260). Changed from the plan while implementing:
+
+- **Step 0, the dictionary:** SudachiDict `small_lex.csv` and `core_lex.csv`, version 20261015 (`sudachidict-raw/20261015/` on S3; 13.6 MB and 21.7 MB zipped, 1.63 million rows). Columns used: 0 headword, 3 cost, 6–7 part of speech, 11 katakana reading.
+- **Smaller than planned.** Place names and person names (about half the rows) are left out: they almost never appear in a product search. That leaves 365,190 words, 11.9 MB.
+- **Split by the second character too.** One file per first kanji would make files up to 147 KB, and parsing them costs CPU. First characters over 24 KB are split by the second character (63 characters; `index.json` lists them). That gives 5,082 files; the largest is 87 KB and parses in about 0.3 ms.
+- **The loader** reads `index.json`, then one file per kanji position in the search (it can't know where words begin until it reads them), at most 6 per request. A missing file means no words; a failed read is tried again on the next request. At most 300 files are kept per isolate.
+- **Romaji from 5 letters**, not 4: short English words are often valid romaji (「base」→ バセ, 「rose」→ ロセ).
+- **Product names aren't read with the dictionary.** Their reading key is the name with romaji turned into katakana, plus the saved `nameReading`. A dictionary reading would change as files are loaded and break the per-product key cache. So 「ねんまく」 finds a product written 粘膜 only once it has a `nameReading`; 「粘膜」 finds a product written ネンマク at once.
+- **The credit** is on the terms page (第10条第1項 and a 第11条 credit with the licence link), not the privacy page: the privacy page lists data sent out, and nothing is sent to SudachiDict. `LEGAL_REVISED` is 2026-12-03; the consent version is unchanged.
+- **CPU** (2,000 products): a kanji search takes 1.41 ms instead of 1.03 ms; building the product keys, once per isolate, takes 17.4 ms instead of 15.0 ms.
+- **After code review** (code-improver):
+  - 「nn」 before a vowel keeps the second n (konnichiwa → コンニチワ, kannen → カンネン), and before a consonant it is one ン (konnbanwa → コンバンワ);
+  - up to 16 files are read per request (6 left later words of a long search unread, so the same search could match on one request and not the next);
+  - a missing `index.json` counts as a failed read and is tried again;
+  - the build logs the largest file and warns over 100 KB.
+- **Not changed:**
+  - romaji long vowels (「tokyo」 → トキョ doesn't match トーキョー): a missed match, not a wrong one;
+  - clearing the loaded words after 300 files can briefly affect another request in the same isolate.
 From the live check of [first-reply-after-research.md](first-reply-after-research.md) (2026-12-03). The owner asked for a general rule instead of a ヴィセ-only alias.
 
 ## What the live check showed

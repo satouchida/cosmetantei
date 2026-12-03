@@ -3,6 +3,7 @@ import { Product } from '../types';
 import { parseIngredientLabel } from '../analyzer/label-parser';
 import { callGemini, parseJsonLoose } from './gemini-client';
 import { kindWords } from '../analyzer/product-category';
+import { cleanNameReading } from '../search/reading-key';
 import { isPlainLabelText } from '../utils/safe-text';
 import { isTrustedSource, trustedSitesMode } from '../data/trusted-sites';
 import { canonicalSiteUrl, isSiteReadable, readSitePage } from './site-readers';
@@ -45,6 +46,8 @@ export interface PageProduct {
   barcode?: string;
   /** ページに書かれた種類の語だけ（kindWords）。無ければ undefined */
   kindText?: string;
+  /** 製品名の読み（カタカナ。cleanNameReading を通したもの）。無ければ undefined */
+  nameReading?: string;
 }
 
 /**
@@ -65,7 +68,7 @@ function buildReadPrompt(urls: string[], target: string): string {
 ${urls.map((u, i) => `${i + 1}. ${u}`).join('\n')}
 
 JSON配列のみを出力（1ページにつき最大2製品）:
-[{"sourceUrl": "読んだページのURL（上の一覧のいずれか）", "brand": "ブランド名・メーカー名", "name": "製品名", "category": "cleanser | toner | serum | cream | sunscreen | mask | lip | foundation（BB・CC クリームを含む） | other（ファンデーション以外のメイク用品を含む）", "ingredients": ["ページの全成分表示の順番どおり。有効成分として分けて書かれた成分は除く。「他3成分」のような記載もそのまま1項目にする。全成分表示が無ければ空配列"], "activeIngredients": ["「有効成分」として分けて書かれた成分、または※印などで有効成分と示された成分。無ければ空配列"], "quasiDrug": ページに「医薬部外品」と書かれていれば true、無ければ false, "ingredientsFoundOnPage": true または false, "barcode": "ページに書かれたJAN/EANコード（数字のみ）。無ければ空文字", "kind": "ページの見出し・パンくずに書かれた製品の種類の語（例：クレンジング、口紅、乳液）。無ければ空文字"}]`;
+[{"sourceUrl": "読んだページのURL（上の一覧のいずれか）", "brand": "ブランド名・メーカー名", "name": "製品名", "category": "cleanser | toner | serum | cream | sunscreen | mask | lip | foundation（BB・CC クリームを含む） | other（ファンデーション以外のメイク用品を含む）", "ingredients": ["ページの全成分表示の順番どおり。有効成分として分けて書かれた成分は除く。「他3成分」のような記載もそのまま1項目にする。全成分表示が無ければ空配列"], "activeIngredients": ["「有効成分」として分けて書かれた成分、または※印などで有効成分と示された成分。無ければ空配列"], "quasiDrug": ページに「医薬部外品」と書かれていれば true、無ければ false, "ingredientsFoundOnPage": true または false, "barcode": "ページに書かれたJAN/EANコード（数字のみ）。無ければ空文字", "kind": "ページの見出し・パンくずに書かれた製品の種類の語（例：クレンジング、口紅、乳液）。無ければ空文字", "nameReading": "name の読み（カタカナ。英字・数字はそのまま。例：潤浸保湿 乳液 → ジュンシンホシツ ニュウエキ）。ページにふりがながあればそれを使う"}]`;
 }
 
 type ConfirmedItem = { item: Record<string, unknown>; sourceUrl: string };
@@ -292,6 +295,8 @@ export async function readProductPages(
       typeof item.barcode === 'string' && /^[0-9]{8,14}$/.test(item.barcode.trim()) ? item.barcode.trim() : undefined;
     // ページに書かれた種類の語だけを残す（ページの文は信頼できない入力なので、種類の語でない文は入れない）
     const kindText = typeof item.kind === 'string' && isPlainLabelText(item.kind) ? kindWords(item.kind) : '';
+    // 製品名の読み（漢字の名前を、ひらがな・カタカナ・ローマ字の検索で見つける。docs/plans/same-phrase-any-script.md「Step 4」）
+    const nameReading = cleanNameReading(item.nameReading);
 
     products.push({
       sourceUrl,
@@ -306,6 +311,7 @@ export async function readProductPages(
       undisclosedCount: plausible ? label.undisclosedCount : 0,
       barcode,
       ...(kindText && { kindText }),
+      ...(nameReading && { nameReading }),
     });
   }
   return { products, allBlocked, incomplete };

@@ -66,7 +66,9 @@ export const LEGAL_VERSION = '2026-10-30-2';
  *  「検索結果のページ」。送信先・送信する情報（遷移先ページのアドレス・検索語）は既に記載していたので、同意の版は据え置き
  *  （オーナーの判断 2026-11-23。docs/plans/yahoo-search-link.md））
  */
-export const LEGAL_REVISED = '2026-11-23';
+/* （2026-12-03：利用規約第10条第1項・第11条に SudachiDict（読みの辞書）のライセンスクレジット。外部への送信は無く、同意の版は据え置き。
+ *  docs/plans/same-phrase-any-script.md） */
+export const LEGAL_REVISED = '2026-12-03';
 
 /** '2026-10-20' → '2026年10月20日'（同じ日の2回目の改定の '2026-10-30-2' も年月日だけ） */
 export function formatLegalDate(version: string): string {

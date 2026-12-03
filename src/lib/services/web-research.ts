@@ -106,6 +106,7 @@ export async function toProduct(p: PageProduct): Promise<Product> {
     category: p.category,
     barcode: p.barcode,
     ...(p.kindText && { kindText: p.kindText }),
+    ...(p.nameReading && { nameReading: p.nameReading }),
     ...labelProductFields({
       ingredients: hasIngredients ? p.ingredients : [UNCONFIRMED_INGREDIENTS],
       activeIngredients: p.activeIngredients,

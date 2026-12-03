@@ -11,6 +11,7 @@ import { apiRoute } from '@/lib/server/api-route';
 import { classifyWithHeuristics } from '@/lib/services/chat-gate';
 import { toProductSearchQuery } from '@/lib/services/page-search';
 import { COSMETICS_DATABASE, hydrateVerifiedProducts, isStoredSource } from '@/lib/data/cosmetics-db';
+import { loadReadingsFor } from '@/lib/server/readings';
 
 const DEFAULT_LIMIT = 6;
 const MAX_LIMIT = 10;
@@ -33,7 +34,8 @@ async function handleGet(request: NextRequest) {
   const limit = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), MAX_LIMIT) : DEFAULT_LIMIT;
 
   // KV に保存された成分確認済みの製品（チャットの Web リサーチ等で調べたもの）をメモリへ読み込んでから探す
-  await hydrateVerifiedProducts();
+  // 検索語の漢字の語の読みも読み込む（「粘膜」で「ネンマク」の製品。費用なし）
+  await Promise.all([hydrateVerifiedProducts(), loadReadingsFor(q)]);
   const onFile = COSMETICS_DATABASE.filter(isActualCosmeticProduct);
 
   // ブランドで始まる検索語（「しせいどう 化粧水」）：そのブランドの保存済みの製品を、残りの語で絞り込む。

@@ -13821,7 +13821,8 @@ test('215. Alternative cards get a 「Yahoo!ショッピングで探す」 searc
   // プライバシーポリシー：バリューコマースの利用目的に Yahoo!ショッピングの検索結果のページ（同意の版は据え置き、最終改定日だけ）
   assert.ok(read('src/app/privacy/page.tsx').includes('Yahoo!ショッピングの販売ページ・検索結果のページおよびQoo10の検索結果のページの提示'));
   const site = await import('../src/lib/site');
-  assert.strictEqual(site.LEGAL_REVISED, '2026-11-23');
+  // この改定の後の改定（2026-12-03 の SudachiDict のクレジット。test 260）で、日付はこれより後になりうる
+  assert.ok(site.LEGAL_REVISED >= '2026-11-23');
   assert.strictEqual(site.LEGAL_VERSION, '2026-10-30-2');
 });
 
@@ -15830,4 +15831,114 @@ test('259. The first reply for a new product shows what the research found: when
     }
     resetSpendCap();
   }
+});
+
+test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji words are read with a dictionary built from SudachiDict (files per first character, served as static assets, loaded only for the kanji in the search), valid romaji words become katakana, and a page read saves the product name\'s reading (live 2026-12-03: 「ヴィセ　粘膜フェイクリッププランパー」 showed ネンマクフェイク リッププランパー only as a close match)', async () => {
+  const { readingEntry, collectReadings, readingFileName } = await import('../src/lib/search/reading-dictionary');
+  const { romajiToKatakana, readingText, cleanNameReading } = await import('../src/lib/search/reading-key');
+  const { loadReadingsFor, setReadingFilesForTests } = await import('../src/lib/server/readings');
+  const { matchesProductWords } = await import('../src/lib/search/product-match');
+  const { namesSearchedProduct } = await import('../src/lib/services/searched-name');
+  const { isValidProduct } = await import('../src/lib/product-validation');
+  const row = (word: string, cost: number, reading: string, pos = ['名詞', '普通名詞', '一般']) =>
+    [word, '1', '1', String(cost), word, ...pos, '*', '*', '*', reading, word, '*', '*', '*', '*', '*', '*'];
+
+  // Step 1：辞書に入れる語（漢字で始まる2〜8文字・カタカナの読み。地名・人名・1文字は入れない）と、いちばんよく使う読み
+  assert.deepStrictEqual(readingEntry(row('粘膜', 7402, 'ネンマク')), { word: '粘膜', reading: 'ネンマク', cost: 7402 });
+  assert.strictEqual(readingEntry(row('潤', 5000, 'ジュン')), null, 'Single kanji are too ambiguous');
+  assert.strictEqual(readingEntry(row('東京', 3000, 'トウキョウ', ['名詞', '固有名詞', '地名'])), null);
+  assert.strictEqual(readingEntry(row('お肌', 3000, 'オハダ')), null, 'Words that start with kana are read by the kana');
+  assert.strictEqual(readingEntry(row('粘膜', 3000, 'ねんまく')), null, 'Only katakana readings');
+  const entries = [row('粘膜', 7402, 'ネンマク'), row('粘膜', 9000, 'ネンバク'), row('保湿', 5000, 'ホシツ'), row('落とし', 4000, 'オトシ'), row('大切', 3000, 'タイセツ'), row('大人', 3000, 'オトナ')]
+    .map(readingEntry)
+    .filter((e) => e !== null);
+  const { files, buckets } = collectReadings(entries, 20);
+  assert.strictEqual(files.get(readingFileName('粘膜', buckets))?.['粘膜'], 'ネンマク', 'The lowest-cost reading is kept');
+  assert.ok(buckets['5927'] > 1, 'A first character with many words is split by the second character');
+  assert.notStrictEqual(readingFileName('大切', buckets), readingFileName('大人', buckets));
+
+  // Step 2：ローマ字（全部が読める4文字以上の語だけ）
+  assert.strictEqual(romajiToKatakana('nenmaku'), 'ネンマク');
+  assert.strictEqual(romajiToKatakana('shiseido'), 'シセイド');
+  assert.strictEqual(romajiToKatakana('tsubaki'), 'ツバキ');
+  assert.strictEqual(romajiToKatakana('kissu'), 'キッス');
+  assert.strictEqual(romajiToKatakana('konnichiwa'), 'コンニチワ', 'nn before a vowel keeps the second n');
+  assert.strictEqual(romajiToKatakana('kannen'), 'カンネン');
+  assert.strictEqual(romajiToKatakana('konnbanwa'), 'コンバンワ', 'nn before a consonant is one ン');
+  assert.strictEqual(romajiToKatakana('serum'), null, 'English words stay English');
+  assert.strictEqual(readingText('base serum'), 'base serum');
+
+  // 辞書のファイルは、検索語の漢字のぶんだけ読む（読めなければ、今までどおり）
+  const asked: string[] = [];
+  const index = Object.fromEntries(Object.entries(buckets));
+  setReadingFilesForTests(async (name) => {
+    asked.push(name);
+    return name === 'index.json' ? index : (files.get(name) ?? {});
+  });
+  try {
+    assert.strictEqual(readingText('粘膜フェイク'), '粘膜フェイク', 'Nothing is read before the files are loaded');
+    await loadReadingsFor('ヴィセ　粘膜フェイクリッププランパー');
+    // 一覧と、漢字の位置ごとに、そこから始まる語のファイル（粘・膜。語の切れ目は読むまで分からない）
+    assert.deepStrictEqual(asked, ['index.json', readingFileName('粘膜', buckets), readingFileName('膜フ', buckets)]);
+    assert.strictEqual(readingText('粘膜フェイク'), 'ネンマクフェイク');
+    await loadReadingsFor('メイク落とし');
+    assert.strictEqual(readingText('メイク落とし'), 'メイクオトシ', 'Okurigana in the dictionary word match the written text');
+
+    // Step 3：書き方の違う同じ語で合う（答えの照合・調べた製品の名前の照合とも）
+    const visee = { id: 't260_visee', brand: 'ヴィセ', name: 'ネンマクフェイク リッププランパー', category: 'lip', country: 'JP', ingredients: ['水'], ingredientSource: 'web_page' } as Product;
+    assert.strictEqual(matchesProductWords(visee, 'ヴィセ　粘膜フェイクリッププランパー'), true);
+    assert.strictEqual(namesSearchedProduct(visee, 'ヴィセ　粘膜フェイクリッププランパー'), true);
+    assert.strictEqual(matchesProductWords(visee, 'ヴィセ nenmaku'), true);
+    assert.strictEqual(matchesProductWords(visee, 'ヴィセ ねんまくふぇいく'), true);
+    assert.strictEqual(matchesProductWords(visee, 'ヴィセ nenmatsu'), false);
+
+    // 読めないファイルは、次の要求でまた試す
+    let failing = true;
+    setReadingFilesForTests(async (name) => (name === 'index.json' ? index : failing ? null : (files.get(name) ?? {})));
+    await loadReadingsFor('保湿');
+    assert.strictEqual(readingText('保湿'), '保湿');
+    failing = false;
+    await loadReadingsFor('保湿');
+    assert.strictEqual(readingText('保湿'), 'ホシツ', 'A file that failed is read again on the next request');
+  } finally {
+    setReadingFilesForTests(null);
+  }
+
+  // Step 4：ページを読んだ製品の名前の読み（カタカナだけ）。漢字の名前を、ひらがな・ローマ字で見つける
+  assert.strictEqual(cleanNameReading('じゅんしんほしつ　ニュウエキ'), 'ジュンシンホシツ ニュウエキ');
+  assert.strictEqual(cleanNameReading('潤浸保湿'), undefined);
+  assert.strictEqual(cleanNameReading('ア'.repeat(101)), undefined);
+  assert.strictEqual(cleanNameReading('Curel'), undefined, 'A reading has katakana');
+  const curel = { id: 't260_curel', brand: 'キュレル', name: '潤浸保湿 乳液', nameReading: 'ジュンシンホシツ ニュウエキ', category: 'cream', country: 'JP', ingredients: ['水'], ingredientSource: 'web_page' } as Product;
+  assert.strictEqual(matchesProductWords(curel, 'キュレル じゅんしんほしつ'), true);
+  assert.strictEqual(matchesProductWords(curel, 'キュレル junshinhoshitsu'), true);
+  assert.strictEqual(isValidProduct(curel), true);
+  assert.strictEqual(isValidProduct({ ...curel, nameReading: '潤浸保湿' }), false);
+
+  const { readProductPages } = await import('../src/lib/services/page-reader');
+  const { toProduct } = await import('../src/lib/services/web-research');
+  const page = 'https://www.kao.co.jp/curel/t260/';
+  const gemini = fakeGeminiPageReader(
+    [{ sourceUrl: page, brand: 'キュレル', name: '潤浸保湿 乳液', category: 'cream', ingredients: ['水', 'グリセリン', 'BG'], ingredientsFoundOnPage: true, nameReading: 'ジュンシンホシツ ニュウエキ' }],
+    [page]
+  );
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = gemini.fetchFn;
+  setGatewayEnv();
+  try {
+    const read = await readProductPages([page], 'キュレル 潤浸保湿 乳液');
+    assert.strictEqual(read?.products[0]?.nameReading, 'ジュンシンホシツ ニュウエキ');
+    assert.strictEqual((await toProduct(read!.products[0])).nameReading, 'ジュンシンホシツ ニュウエキ');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+  }
+
+  // 辞書のライセンスクレジット（利用規約。同意の版は据え置き、最終改定日だけ）
+  const fs = await import('node:fs');
+  const terms = fs.readFileSync('src/app/terms/page.tsx', 'utf-8');
+  assert.ok(terms.includes('SudachiDict ライセンスクレジット') && terms.includes('Apache License 2.0') && terms.includes('UniDic'));
+  const site = await import('../src/lib/site');
+  assert.strictEqual(site.LEGAL_REVISED, '2026-12-03');
+  assert.strictEqual(site.LEGAL_VERSION, '2026-10-30-2');
 });
