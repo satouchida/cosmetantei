@@ -43,12 +43,16 @@ const CAPTION_MAY_BE_CUT_AT = 900;
 const SHOP_LOOKUP_DEADLINE_MS = 10_000;
 
 const STOP_WORDS =
-  '(?:ご?使用方法|使い方|ご?使用上の(?:ご)?注意|お肌に異常|内容量|容量|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|販売者|原産国|生産国|メーカー|JAN|注意事項|保管|お問い?合わせ|ブランド名?|商品説明|商品名|特徴|規格|配送|送料|サイズ|成分の特徴)';
+  '(?:ご?使用方法|使い方|ご?使用上の(?:ご)?注意|お肌に異常|内容量|容量|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|販売者|原産国|生産国|メーカー|JAN|注意事項|保管|保存方法|使用期限|消費期限|お問い?合わせ|ブランド名?|商品説明|商品名|特徴|規格|配送|送料|サイズ|成分の特徴)';
 /**
  * 成分の一覧の終わりの見出し：行頭・【】・■ などのあと、または改行なしで続く「 内容量：」のような見出し
  */
-/** 成分名に出てこない語は、空白のあとなら（「…トコフェロール メーカー ファンケル」）見出しがなくても終わりとみなす */
-const STRONG_STOP_AFTER_SPACE = '(?:メーカー|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|原産国|生産国)';
+/**
+ * 成分名に出てこない語は、空白のあとなら（「…トコフェロール メーカー ファンケル」「…香料 内容量 30g」）見出しがなくても終わりとみなす。
+ * 「容量」だけは短く、ほかの語の一部にもなるので入れない（docs/plans/shop-list-end-words.md「Step 1」）
+ */
+const STRONG_STOP_AFTER_SPACE =
+  '(?:メーカー|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|原産国|生産国|内容量|保存方法|保管方法|使用期限|消費期限|製造番号|ロット)';
 /** 成分名に決して出てこない語は、どこにあっても終わり（「…その他の成分」注意事項肌に…」） */
 const STRONG_STOP_ANYWHERE = '(?:注意事項|ご?使用上の(?:ご)?注意|広告文責|お問い?合わせ|〒|備考)';
 /**
@@ -130,10 +134,31 @@ export function cutIngredientBlock(caption: string): string | null {
   if (freeFrom) block = block.slice(0, freeFrom.index);
   const stop = STOP_HEADING.exec(block);
   if (stop) block = block.slice(0, stop.index);
-  else if (freeFrom) return block.trim() || null;
+  else if (freeFrom) return withoutRunOnTail(block.trim()) || null;
   // 次の見出しが無いまま、長い説明の終わりに着いた一覧は、途中で切れているかもしれない
   else if (fullLength >= CAPTION_MAY_BE_CUT_AT) return null;
-  return block.trim() || null;
+  return withoutRunOnTail(block.trim()) || null;
+}
+
+/** 容量（「30g」「150ml」）。数字の途中からは照合しない（長い数字の列で、始める位置ごとに読み直して遅くならないように） */
+const SIZE_WORD = /(?<![\d.])\d+(?:\.\d+)?\s*(?:ml|g|kg|l)(?![a-z-])/i;
+
+/**
+ * 一覧の最後の項目が、1語の成分名のすぐ後に容量・文が続く形なら（終わりの見出しの無い説明：「…、香料 お届けは3日以内です」）、
+ * その成分名だけ残す。次の場合は、そのまま（後で一覧ごと使わない：hasGluedDrop）：
+ * - 成分名が何語か（「PEG-40 水添ヒマシ油 お届けは…」「香料 フェノキシエタノール お届けは…」）。どこまでが成分名か分からない
+ * - 外す部分に成分名がある・前の語が成分名らしくない
+ * 最後の項目だけ見る：一覧が説明に続くのは終わりだけ（docs/plans/shop-list-end-words.md「Step 2」）
+ */
+function withoutRunOnTail(block: string): string {
+  const start = Math.max(block.lastIndexOf('、'), block.lastIndexOf(',')) + 1;
+  const words = block.slice(start).trim().split(/\s+/);
+  const tail = words.findIndex((w) => SIZE_WORD.test(w) || SENTENCE.test(w));
+  if (tail !== 1) return block;
+  const [lead, ...rest] = words;
+  if (rest.some((w) => findMatchingKnownIngredient(w))) return block;
+  if (dropObviousNonIngredients([lead]).length !== 1) return block;
+  return block.slice(0, start + block.slice(start).indexOf(lead)) + lead;
 }
 
 /** 読み取った項目から、明らかに成分ではないもの（文・数字だけ・症状の語）を除く */

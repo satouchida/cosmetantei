@@ -6404,15 +6404,20 @@ test('105. Shop ingredients: Rakuten captions (cut, cleaned, this reply only) an
   );
   assert.ok(digits && ['ポリソルベート80', 'PEG-60水添ヒマシ油', 'ナイロン-12', '1,2-ヘキサンジオール'].every((n) => digits.ingredients.includes(n)), JSON.stringify(digits?.ingredients));
   assert.strictEqual(await shop.ingredientsFromCaption('【成分】乳化剤:ナイロン-120.5%、BG 3.00%、グリセリン 2.00%、水 1.00%、ベタイン 1.00%、キサンタンガム 1.00%、スクワラン 1.00%、トレハロース 1.00%【注意事項】注意。'), null);
-  // 空白で区切られた文が最後の成分にくっついている（見出しの語は無い）：除くと「水」を落とすので使わない
-  assert.strictEqual(await shop.ingredientsFromCaption(`全成分 ${label}、トコフェロール、水 本品は肌に合わない場合があります<br>内容量 150ml`), null);
+  // 空白で区切られた文が途中の成分にくっついている（見出しの語は無い）：除くと「トコフェロール」を落とすので使わない
+  assert.strictEqual(await shop.ingredientsFromCaption(`全成分 ${label}、トコフェロール 本品は肌に合わない場合があります、水<br>内容量 150ml`), null);
+  // 最後の成分にくっついた文は外し、成分名は残す（docs/plans/shop-list-end-words.md「Step 2」。それまでは一覧ごと使わなかった）
+  const lastGlued = await shop.ingredientsFromCaption(`全成分 ${label}、トコフェロール、水 本品は肌に合わない場合があります<br>内容量 150ml`);
+  assert.deepStrictEqual(lastGlued?.ingredients.slice(-2), ['トコフェロール', '水']);
   // 有効成分に文がくっついている・「*」の注に成分名が隠れているときも使わない
   assert.strictEqual(await shop.ingredientsFromCaption(`【成分】有効成分:トラネキサム酸 本品は医薬品です その他の成分:${label}【注意事項】注意。`), null);
   assert.strictEqual(await shop.ingredientsFromCaption(`【成分】${label}、BG*メチルパラベン、香料【注意事項】注意。`), null);
   // 色ごとの一覧は、どれがこの商品か分からないので使わない
   assert.strictEqual(shop.cutIngredientBlock(`全成分/ 【ホワイト】${label} 【ピンク】${label} ■原産国/日本製`), null);
-  // 最後の成分に文がくっついていたら（除くと香料を見落とす）、一覧を使わない
-  assert.strictEqual(await shop.ingredientsFromCaption(`全成分：${label}、香料 本品は医薬品ではありません。<br>内容量 150ml`), null);
+  // 最後の成分に文がくっついていたら、文を外して香料を残す（docs/plans/shop-list-end-words.md「Step 2」。それまでは、除くと香料を
+  // 見落とすので一覧ごと使わなかった）
+  const fragranceGlued = await shop.ingredientsFromCaption(`全成分：${label}、香料 本品は医薬品ではありません。<br>内容量 150ml`);
+  assert.strictEqual(fragranceGlued?.ingredients.at(-1), '香料');
   // 宣伝・説明の語はコードで除く。AI（clef-flash）には聞かない（2026-10-19 の評価で、一覧の中の本物の成分を除いたため）
   const asked: unknown[] = [];
   const AI = { async run(_model: string, input: unknown) { asked.push(input); return {}; } };
@@ -8456,6 +8461,7 @@ test('133. Label parsing stays linear on long runs in third-party text (security
   // お店の説明の長い数字の列（配合量の確認の正規表現）
   await timed('digit run', () => shop.normalizeShopLabel('1'.repeat(19_990)));
   await timed('caption digit run', () => shop.ingredientsFromCaption('全成分' + '1'.repeat(19_990) + ' 内容量:150ml'));
+  await timed('caption digit run after a word', () => shop.ingredientsFromCaption('全成分a ' + '1'.repeat(19_990) + ' 内容量:150ml'));
   await timed('space run before a quantity', () => shop.normalizeShopLabel('水' + ' '.repeat(19_990) + '適量'));
   // 長すぎる成分表示は読まない（NFKC で長くなる文字も、正規化の後の長さで数える）
   assert.deepStrictEqual(parseIngredientLabel('水、'.repeat(MAX_PARSE_LENGTH)).ingredients, []);
@@ -16368,3 +16374,44 @@ test('265. Pick-N and buy-one-get-one bundles (「【選べる2コ】」「選�
     clearMemoryCacheForTests();
   }
 });
+
+test('266. A shop description\'s ingredient list ends at 「内容量」「保存方法」「使用期限」 written after a space with no colon, and a last item that runs into a size or a sentence keeps only its ingredient name (live 2026-12-03: a 楽天 card warned about 「無水エタノール、香料 内容量 30g(約1ヵ月分) 保存方法 常温で保存し」)', async () => {
+  const shop = await import('../src/lib/services/shop-ingredients');
+  const head = 'ナイアシンアミド*、水、グリセリン、BG、ジメチコン、セラミドNP、カルボマー、無水エタノール、香料';
+  const cut = (tail: string) => shop.cutIngredientBlock(`薬用 ラメラ美白リンクル クリーム 全成分 ${head}${tail}`);
+  // Step 1: 空白のあとの終わりの語（コロンなし）
+  assert.strictEqual(cut(' 内容量 30g(約1ヵ月分) 保存方法 常温で保存してください'), head);
+  assert.strictEqual(cut(' 使用期限 未開封で3年'), head);
+  assert.strictEqual(cut(' 消費期限 製造から3年'), head);
+  assert.strictEqual(cut(' 製造番号 A123'), head);
+  assert.strictEqual(cut(' ロット 2412'), head);
+  assert.strictEqual(cut(' 保管方法 冷暗所'), head);
+  assert.strictEqual(cut('\n【保存方法】直射日光を避けて'), head);
+  assert.strictEqual(cut(' 保存方法：常温'), head);
+  // 後ろに容量も文も無い終わりの語（Step 2 では外れない）
+  assert.strictEqual(cut(' 内容量 約1ヵ月分'), head);
+  assert.strictEqual(cut(' 保存方法 常温'), head);
+  // 「容量」だけは見出しの形のときだけ（ほかの語の一部にもなる）
+  assert.strictEqual(cut(' 大容量タイプ'), `${head} 大容量タイプ`);
+  // Step 2: 最後の項目が容量・文に続く（終わりの語の無い説明）。成分名だけ残す
+  assert.strictEqual(cut(' お届けは3日以内です'), head);
+  assert.strictEqual(cut(' 30g入り'), head);
+  // code-improver review：成分名が何語か・外す部分に成分名があれば、切らない（一覧ごと使わない。名前を壊さず、成分を見落とさない）
+  for (const tail of ['、PEG-40 水添ヒマシ油 お届けは3日以内です', '、香料 フェノキシエタノール お届けは3日以内です', '、香料 フェノキシエタノール 30g']) {
+    assert.strictEqual(cut(tail), `${head}${tail}`, tail);
+  }
+  assert.strictEqual(await shop.ingredientsFromCaption(`全成分：${head}、PEG-40 水添ヒマシ油 お届けは3日以内です`), null);
+  assert.strictEqual(cut('、香料 です フェノキシエタノール'), `${head}、香料 です フェノキシエタノール`, 'A known ingredient in the text to drop');
+  assert.strictEqual(cut('、香料 5L-ナントカ'), `${head}、香料 5L-ナントカ`, '「5L-」 is not a size');
+  assert.strictEqual(cut('、ヒアルロン酸配合 お届けは3日以内です'), `${head}、ヒアルロン酸配合 お届けは3日以内です`, 'A first word that is not an ingredient name');
+  // 空白の前が成分名らしくなければ、そのまま（後で項目ごと外れる）
+  assert.strictEqual(cut('、150ml お届けは3日以内です'), `${head}、150ml お届けは3日以内です`);
+  assert.strictEqual(shop.cutIngredientBlock(`全成分：${head.replace('香料', 'ラベンダー油')}`), head.replace('香料', 'ラベンダー油'), 'An ordinary last item is unchanged');
+  assert.strictEqual(shop.cutIngredientBlock(`全成分：${head.replace('香料', 'PEG-40 水添ヒマシ油')}`), head.replace('香料', 'PEG-40 水添ヒマシ油'), 'A name with a space and no size or sentence after it is kept');
+  // 成分の一覧として読める（項目の数・くっついた成分名の検査を通る）
+  const label = await shop.ingredientsFromCaption(`全成分：${head} 内容量 30g(約1ヵ月分) 保存方法 常温で保存し`);
+  assert.ok(label, 'The list is usable');
+  assert.strictEqual(label.ingredients.at(-1), '香料');
+  assert.ok(!label.ingredients.some((i) => /内容量|保存/.test(i)));
+});
+
