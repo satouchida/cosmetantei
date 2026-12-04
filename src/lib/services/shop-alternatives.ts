@@ -10,7 +10,17 @@ import { buildBrandIndex, IndexedBrand, textHasBrand } from './brand-suggest';
 import { findSavedByBarcode, lookupByBarcode } from './search-barcode-service';
 import { API_INTERVAL_MS, isRakutenApiConfigured, isYahooApiConfigured, rakutenItemSearch, ShopItem, yahooItemSearch } from './shop-apis';
 import { ingredientListKey, ingredientsFromCaption, janFromCaption, shopListingProduct } from './shop-ingredients';
-import { brandTagInListingName, listingVariant, LOOSE_NOISE, makerInListingName, notSingleItem, officialTagBrand, withoutListingNoise, withoutSearchTags } from '../search/listing-name';
+import {
+  brandTagInListingName,
+  isOldFormulaListing,
+  listingVariant,
+  LOOSE_NOISE,
+  makerInListingName,
+  notSingleItem,
+  officialTagBrand,
+  withoutListingNoise,
+  withoutSearchTags,
+} from '../search/listing-name';
 import { shopLink } from './shops';
 
 /**
@@ -184,13 +194,15 @@ export interface ShopAlternativeResult {
 }
 
 /**
- * お店の候補が外れた理由。otherKind: 別の種類・別の下位の種類 / notSingle: セット・まとめ売り・中古・試供品など / excluded: 勧めない製品 /
+ * お店の候補が外れた理由。otherKind: 別の種類・別の下位の種類 / notSingle: セット・まとめ売り・中古・試供品など /
+ * oldFormula: 前の処方の出品（「旧品」「旧処方」。docs/plans/old-formula-listings.md） / excluded: 勧めない製品 /
  * noList: 読める成分表示も保存済みの製品も無い / suspect・irritant・standard・unrated: 確認（alternativeGateReason）/
  * duplicate: 同じ製品がもう候補にある（一緒に出す保存済みの製品を含む）
  */
 export type ShopDropReason =
   | 'otherKind'
   | 'notSingle'
+  | 'oldFormula'
   | 'excluded'
   | 'noList'
   | 'suspect'
@@ -208,7 +220,7 @@ export type JanMissReason = (typeof JAN_MISS_REASONS)[number];
 
 /**
  * 数と決まった語だけ（商品名・ブランド・JAN コード・URL・お店の文は入れない）。どの候補も1つにだけ数えるので、いつも
- *   fetched.rakuten + fetched.yahoo = dropped の合計（9つの理由）+ shown + notShown + notChecked
+ *   fetched.rakuten + fetched.yahoo = dropped の合計（10の理由）+ shown + notShown + notChecked
  *   dropped.noList = noListByShop.rakuten + noListByShop.yahoo
  * になる（テスト 170 で確かめる）
  */
@@ -224,7 +236,7 @@ export interface ShopSearchCounts {
   checked: number;
   /**
    * 確かめなかった候補の数（必要な数がそろった後・無料の確かめの上限を超えた）。fetched は、確かめる前に落とした数（otherKind・notSingle・
-   * excluded）・checked・これの合計になる
+   * oldFormula・excluded）・checked・これの合計になる
    */
   notChecked: number;
   /**
@@ -269,7 +281,7 @@ export type YahooLinkMiss = (typeof YAHOO_LINK_MISSES)[number];
 function emptyCounts(): ShopSearchCounts {
   return {
     fetched: { rakuten: 0, yahoo: 0 },
-    dropped: { otherKind: 0, notSingle: 0, excluded: 0, noList: 0, suspect: 0, irritant: 0, standard: 0, unrated: 0, duplicate: 0 },
+    dropped: { otherKind: 0, notSingle: 0, oldFormula: 0, excluded: 0, noList: 0, suspect: 0, irritant: 0, standard: 0, unrated: 0, duplicate: 0 },
     noListByShop: { rakuten: 0, yahoo: 0 },
     checked: 0,
     notChecked: 0,
@@ -607,7 +619,7 @@ export function sameJanListing(yahooItem: ShopItem, listing: ShopItem, brands: I
 function listingMiss(yahooItem: ShopItem, listing: ShopItem, sheet: boolean, brands: IndexedBrand[]): Exclude<JanMissReason, 'noList'> | null {
   if (notSingleItem(listing.name, sheet)) return 'set';
   if (!sameJanListing(yahooItem, listing, brands)) return 'name';
-  if (variantMarks(listing.name) !== variantMarks(yahooItem.name)) return 'variant';
+  if (variantMarks(listing.name) !== variantMarks(yahooItem.name) || isOldFormulaListing(listing.name)) return 'variant';
   if (!listing.caption) return 'noCaption';
   return null;
 }
@@ -674,7 +686,7 @@ function yahooTwin(
       ? 'set'
       : !sameJanListing(y, shownListing, brands)
         ? 'name'
-        : variantMarks(y.name) !== variantMarks(shownListing.name)
+        : variantMarks(y.name) !== variantMarks(shownListing.name) || isOldFormulaListing(y.name)
           ? 'variant'
           : null;
     if (!miss) return { twin: y };
@@ -729,6 +741,11 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
       const jan = normalJan(item.janCode);
       if (notSingleItem(item.name, sheet)) {
         drop('notSingle', item);
+        continue;
+      }
+      // 前の処方の出品は勧めない（説明の成分表示がどちらの処方か分からず、もうすぐ売られなくなる）
+      if (isOldFormulaListing(item.name)) {
+        drop('oldFormula', item);
         continue;
       }
       // 別の種類（ジャンルが広い・名前が別の種類を言う）・別の下位の種類（クレンジングに洗顔料）と、勧めない製品

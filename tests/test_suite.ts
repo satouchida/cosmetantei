@@ -10334,7 +10334,7 @@ test('164. Alternatives log line: one [alternatives] line per search, counts and
       shop: {
         status: 'ok',
         fetched: { rakuten: 12, yahoo: 1 },
-        dropped: { otherKind: 1, notSingle: 1, excluded: 1, noList: 1, suspect: 1, irritant: 1, standard: 0, unrated: 1, duplicate: 1 },
+        dropped: { otherKind: 1, notSingle: 1, oldFormula: 0, excluded: 1, noList: 1, suspect: 1, irritant: 1, standard: 0, unrated: 1, duplicate: 1 },
         // 成分表示の読めない「ムジログ」（楽天）。説明の無い Yahoo! の「ミズログ」は、無料の確かめの後に回すので見ない
         noListByShop: { rakuten: 1, yahoo: 0 },
         // 3件そろった後の「アマリログ」と「ミズログ」は確かめない
@@ -10456,8 +10456,8 @@ test('165. Alternatives evaluation script: 24 fixed cases and 6 sub-kind cases w
     // noList の後に、お店ごとの内訳（Yahoo! の JAN コードの商品は、有料の調べものをしないので成分表示なし）
     // paid の前に、Yahoo! の JAN コードで楽天を探した数（楽天の説明に JAN コードが無いので、呼んだが見つからない）
     // janSameJan と janFound の間に、同じ JAN コードの出品を使わなかった理由（テスト 175。janNameLoose はテスト 176 で外した）
-    assert.strictEqual(tableLines[0], '| kind | subKind | avoid | terms | status | rakuten | yahoo | otherKind | notSingle | excluded | noList | noListRakuten | noListYahoo | suspect | irritant | standard | unrated | duplicate | checked | notChecked | notShown | janTried | janSameJan | janSet | janName | janVariant | janNoCaption | janNoList | janFound | paid | shown |');
-    assert.strictEqual(tableLines[5], '| toner | - | 香料 | 無香料 | ok | 2 | 1 | 0 | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |');
+    assert.strictEqual(tableLines[0], '| kind | subKind | avoid | terms | status | rakuten | yahoo | otherKind | notSingle | oldFormula | excluded | noList | noListRakuten | noListYahoo | suspect | irritant | standard | unrated | duplicate | checked | notChecked | notShown | janTried | janSameJan | janSet | janName | janVariant | janNoCaption | janNoList | janFound | paid | shown |');
+    assert.strictEqual(tableLines[5], '| toner | - | 香料 | 無香料 | ok | 2 | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |');
     assert.strictEqual(tableLines.length, 2 + 30 + 1);
     assert.match(tableLines.at(-1)!, /^\| all \|/);
     // 数と決まった語だけ（商品名・ブランド・コード・URL・キーは出さない）
@@ -11068,7 +11068,7 @@ function assertCountsAddUp(c: import('../src/lib/services/shop-alternatives').Sh
   const dropped = Object.values(c.dropped).reduce((a, b) => a + b, 0);
   assert.strictEqual(c.fetched.rakuten + c.fetched.yahoo, dropped + c.shown + c.notShown + c.notChecked, `${label}: ${JSON.stringify(c)}`);
   assert.strictEqual(c.dropped.noList, c.noListByShop.rakuten + c.noListByShop.yahoo, `${label}: noList split`);
-  assert.strictEqual(c.fetched.rakuten + c.fetched.yahoo - c.notChecked - c.dropped.otherKind - c.dropped.notSingle - c.dropped.excluded, c.checked, `${label}: checked`);
+  assert.strictEqual(c.fetched.rakuten + c.fetched.yahoo - c.notChecked - c.dropped.otherKind - c.dropped.notSingle - c.dropped.oldFormula - c.dropped.excluded, c.checked, `${label}: checked`);
 }
 
 /** 期待する janToRakuten（使わなかった理由 why は書いたものだけ、ほかは 0） */
@@ -16413,5 +16413,151 @@ test('266. A shop description\'s ingredient list ends at 「内容量」「保�
   assert.ok(label, 'The list is usable');
   assert.strictEqual(label.ingredients.at(-1), '香料');
   assert.ok(!label.ingredients.some((i) => /内容量|保存/.test(i)));
+});
+
+test('267. An old-formula listing (「旧品」「旧処方」「(旧)」「リニューアル前」) is labelled 「旧処方」 in prices, never the cheapest current price, and named apart in the reply; shop alternatives drop it (live 2026-12-04: 「★旧品1200円！…」 was the cheapest 50mL ダイブイン セラム); 「旧パッケージ」「パッケージ変更前」「旧品番」 are the current formula', async () => {
+  const { listingVariant, variantLabel, isOldFormulaListing } = await import('../src/lib/search/listing-name');
+  const { researchPrices, summarizePriceResult } = await import('../src/lib/services/price-service');
+  const { findAlternatives } = await import('../src/lib/services/alternatives-service');
+  const { resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const oldName = '★旧品1200円！12月4日～15日★【日本公式販売店】 Torriden トリデン ダイブイン セラム 50ml 送料無料 美容液 保湿';
+  // Step 1: 読み方
+  for (const name of [oldName, '処方変更前 トリデン ダイブイン セラム', '成分変更前 トリデン ダイブイン セラム', '【旧処方】トリデン ダイブイン セラム 50ml', 'トリデン ダイブイン セラム (旧) 50ml', 'トリデン ダイブイン セラム ［旧］', 'リニューアル前 トリデン ダイブイン セラム', 'トリデン ダイブイン セラム 旧製品']) {
+    assert.ok(isOldFormulaListing(name), name);
+  }
+  for (const name of [
+    '【日本公式販売店】 Torriden トリデン ダイブイン セラム 50ml', 'トリデン ダイブイン セラム 旧パッケージ', 'トリデン ダイブイン セラム パッケージ変更前',
+    'トリデン ダイブイン セラム 旧デザイン', 'トリデン ダイブイン セラム 旧品番:TR-123', 'トリデン ダイブイン セラム 新旧混在',
+    // code-improver review：容れ物の語が後ろ・空白をはさむ、価格・仕様・規格の変更前、新旧品
+    'トリデン ダイブイン セラム リニューアル前パッケージ', 'トリデン ダイブイン セラム パッケージ 変更前', 'トリデン ダイブイン セラム 変更前ボトル',
+    'トリデン ダイブイン セラム 価格変更前', 'トリデン ダイブイン セラム 仕様変更前', 'トリデン ダイブイン セラム 規格変更前', 'トリデン ダイブイン セラム 新旧品 入れ替わり',
+  ]) {
+    assert.ok(!isOldFormulaListing(name), name);
+  }
+  assert.strictEqual(variantLabel(listingVariant(oldName)), '旧処方 50mL');
+  assert.strictEqual(variantLabel(listingVariant('【旧処方】トリデン セラム 詰替用 40ml')), '旧処方 詰替用 40mL');
+  assert.strictEqual(variantLabel(listingVariant('トリデン セラム 50ml')), '本体 50mL');
+  assert.strictEqual(variantLabel(listingVariant('トリデン セラム 詰替用')), '詰替用');
+  assert.strictEqual(variantLabel(listingVariant('【旧品】トリデン セラム 40ml / 50ml 選択')), '旧処方（容量を選ぶ商品）');
+
+  // Step 2: 価格。前の処方の組は今の処方の後、最も安い価格に入れず、別に書く
+  const item = (itemName: string, itemPrice: number, path: string) => ({
+    itemName, itemPrice, itemUrl: `https://item.rakuten.co.jp/torriden/${path}/`, shopName: 'トリデン公式', taxFlag: 0, availability: 1,
+  });
+  const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID'];
+  const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
+  const originalFetch = globalThis.fetch;
+  let rakutenItems: unknown[] = [];
+  let yahooHits: unknown[] = [];
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: rakutenItems });
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: yahooHits });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+  delete process.env.RAKUTEN_AFFILIATE_ID;
+  try {
+    rakutenItems = [
+      item(oldName, 1200, 'old50'),
+      item('【日本公式販売店】 Torriden トリデン ダイブイン セラム 50ml 送料無料', 1650, 'cur50'),
+      item('【日本公式販売店】Torriden トリデン ダイブイン セラム 80ml 大容量', 1925, 'cur80'),
+    ];
+    const prices = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(prices.offers.map((o) => [o.priceYen, o.variant && variantLabel(o.variant)]), [[1650, '本体 50mL'], [1925, '本体 80mL'], [1200, '旧処方 50mL']]);
+    const reply = summarizePriceResult(prices);
+    assert.match(reply, /最も安いのは、本体 50mLは楽天市場のトリデン公式の1,650円（税込）、本体 80mLは楽天市場のトリデン公式の1,925円（税込）です。/);
+    assert.match(reply, /前の処方の商品（旧処方）は、楽天市場のトリデン公式の1,200円（税込・50mL）です。成分が今の商品と違うことがあります。/);
+    // 今の処方の組が1つだけでも、旧処方の組があれば種類を書く。最も安いのは今の処方
+    clearMemoryCacheForTests();
+    rakutenItems = [item(oldName, 1200, 'old50'), item('【日本公式販売店】 Torriden トリデン ダイブイン セラム 50ml 送料無料', 1650, 'cur50')];
+    const one = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(one.offers.map((o) => o.variant && variantLabel(o.variant)), ['本体 50mL', '旧処方 50mL']);
+    assert.match(summarizePriceResult(one), /が最も安く、1,650円（税込・本体 50mL）です。前の処方の商品（旧処方）は/);
+    // 種類の数の上限（3）では、今の処方の容量が先。出品の多い旧処方の組が、今の処方の容量を押し出さない
+    clearMemoryCacheForTests();
+    rakutenItems = [
+      item(oldName, 1100, 'old50a'), item(`${oldName} 公式`, 1150, 'old50b'), item(`${oldName} 正規`, 1200, 'old50c'),
+      item('Torriden トリデン ダイブイン セラム 30ml', 1000, 'cur30'),
+      item('【日本公式販売店】 Torriden トリデン ダイブイン セラム 50ml 送料無料', 1650, 'cur50'),
+      item('【日本公式販売店】Torriden トリデン ダイブイン セラム 80ml 大容量', 1925, 'cur80'),
+    ];
+    const crowded = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(crowded.offers.map((o) => o.variant && variantLabel(o.variant)), ['本体 30mL', '本体 50mL', '本体 80mL']);
+    // 枠（6件）は今の処方の出品が先。前の処方の出品は残りの枠だけ（今の処方の2つの容量に3件ずつ：楽天2件・Yahoo! 1件）
+    clearMemoryCacheForTests();
+    const yItem = (name: string, price: number, path: string) => ({
+      name, price, url: `https://store.shopping.yahoo.co.jp/ystore/${path}.html`, inStock: true, condition: 'new', seller: { name: 'Yストア' }, priceLabel: { taxable: true },
+    });
+    rakutenItems = [
+      item(oldName, 1100, 'old50'),
+      ...[50, 80].flatMap((ml) => [item(`Torriden トリデン ダイブイン セラム ${ml}ml`, 1000 + ml * 10, `a${ml}`), item(`トリデン ダイブイン セラム ${ml}ml 正規品`, 1005 + ml * 10, `b${ml}`)]),
+    ];
+    yahooHits = [yItem('トリデン ダイブイン セラム 50ml', 1600, 'y50'), yItem('トリデン ダイブイン セラム 80ml', 1900, 'y80')];
+    const full = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    yahooHits = [];
+    assert.strictEqual(full.offers.length, 6);
+    assert.ok(full.offers.every((o) => !o.variant?.oldFormula), JSON.stringify(full.offers.map((o) => o.productName)));
+    // 容量は前の処方と今の処方で別に見る：容量の無い前の処方の出品に、今の処方の容量を当てない
+    clearMemoryCacheForTests();
+    rakutenItems = [item('★旧品★ Torriden トリデン ダイブイン セラム', 1200, 'old'), item('Torriden トリデン ダイブイン セラム 50ml', 1650, 'cur50')];
+    const unsized = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(unsized.offers.map((o) => o.variant && variantLabel(o.variant)), ['本体 50mL', '旧処方']);
+    // 旧処方だけ：今の処方の価格は無かったと書く。旧処方の詰替用は「詰替用」と書く。いちばん安い旧処方を書く
+    clearMemoryCacheForTests();
+    rakutenItems = [item('【旧処方】トリデン ダイブイン セラム 詰替用 40ml', 1000, 'old-refill'), item(oldName, 1200, 'old50')];
+    const onlyOld = summarizePriceResult(await researchPrices('トリデン ダイブイン セラム', 'serum'));
+    assert.match(onlyOld, /2件確認しました.*今の処方の商品の価格は確認できませんでした。前の処方の商品（旧処方）は、楽天市場のトリデン公式の1,000円（税込・詰替用 40mL）/s);
+    assert.doesNotMatch(onlyOld, /最も安/);
+    clearMemoryCacheForTests();
+    rakutenItems = [item('【旧処方】トリデン ダイブイン セラム 詰替用 40ml', 1300, 'old-refill')];
+    assert.match(summarizePriceResult(await researchPrices('トリデン ダイブイン セラム', 'serum')), /1,300円（税込・詰替用 40mL）/);
+
+    // ブランドの商品の一覧にも、前の処方の出品は出さない
+    clearMemoryCacheForTests();
+    const { brandLineup } = await import('../src/lib/services/shop-lineup');
+    const { buildBrandIndex, findBrand } = await import('../src/lib/services/brand-suggest');
+    rakutenItems = [
+      { itemName: '【旧品】キュレル 潤浸保湿 乳液 120ml', itemCode: 'kao:o1', itemUrl: 'https://item.rakuten.co.jp/kao/o1/', availability: 1, itemPrice: 1500, taxFlag: 0 },
+      { itemName: 'キュレル 潤浸保湿 化粧水 150ml', itemCode: 'kao:o2', itemUrl: 'https://item.rakuten.co.jp/kao/o2/', availability: 1, itemPrice: 1980, taxFlag: 0 },
+    ];
+    const lineup = await brandLineup(findBrand('キュレル', buildBrandIndex([]))!);
+    const lineupNames = lineup.products.map((p) => p.name).join(' / ');
+    assert.match(lineupNames, /化粧水/);
+    assert.doesNotMatch(lineupNames, /乳液/);
+    // Step 3: お店の代わりの商品。前の処方の出品は出さない
+    clearMemoryCacheForTests();
+    const caption = (list: string) => `やさしい化粧水です。<br>【全成分】<br>${list}<br>【使用方法】適量を手に取り…`;
+    const clean = '水、BG、グリセリン、ベタイン、スクワラン、ペンチレングリコール、セラミドNP、ヒアルロン酸Na、フェノキシエタノール';
+    rakutenItems = [
+      { itemName: '【旧品】キュウログ 化粧水', itemCode: 'of:1', itemUrl: 'https://item.rakuten.co.jp/of/1/', availability: 1, itemPrice: 900, taxFlag: 0, itemCaption: caption(clean) },
+      { itemName: 'シンログ 化粧水', itemCode: 'of:2', itemUrl: 'https://item.rakuten.co.jp/of/2/', availability: 1, itemPrice: 1500, taxFlag: 0, itemCaption: caption(clean) },
+    ];
+    const originalLog = console.log;
+    const logs: string[] = [];
+    console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+    try {
+      resetSpendCap();
+      const result = await findAlternatives({ avoid: [{ nameJa: '香料' }], known: [findMatchingKnownIngredient('香料')!], category: 'toner', excludeIds: COSMETICS_DATABASE.map((p) => p.id), excludeProducts: [] });
+      const ids = result.products.map((p) => p.id);
+      assert.ok(ids.includes('shoptext_rakuten_of:2'), JSON.stringify(ids));
+      assert.ok(!ids.includes('shoptext_rakuten_of:1'), JSON.stringify(ids));
+      const line = logs.find((l) => l.startsWith('[alternatives] '));
+      const shopCounts = JSON.parse(line!.slice('[alternatives] '.length)).shop;
+      assert.strictEqual(shopCounts.dropped.oldFormula, 1);
+      assertCountsAddUp(shopCounts, 'old formula');
+    } finally {
+      console.log = originalLog;
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    clearMemoryCacheForTests();
+  }
 });
 

@@ -69,8 +69,10 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
                     <span className="ml-1 text-xs font-normal text-ink-muted">
                       {offer.taxIncluded === true ? '税込' : offer.taxIncluded === false ? '税抜' : '税表示なし'}
                     </span>
-                    {/* 本体・詰替用と容量（成分が同じなので同じ製品の価格として並べる） */}
-                    {offer.variant && <span className={`ml-1.5 align-middle font-normal ${badge('neutral')}`}>{variantLabel(offer.variant)}</span>}
+                    {/* 本体・詰替用と容量（成分が同じなので同じ製品の価格として並べる）。前の処方は成分が違うことがあるので注意の色 */}
+                    {offer.variant && (
+                      <span className={`ml-1.5 align-middle font-normal ${badge(offer.variant.oldFormula ? 'caution' : 'neutral')}`}>{variantLabel(offer.variant)}</span>
+                    )}
                   </div>
                   <div className="text-xs text-ink truncate">{offer.productName}</div>
                   <div className="text-xs text-ink-muted truncate">

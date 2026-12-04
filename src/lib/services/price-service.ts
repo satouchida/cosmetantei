@@ -247,10 +247,12 @@ type Candidate = PriceOffer & { credit?: PriceApiCredit; variant: ListingVariant
  */
 function pickByVariant(offers: Candidate[]): (PriceOffer & { credit?: PriceApiCredit })[] {
   // 容量の書かれていない出品は、同じ本体・詰替用で容量が1つだけなら、その容量とみなす
-  const sizes = (refill: boolean) => new Set(offers.flatMap((o) => (o.variant.refill === refill && o.variant.size ? [o.variant.size] : [])));
+  // 前の処方と今の処方の容量は別に見る（前の処方の出品に、今の処方の容量を当てない）
+  const sizes = (refill: boolean, oldFormula: boolean) =>
+    new Set(offers.flatMap((o) => (o.variant.refill === refill && !!o.variant.oldFormula === oldFormula && o.variant.size ? [o.variant.size] : [])));
   const groups = new Map<string, Candidate[]>();
   for (const offer of offers) {
-    const known = sizes(offer.variant.refill);
+    const known = sizes(offer.variant.refill, !!offer.variant.oldFormula);
     // 容量を選ぶ出品（容量が2つ以上書かれている）は、どの容量の価格か分からないので、ほかの容量の組に入れない
     const variant = offer.variant.size || offer.variant.choice || known.size !== 1 ? offer.variant : { ...offer.variant, size: [...known][0] };
     const key = variantLabel(variant);
@@ -259,33 +261,42 @@ function pickByVariant(offers: Candidate[]): (PriceOffer & { credit?: PriceApiCr
   // 出品の多い種類から MAX_VARIANTS まで。ただし本体と詰替用は、あれば1つずつ必ず残す（詰替用の容量違いだけで埋めない）
   const bySize = [...groups.values()].sort((a, b) => b.length - a.length);
   const keep = new Set<Candidate[]>();
+  // 前の処方の組（「旧処方 50mL」）は、今の処方の組の後。必ず残す枠にも使わない（docs/plans/old-formula-listings.md）
+  const old = (g: Candidate[]) => Number(!!g[0].variant.oldFormula);
   for (const refill of [false, true]) {
-    const largest = bySize.find((g) => g[0].variant.refill === refill);
+    const largest = bySize.find((g) => g[0].variant.refill === refill && !old(g));
     if (largest) keep.add(largest);
   }
-  for (const g of bySize) if (keep.size < MAX_VARIANTS) keep.add(g);
+  for (const g of [...bySize].sort((a, b) => old(a) - old(b))) if (keep.size < MAX_VARIANTS) keep.add(g);
   const chosen = bySize
     .filter((g) => keep.has(g))
-    .sort((a, b) => Number(a[0].variant.refill) - Number(b[0].variant.refill) || comparablePrice(a[0]) - comparablePrice(b[0]));
+    .sort((a, b) => old(a) - old(b) || Number(a[0].variant.refill) - Number(b[0].variant.refill) || comparablePrice(a[0]) - comparablePrice(b[0]));
 
   const picked = chosen.map((): Candidate[] => []);
   const next = chosen.map(() => 0);
   let total = 0;
-  for (let progress = true; progress && total < MAX_OFFERS; ) {
-    progress = false;
-    for (let g = 0; g < chosen.length && total < MAX_OFFERS; g++) {
-      while (next[g] < chosen[g].length) {
-        const offer = chosen[g][next[g]++];
-        if (picked[g].filter((p) => p.marketplace === offer.marketplace).length >= MAX_OFFERS_PER_MARKETPLACE) continue;
-        picked[g].push(offer);
-        total++;
-        progress = true;
-        break;
+  // 組を順に1件ずつ取る。前の処方の組は、今の処方の組が取り終わった後の残りの枠だけ
+  const fill = (groups: number[]) => {
+    for (let progress = true; progress && total < MAX_OFFERS; ) {
+      progress = false;
+      for (const g of groups) {
+        if (total >= MAX_OFFERS) break;
+        while (next[g] < chosen[g].length) {
+          const offer = chosen[g][next[g]++];
+          if (picked[g].filter((p) => p.marketplace === offer.marketplace).length >= MAX_OFFERS_PER_MARKETPLACE) continue;
+          picked[g].push(offer);
+          total++;
+          progress = true;
+          break;
+        }
       }
     }
-  }
+  };
+  const indexes = chosen.map((_, i) => i);
+  fill(indexes.filter((i) => !old(chosen[i])));
+  fill(indexes.filter((i) => old(chosen[i])));
   // 本体だけで容量も1つなら、種類は書かない（「本体」とだけ出しても分からない）。詰替用だけなら書く
-  const labelled = chosen.length > 1 || chosen.some((g) => g[0].variant.refill);
+  const labelled = chosen.length > 1 || chosen.some((g) => g[0].variant.refill || g[0].variant.oldFormula);
   return picked.flat().map((o) => (labelled ? o : { ...o, variant: undefined }));
 }
 
@@ -297,11 +308,14 @@ function sellerLabel(offer: PriceOffer): string {
 /** 価格の返答（定型文。Gemini は使わない） */
 export function summarizePriceResult(result: PriceResult): string {
   const q = result.productQuery;
-  const [cheapest] = result.offers;
-  if (!cheapest && result.status === 'unavailable') {
+  // 前の処方の出品は、最も安い価格に入れず、別に書く（成分が今の製品と違うことがある。docs/plans/old-formula-listings.md）
+  const current = result.offers.filter((o) => !o.variant?.oldFormula);
+  const oldOffer = result.offers.filter((o) => o.variant?.oldFormula).sort((a, b) => a.priceYen - b.priceYen)[0];
+  const [cheapest] = current;
+  if (!result.offers.length && result.status === 'unavailable') {
     return `ただいま「${q}」の販売価格を確認できませんでした。時間をおいてもう一度お試しください。`;
   }
-  if (!cheapest) {
+  if (!result.offers.length) {
     return `「${q}」の販売価格は、${PRICE_SHOPS.map((id) => SHOPS[id].label).join('・')}で確認できませんでした。Amazon の検索結果へのリンクを表示しています。`;
   }
   const time = new Date(result.checkedAt).toLocaleString('ja-JP', {
@@ -313,18 +327,23 @@ export function summarizePriceResult(result: PriceResult): string {
   });
   const found = `「${q}」の販売価格を${result.offers.length}件確認しました（${time}時点）。`;
   const note = '容量や送料はお店によって違います。価格や在庫は変わることがあるため、購入前に販売ページでご確認ください。';
+  const oldKind = [oldOffer?.variant?.refill ? '詰替用' : '', oldOffer?.variant?.size].filter(Boolean).join(' ');
+  const oldNote = oldOffer
+    ? `前の処方の商品（旧処方）は、${sellerLabel(oldOffer)}の${yenText(oldOffer, oldKind || undefined)}です。成分が今の商品と違うことがあります。`
+    : '';
+  if (!cheapest) return [`${found}今の処方の商品の価格は確認できませんでした。${oldNote}`, note].join('\n\n');
   // 本体・詰替用などの種類ごとに、いちばん安い出品（offers は種類ごとに安い順）
   const cheapestPerVariant = new Map<string, PriceOffer>();
-  for (const offer of result.offers) {
+  for (const offer of current) {
     const label = offer.variant ? variantLabel(offer.variant) : '';
     if (!cheapestPerVariant.has(label)) cheapestPerVariant.set(label, offer);
   }
   if (cheapestPerVariant.size > 1) {
     const each = [...cheapestPerVariant].map(([label, offer]) => `${label}は${sellerLabel(offer)}の${yenText(offer)}`);
-    return [`${found}今回確認できた中で最も安いのは、${each.join('、')}です。`, note].join('\n\n');
+    return [`${found}今回確認できた中で最も安いのは、${each.join('、')}です。${oldNote}`, note].join('\n\n');
   }
   const label = cheapest.variant ? variantLabel(cheapest.variant) : undefined;
-  return [`${found}今回確認できた中では、${sellerLabel(cheapest)}の「${cheapest.productName}」が最も安く、${yenText(cheapest, label)}です。`, note].join('\n\n');
+  return [`${found}今回確認できた中では、${sellerLabel(cheapest)}の「${cheapest.productName}」が最も安く、${yenText(cheapest, label)}です。${oldNote}`, note].join('\n\n');
 }
 
 /** 「770円（税込）」「638円（税込・詰替用 150mL）」 */

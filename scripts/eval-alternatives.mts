@@ -22,7 +22,7 @@ export const SUSPECTS = ['香料', 'エタノール', 'フェノキシエタノ�
 const DEFAULT_LIMIT = 3;
 /** お店の API は同じアプリで1秒に1回まで（shop-apis.ts の API_INTERVAL_MS と同じ間隔） */
 const CASE_INTERVAL_MS = 1_100;
-const DROP_COLUMNS = ['otherKind', 'notSingle', 'excluded', 'noList', 'suspect', 'irritant', 'standard', 'unrated', 'duplicate'] as const;
+const DROP_COLUMNS = ['otherKind', 'notSingle', 'oldFormula', 'excluded', 'noList', 'suspect', 'irritant', 'standard', 'unrated', 'duplicate'] as const;
 /** 同じ JAN コードの楽天の出品を使わなかった理由の列（shop-alternatives.ts の JAN_MISS_REASONS と同じ順） */
 const JAN_WHY_COLUMNS = [
   ['janSet', 'set'],

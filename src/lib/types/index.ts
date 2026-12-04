@@ -260,6 +260,8 @@ export interface ListingVariant {
   size?: string;
   /** 商品名に容量が2つ以上ある（「40ml / 50ml / 70ml 選択」）。どの容量の価格か分からない（docs/plans/price-sibling-products.md） */
   choice?: boolean;
+  /** 前の処方の出品（「旧品」「旧処方」）。成分が今の製品と違うことがあるので、最も安い価格に入れない（docs/plans/old-formula-listings.md） */
+  oldFormula?: boolean;
 }
 
 /** 価格の取得に使った API（API の利用規約で、表示にクレジットが必要） */

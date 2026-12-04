@@ -319,6 +319,21 @@ export function officialTagBrand(name: string): string {
 export const NOT_SINGLE_ITEM =
   /\d+\s*(?:個|コ|本|点|箱|袋|パック)\s*(?:セット|組|パック)|[x×]\s*\d+\s*(?:個|コ(?!ー)|本|点|箱|袋|セット)|まとめ買い|まとめ売り|セット品|福袋|中古|訳あり|サンプル|試供品|ふるさと納税|返礼品|本体\s*[+&と]\s*(?:詰|つめ|付け?替|つけかえ|レフィル|リフィル)|(?:詰め?替え?用?|つめかえ用?|レフィル|リフィル)\s*[+&]\s*本体|(?:詰め?替え?用?|つめかえ用?|レフィル|リフィル)\s*(?:\d+(?:\.\d+)?\s*(?:ml|g)\s*)?(?:セット|付き|つき|付(?![一-龠]))|選べる[^\s【】《》()（）]{0,15}?\d+\s*種|(?:選べる|よりどり|選り取り|お好きな)\s*\d+\s*(?:コ(?!ー)|個|点|品|つ)(?!\s*(?:以上\s*)?(?:で|から|購入|お買い上げ))|\d+\s*(?:コ(?!ー)|個|点|品|つ)\s*選べる|(?<![\d.])[1-9]\s*\+\s*[1-9](?![\d.%])|(?:ml|g)\s*\+\s*[^\d\s+][^+]{0,30}?\d+\s*(?:ml|g)/i;
 
+/**
+ * 前の処方の出品（「★旧品1200円！…」「【旧処方】」「(旧)」「リニューアル前」）。成分が今の製品と違うことがある
+ * （docs/plans/old-formula-listings.md）。容れ物だけの違い（「旧パッケージ」「パッケージ変更前」「リニューアル前パッケージ」「旧デザイン」）・
+ * 価格・仕様・規格の変更前・「旧品番」（前の品番の案内）・「新旧品」は当たらない
+ */
+const PACKAGE_WORD = 'パッケージ|デザイン|ラベル|容器|ボトル|外箱|箱';
+const OLD_FORMULA_LISTING = new RegExp(
+  `(?<!新)旧品(?!番)|旧処方|旧製品|(?<!(?:${PACKAGE_WORD})\\s*|価格|仕様|規格)(?:リニューアル前|変更前)(?!\\s*(?:${PACKAGE_WORD}))|[【(\\[]\\s*旧\\s*[】)\\]]`
+);
+
+/** 前の処方の出品か（名前は NFKC にしてから見る） */
+export function isOldFormulaListing(name: string): boolean {
+  return OLD_FORMULA_LISTING.test(name.normalize('NFKC'));
+}
+
 /** 詰替用の商品名（「詰替用」「詰め替え」「つめかえ用」「付け替え」「レフィル」） */
 const REFILL_WORD = /詰め?替え?|詰めかえ|つめ替え|つめかえ|付け?替え?|つけ替え|つけかえ|レフィル|リフィル|refill/i;
 /** 本体の商品名で詰替用に触れる言い方（「詰替用は別売り」「詰め替え可能」「詰替対応」）。詰替用そのものではない */
@@ -346,13 +361,19 @@ export function listingVariant(name: string): ListingVariant {
     ...(sizes.size === 1 && { size: [...sizes][0] }),
     // 容量を並べて選ばせる出品（「40ml / 50ml / 70ml 選択」）。「180ml 詰替150ml」のような本体と詰替用の書き添えは違う
     ...(sizes.size > 1 && SIZE_CHOICE.test(n) && { choice: true }),
+    ...(OLD_FORMULA_LISTING.test(n) && { oldFormula: true }),
   };
 }
 
 /** 種類の表示（「本体 180mL」「詰替用 150mL」「詰替用」） */
 export function variantLabel(variant: ListingVariant): string {
-  if (variant.choice) return variant.refill ? '詰替用（容量を選ぶ商品）' : '容量を選ぶ商品';
-  return [variant.refill ? '詰替用' : '本体', variant.size].filter(Boolean).join(' ');
+  // 前の処方は「旧処方」と書く（「本体」は書かない：「旧処方 50mL」「旧処方 詰替用」）
+  const old = variant.oldFormula ? '旧処方' : '';
+  if (variant.choice) {
+    const kind = [old, variant.refill ? '詰替用' : ''].filter(Boolean).join(' ');
+    return kind ? `${kind}（容量を選ぶ商品）` : '容量を選ぶ商品';
+  }
+  return [old || (variant.refill ? '' : '本体'), variant.refill ? '詰替用' : '', variant.size].filter(Boolean).join(' ');
 }
 
 /**
