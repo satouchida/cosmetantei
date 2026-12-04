@@ -395,11 +395,18 @@ const EDGE_SEPARATOR = /^[\s/|・]+|[\s/|・]+$/g;
  * 容量は名前に1つだけ書かれているときに書く（listingVariant）ので、外すのも同じ容量。容量が無ければ、そのまま。
  * 何も残らなければ元の名前
  */
+/** 容量の書き方（「1,000ml」「約12g」）を、価格の横の形（「1000mL」「12g」）にする */
+function sizeLabel(text: string): string | undefined {
+  const m = /(\d+(?:\.\d+)?)\s*(ml|g|l)/i.exec(text.replace(/,(?=\d{3})/g, ''));
+  return m ? `${Number(m[1])}${({ ml: 'mL', g: 'g', l: 'L' } as const)[m[2].toLowerCase() as 'ml' | 'g' | 'l']}` : undefined;
+}
+
 export function withoutShownSize(name: string, variant: ListingVariant | undefined): string {
   if (!variant?.size) return name;
+  // 価格の横に書く容量だけ外す（「セラム 50ml おまけ 10ml」の「10ml」は残す）
   const s = name
     .normalize('NFKC')
-    .replace(SHOWN_SIZE, ' ')
+    .replace(SHOWN_SIZE, (m) => (sizeLabel(m) === variant.size ? ' ' : m))
     .replace(EMPTY_BRACKETS, ' ')
     .replace(/\s+/g, ' ')
     .replace(DOUBLED_SEPARATOR, '$1')
@@ -457,7 +464,7 @@ export function notSingleItem(name: string, sheet: boolean): boolean {
  * （本体・詰替用と容量は価格の横に書く）
  */
 const DISPLAY_NOISE = withSaleQuote(
-  /\[[^\]]*(?:出荷|発送|営業日|送料|クーポン|ポイント|\d\s*倍|\d\s*(?:%|円)?\s*off(?![a-z])|(?<![a-z])sale(?![a-z])|セール|即納|メール便|ネコポス|ゆうパケット)[^\]]*\]|\(\s*(?:国内)?正規品\s*\)|\([^)]*(?:メール便|ネコポス|ゆうパケット|送料|出荷|発送)[^)]*\)|【[^】]*】|＜[^＞]*＞|<[^>]*>|[\\＼][^\\＼/／]{1,20}[/／]|★|☆|送料無料|公式(?:ショップ|ストア)?|正規品|あす楽|期間限定|(?:ポイント|(?<![a-z])P)\s*\d+\s*倍|\d+\s*%\s*OFF|\(\s*(?:JAN(?:コード)?\s*:?\s*\d{8,14}|\d{13})\s*\)/
+  /[★☆](?=\S)[^★☆]{1,40}(?<=\S)[★☆](?=\s|$|【|\[)|\[[^\]]*(?:出荷|発送|営業日|送料|クーポン|ポイント|\d\s*倍|\d\s*(?:%|円)?\s*off(?![a-z])|(?<![a-z])sale(?![a-z])|セール|即納|メール便|ネコポス|ゆうパケット)[^\]]*\]|\(\s*(?:国内)?正規品\s*\)|\([^)]*(?:メール便|ネコポス|ゆうパケット|送料|出荷|発送)[^)]*\)|【[^】]*】|＜[^＞]*＞|<[^>]*>|[\\＼][^\\＼/／]{1,20}[/／]|★|☆|送料無料|公式(?:ショップ|ストア)?|正規品|あす楽|期間限定|(?:ポイント|(?<![a-z])P)\s*\d+\s*倍|\d+\s*%\s*OFF|\(\s*(?:JAN(?:コード)?\s*:?\s*\d{8,14}|\d{13})\s*\)/
 );
 /** 1語の「本体」（ほかの飾りを外した後に見る。「本体【公式】」でも外す） */
 const DISPLAY_BODY_WORD = /(?<=^|[\s/／|｜])本体(?=[\s/／|｜]|$)/g;
@@ -496,10 +503,22 @@ function withoutTagBrackets(name: string): string {
   });
 }
 
+/**
+ * 名前の最後の、空白の無い「/」でつないだ数字の無い6語以上（検索用の語の列）。「化粧水/乳液/美容液/パック」のような製品の種類の
+ * 並び（4〜5語）は残す
+ */
+const SLASH_KEYWORD_TAIL = /\s+[^\s\d/／]+(?:[/／][^\s\d/／]+){5,}$/;
+/** 検索用の語の列を外した後に残す、名前の語の数 */
+const MIN_WORDS_BEFORE_SLASH_TAIL = 2;
+
 export function displayListingName(name: string, brand = ''): string {
   const clean = (t: string, noise: RegExp) => t.replace(noise, ' ').replace(/\s+/g, ' ').trim();
   // 検索用の語（「崩れにくい 30代 …」）より後ろも出さない（withoutSearchTags）
   let s = withoutSearchTags(tidySeparators(clean(clean(withoutTagBrackets(name.normalize('NFKC')), DISPLAY_NOISE), DISPLAY_BODY_WORD)));
+  // 最後の「/」でつないだ検索用の語の列（「… セラム 韓国コスメ/敏感肌/美容液/アンプル/スキンケア/基礎化粧品」）も出さない。
+  // 前に名前の語が2語以上残るときだけ
+  const slashTail = SLASH_KEYWORD_TAIL.exec(s);
+  if (slashTail && s.slice(0, slashTail.index).trim().split(' ').length >= MIN_WORDS_BEFORE_SLASH_TAIL) s = s.slice(0, slashTail.index).trim();
   // 「ちふれ・CHIFURE」のように書き方が複数あるブランドは、最初の書き方
   const b = brand.normalize('NFKC').split(/[・/／]/)[0].trim();
   // ブランド名の後に区切り（空白・／など）があるときだけ（「セザンヌ化粧品」の「セザンヌ」・型番「ABC-123」は外さない）。

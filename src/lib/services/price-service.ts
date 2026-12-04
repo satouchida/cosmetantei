@@ -5,7 +5,7 @@ import { rakutenOffers, ShopOfferCandidate, yahooOffers } from './shop-apis';
 import { ShopId, shopLink, shopOfUrl, SHOPS } from './shops';
 import { toProductSearchQuery } from './page-search';
 import { isPlainLabelText } from '../utils/safe-text';
-import { isKindWord, listingVariant, notSingleItem, variantLabel, withoutListingNoise } from '../search/listing-name';
+import { displayListingName, isKindWord, listingVariant, notSingleItem, variantLabel, withoutListingNoise, withoutShownSize } from '../search/listing-name';
 import { AlternativeCategory, kindsInText, withoutKindWords } from '../analyzer/product-category';
 import { escapeRegExp } from '../utils/regexp';
 import { COSMETICS_DATABASE } from '../data/cosmetics-db';
@@ -194,7 +194,8 @@ export async function researchPrices(productQuery: string, kind?: AlternativeCat
   const own = marks.length > 0 ? offers.filter((o) => !marks.some((w) => compact(o.productName).includes(w))) : offers;
   own.sort((a, b) => comparablePrice(a) - comparablePrice(b));
   for (const { credit, ...offer } of pickByVariant(own)) {
-    result.offers.push(offer);
+    // 出す名前は飾り・検索用の語を外した形（docs/plans/price-row-names.md）。照合・兄弟の製品の確かめは、元の名前で済ませた
+    result.offers.push({ ...offer, productName: shownOfferName(offer.productName, offer.variant) });
     if (credit && !result.credits.includes(credit)) result.credits.push(credit);
   }
   if (result.offers.length === 0 && someFailed) result.status = 'unavailable';
@@ -298,6 +299,14 @@ function pickByVariant(offers: Candidate[]): (PriceOffer & { credit?: PriceApiCr
   // 本体だけで容量も1つなら、種類は書かない（「本体」とだけ出しても分からない）。詰替用だけなら書く
   const labelled = chosen.length > 1 || chosen.some((g) => g[0].variant.refill || g[0].variant.oldFormula);
   return picked.flat().map((o) => (labelled ? o : { ...o, variant: undefined }));
+}
+
+/**
+ * 価格の行に出す商品名：お店のカードと同じ飾り・検索用の語を外し（displayListingName）、価格の横に書く容量は名前から外す
+ * （withoutShownSize。種類を書かない行は容量を名前に残す）。何も残らなければ元の名前
+ */
+function shownOfferName(name: string, variant: ListingVariant | undefined): string {
+  return withoutShownSize(displayListingName(name), variant) || name;
 }
 
 /** 「楽天市場の〇〇ストア」。店の名前がモールの名前と同じなら1回だけ */

@@ -16561,3 +16561,70 @@ test('267. An old-formula listing (「旧品」「旧処方」「(旧)」「リ�
   }
 });
 
+test('268. Price rows show cleaned product names (banners 「★…★」, 【】, keyword tails and slash keyword lists dropped; the size shown in the label column isn\'t repeated), while matching, sets and siblings still read the shop\'s name (live 2026-12-04: rows showed 「★最大30%OFF＆GIFT！12月4日～15日★【日本公式販売店】Torriden … 80ml 大容量 送料無料 美容液 保湿 …」)', async () => {
+  const { displayListingName } = await import('../src/lib/search/listing-name');
+  const { researchPrices, summarizePriceResult } = await import('../src/lib/services/price-service');
+  // お店のカードと同じ形
+  assert.strictEqual(displayListingName('★最大30%OFF＆GIFT！12月4日～15日★【日本公式販売店】Torriden トリデン ダイブイン セラム 80ml 大容量 送料無料 美容液 保湿 ヒアルロン酸 水分セラム 敏感肌'), 'Torriden トリデン ダイブイン セラム 80ml 大容量');
+  assert.strictEqual(displayListingName('☆新色☆ リップ ティント 01'), 'リップ ティント 01');
+  assert.strictEqual(displayListingName('【Torriden】トリデン ダイブイン セラム 50ml 韓国コスメ/敏感肌/美容液/アンプル/スキンケア/基礎化粧品【海外通販】'), 'トリデン ダイブイン セラム 50ml');
+  assert.strictEqual(displayListingName('トリデン セラム 50ml 敏感肌/乾燥肌'), 'トリデン セラム 50ml 敏感肌/乾燥肌', 'A short slash list (under 4 words) stays');
+  assert.strictEqual(displayListingName('トリデン セラム 40ml/50ml/70ml/100ml'), 'トリデン セラム 40ml/50ml/70ml/100ml', 'Sizes joined with 「/」 stay');
+  assert.strictEqual(displayListingName('トリデン セラム 50ml/敏感肌/美容液/アンプル'), 'トリデン セラム 50ml/敏感肌/美容液/アンプル', 'A run starting with the size stays');
+  // code-improver review：星の組を取り違えない（商品名を消さない）。製品の種類の並び（4〜5語）は残す。価格の横の容量だけ外す
+  assert.strictEqual(displayListingName('★送料無料 トリデン ダイブイン セラム 50ml ★新発売★ 美容液'), 'トリデン ダイブイン セラム 50ml 美容液');
+  assert.strictEqual(displayListingName('★送料無料 トリデン セラム ★ 美容液'), 'トリデン セラム 美容液', 'A space before the closing star');
+  assert.strictEqual(displayListingName('★ トリデン セラム★ 美容液'), 'トリデン セラム 美容液', 'A space after the opening star');
+  assert.strictEqual(displayListingName('★トリデン★ダイブイン セラム'), 'トリデン ダイブイン セラム', 'A word right after the closing star');
+  assert.strictEqual(displayListingName('オールインワン ジェル 化粧水/乳液/美容液/パック'), 'オールインワン ジェル 化粧水/乳液/美容液/パック');
+  assert.strictEqual(displayListingName('クレンジング 洗顔/メイク落とし/角栓/毛穴/くすみ'), 'クレンジング 洗顔/メイク落とし/角栓/毛穴/くすみ');
+  assert.strictEqual(displayListingName('セラム 韓国コスメ/敏感肌/美容液/アンプル/スキンケア/基礎化粧品'), 'セラム 韓国コスメ/敏感肌/美容液/アンプル/スキンケア/基礎化粧品', 'Only one word would be left');
+  const { withoutShownSize } = await import('../src/lib/search/listing-name');
+  assert.strictEqual(withoutShownSize('トリデン セラム 50ml おまけ 10ml', { refill: false, size: '50mL' }), 'トリデン セラム おまけ 10ml');
+  assert.strictEqual(withoutShownSize('キュレル 化粧水 1,000ml', { refill: false, size: '1000mL' }), 'キュレル 化粧水');
+
+  const item = (itemName: string, itemPrice: number, path: string) => ({
+    itemName, itemPrice, itemUrl: `https://item.rakuten.co.jp/torriden/${path}/`, shopName: 'トリデン公式', taxFlag: 0, availability: 1,
+  });
+  const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID'];
+  const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
+  const originalFetch = globalThis.fetch;
+  let rakutenItems: unknown[] = [];
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: rakutenItems });
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+  delete process.env.RAKUTEN_AFFILIATE_ID;
+  try {
+    rakutenItems = [
+      item('★最大30%OFF＆GIFT！12月4日～15日★【日本公式販売店】Torriden トリデン ダイブイン セラム 80ml 大容量 送料無料 美容液 保湿 ヒアルロン酸 水分セラム 敏感肌', 1925, 'cur80'),
+      item('【Torriden】トリデン ダイブイン セラム 50ml 韓国コスメ/敏感肌/美容液/アンプル/スキンケア/基礎化粧品【海外通販】', 1750, 'cur50'),
+      item('送料無料【トリデン】 ダイブインセラム 40ml / 50ml / 70ml 選択 スキンケア', 1949, 'choice'),
+    ];
+    const prices = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(prices.offers.map((o) => o.productName), [
+      'トリデン ダイブイン セラム',
+      'Torriden トリデン ダイブイン セラム 大容量',
+      'ダイブインセラム 40ml / 50ml / 70ml 選択 スキンケア',
+    ]);
+    // 種類（容量）を書かない行は、容量を名前に残す
+    clearMemoryCacheForTests();
+    rakutenItems = [item('★限定★【公式】Torriden トリデン ダイブイン セラム 50ml 送料無料 美容液', 1650, 'only50')];
+    const single = await researchPrices('トリデン ダイブイン セラム', 'serum');
+    assert.deepStrictEqual(single.offers.map((o) => [o.productName, o.variant]), [['Torriden トリデン ダイブイン セラム 50ml 美容液', undefined]]);
+    assert.match(summarizePriceResult(single), /の「Torriden トリデン ダイブイン セラム 50ml 美容液」が最も安く/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    clearMemoryCacheForTests();
+  }
+});
+
