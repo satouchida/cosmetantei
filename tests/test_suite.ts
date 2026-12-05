@@ -16747,3 +16747,81 @@ test('271. A product saved under another listed spelling of its brand is named b
     globalThis.fetch = originalFetch;
   }
 });
+
+test('272. Seeding: a paid lookup that failed (the page read returned a Gemini error) gets the 2-day mark, not the 14-day "not found" mark; a lookup that read pages and found no match keeps 14 days (Workers Logs 2026-12-06: ファンケル got 14 days after 400 FAILED_PRECONDITION)', async () => {
+  const { seedProduct } = await import('../src/lib/services/seeding');
+  const { withUsageRoute } = await import('../src/lib/server/usage');
+  const { searchKey } = await import('../src/lib/search/product-match');
+  const store = new Map<string, string>();
+  const ttls = new Map<string, number>();
+  const APP_CACHE = {
+    get: async (key: string, type?: string) => {
+      const v = store.get(key);
+      return v === undefined ? null : type === 'json' ? JSON.parse(v) : v;
+    },
+    put: async (key: string, value: string, opts?: { expirationTtl?: number }) => {
+      store.set(key, value);
+      if (opts?.expirationTtl) ttls.set(key, opts.expirationTtl);
+    },
+  };
+  const { AI } = fakeWebSearchAI(() => [{ url: 'https://brand.example.jp/products/seedfail-oil/' }]);
+  const now = Date.UTC(2026, 11, 6, 18);
+  const run = (q: string, when: number) => withCloudflareEnv({ AI, APP_CACHE }, () => withUsageRoute('seed', () => seedProduct(q, when))());
+  const originalFetch = globalThis.fetch;
+  setGatewayEnv();
+  try {
+    // ページの読み取りが Gemini のエラー（400 FAILED_PRECONDITION）
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).includes('generateContent')) {
+        return Response.json({ error: { code: 400, status: 'FAILED_PRECONDITION', message: 'precondition' } }, { status: 400 });
+      }
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    const failed = await run('シードフェイル マイルド オイル', now);
+    assert.deepStrictEqual(failed, { result: 'not_found', paid: true });
+    assert.strictEqual(ttls.get(`seed:miss:${searchKey('シードフェイル マイルド オイル')}`), 2 * 24 * 60 * 60, '2 days after a failed lookup');
+
+    // ページを読んで、合う製品が無かった：14日
+    const { fetchFn } = fakeGeminiPageReader(
+      [{ sourceUrl: 'https://brand.example.jp/products/seedfail-oil', brand: 'シードフェイル', name: 'べつの クリーム', category: 'cream', ingredients: ['水', 'BG'], ingredientsFoundOnPage: true }],
+      ['https://brand.example.jp/products/seedfail-oil/']
+    );
+    globalThis.fetch = fetchFn;
+    const failMarks = () => [...store.keys()].filter((k) => k.endsWith(':fail')).length;
+    const marksBefore = failMarks();
+    const nextDay = now + 24 * 3600_000;
+    const missed = await run('シードフェイル マイルド ミルク', nextDay);
+    assert.deepStrictEqual(missed, { result: 'not_found', paid: true });
+    assert.strictEqual(ttls.get(`seed:miss:${searchKey('シードフェイル マイルド ミルク')}`), 14 * 24 * 60 * 60, '14 days when pages were read and nothing matched');
+    assert.strictEqual(failMarks(), marksBefore, 'No failure mark for a genuine miss');
+
+    // code-improver review：ブランド判定で全ての候補が外れた（Clef の不調でもなる）ときも、一時的な失敗として2日
+    const rejecting = fakeWebSearchAI(() => [{ url: 'https://brand.example.jp/products/seedfail-oil/' }], { choice: 'not_brand', p: 0.95 });
+    const { fetchFn: reader } = fakeGeminiPageReader(
+      [{ sourceUrl: 'https://brand.example.jp/products/seedfail-oil', brand: 'シードリジェクト', name: 'シードリジェクト ローション', category: 'toner', ingredients: ['水', 'BG'], ingredientsFoundOnPage: true }],
+      ['https://brand.example.jp/products/seedfail-oil/']
+    );
+    globalThis.fetch = reader;
+    const day3 = now + 2 * 24 * 3600_000;
+    const rejected = await withCloudflareEnv({ AI: rejecting.AI, APP_CACHE }, () => withUsageRoute('seed', () => seedProduct('シードリジェクト ローション', day3))());
+    assert.deepStrictEqual(rejected, { result: 'not_found', paid: true });
+    assert.strictEqual(ttls.get(`seed:miss:${searchKey('シードリジェクト ローション')}`), 2 * 24 * 60 * 60);
+
+    // KV への失敗の印の書き込みに失敗しても（メモリの写しで）2日
+    const day4 = now + 3 * 24 * 3600_000;
+    const failingPut = { ...APP_CACHE, put: async (key: string, value: string, opts?: { expirationTtl?: number }) => {
+      if (key.endsWith(':fail')) throw new Error('kv write failed');
+      return APP_CACHE.put(key, value, opts);
+    } };
+    globalThis.fetch = (async (url: string) =>
+      String(url).includes('generateContent')
+        ? Response.json({ error: { code: 400, status: 'FAILED_PRECONDITION' } }, { status: 400 })
+        : new Response('offline in tests', { status: 503 })) as typeof fetch;
+    const lost = await withCloudflareEnv({ AI, APP_CACHE: failingPut }, () => withUsageRoute('seed', () => seedProduct('シードフェイル マイルド ジェル', day4))());
+    assert.deepStrictEqual(lost, { result: 'not_found', paid: true });
+    assert.strictEqual(ttls.get(`seed:miss:${searchKey('シードフェイル マイルド ジェル')}`), 2 * 24 * 60 * 60);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+  }
+});

@@ -263,6 +263,15 @@ export async function researchProducts(
 }
 
 /**
+ * この検索語の Web リサーチが、少し前に一時的な失敗（検索・Gemini のエラー等）で終わったか（失敗の印。RESEARCH_FAIL_TTL_SECONDS の間）。
+ * researchProducts は失敗でも空の結果を返すので、見つからなかったのと分けたいとき（毎日の自動の保存）に使う
+ */
+export async function researchFailedRecently(productQuery: string): Promise<boolean> {
+  // fresh にしない：同じ要求が書いたばかりの印（KV への書き込みに失敗しても、メモリの写しにはある）を読む
+  return (await cacheGetJSON<boolean>(`${await researchCacheKey(productQuery)}:fail`)) === true;
+}
+
+/**
  * この検索語の Web リサーチを、いまほかの要求がしているか（返答の後も続けている調べもの）。
  * 印は KV に置くので、ほかの場所の要求からは少し遅れて見えることがある（そのときは今までどおり、もう一度調べる）
  */
@@ -296,6 +305,10 @@ async function researchPages(productQuery: string, cacheKey: string, limit: numb
     await cachePutJSON(cacheKey, unique, FACTS_MISS_TTL_SECONDS);
   } else if (unique.length > 0) {
     await cachePutJSON(`${cacheKey}:untrusted`, true, UNTRUSTED_ONLY_TTL_SECONDS);
+  } else {
+    // 候補はあったのにブランド判定で全て外れた（Clef の一時的な不調では 'undecided' になる）：一時的な失敗の印だけ付ける
+    // （少しの間同じ検索をしない。毎日の自動の保存は、見つからなかった14日の印ではなく、短い印にする）
+    await rememberResearchFailure(cacheKey);
   }
   return registerProducts(markUnshared(unique.slice(0, limit)), { fresh: true });
 }

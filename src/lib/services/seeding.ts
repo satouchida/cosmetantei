@@ -14,7 +14,7 @@ import {
 } from '../data/cosmetics-db';
 import { cacheGetJSON, cacheGetJSONStrict, cachePutJSON, cachePutJSONStrict, hasSharedCache } from '../server/cache';
 import { utcDay } from '../server/spend-cap-core';
-import { currentRequestSpendMicros } from '../server/usage';
+import { currentRequestSpendMicros, mayRememberFailure } from '../server/usage';
 import { hasVerifiedIngredientList } from './product-filter';
 import { namesProduct } from './searched-name';
 import { searchOpenBeautyFacts } from './open-beauty-facts';
@@ -28,7 +28,7 @@ import {
   yahooJanCodes,
 } from './shop-ingredients';
 import { yahooStore } from '../product-source';
-import { refreshPageProduct, researchProducts } from './web-research';
+import { refreshPageProduct, researchFailedRecently, researchProducts } from './web-research';
 import { productSearchQuery, toProductSearchQuery } from './page-search';
 import { REFRESH_PER_DAY } from './refresh-limits';
 
@@ -205,7 +205,13 @@ export async function seedProduct(query: string, now = Date.now()): Promise<Seed
   if (!paid) await cachePutJSON(SEED_PAID.key(now), used, PAID_COUNT_TTL_SECONDS);
   const fromWeb = match(researched);
   if (fromWeb) return done('web_research', fromWeb, paid);
-  if (paid) await cachePutJSON(missKey(productQuery), true, PAID_MISS_TTL_SECONDS);
+  if (paid) {
+    // 調べものの一時的な失敗（Gemini のエラー等。researchProducts は失敗の印を付けて空を返す）・費用の上限で断られた呼び出しは、
+    // 見つからなかったのではない：例外のときと同じく、少しの間だけ有料では調べない（Workers Logs 2026-12-06：ページの読み取りの
+    // 400 FAILED_PRECONDITION で、ファンケルに14日の印が付いた。docs/plans/seed-brand-spellings.md）
+    const failed = researched.length === 0 && (!mayRememberFailure() || (await researchFailedRecently(productQuery)));
+    await cachePutJSON(missKey(productQuery), true, failed ? PAID_ERROR_TTL_SECONDS : PAID_MISS_TTL_SECONDS);
+  }
   return { result: 'not_found', paid };
 }
 
