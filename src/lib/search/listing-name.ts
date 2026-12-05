@@ -452,8 +452,24 @@ const SINGLE_ITEM_NOTE =
  */
 export function notSingleItem(name: string, sheet: boolean): boolean {
   const n = name.normalize('NFKC').replace(SINGLE_ITEM_NOTE, ' ');
+  if (slashSet(n)) return true;
   if (!sheet) return NOT_SINGLE_ITEM.test(n);
   return NOT_SINGLE_ITEM.test(n.replace(ONE_SHEET_PACK, ' ')) || SHEET_ASSORTMENT.test(n);
+}
+
+/**
+ * 容量の付いた別の商品を「/」でつないだもの（「セラム 50ml / ダイブイン 低分子 ヒアルロン酸 トナー 300ml」）。「/」の後が数字でなく
+ * 語で、次の「/」の前に別の容量がある。容量の選択（「40ml / 50ml」）・検索用の語の列（「50ml/韓国コスメ/敏感肌」）・本体と詰替用
+ * （「/ 【詰替用】 40ml」。本体と詰替用の決まりで見る）・同じ製品の別の容量（「/ 約1ヶ月分 60g」「/ 大容量 100ml」「/ お試し 10ml」）は
+ * 当たらない（docs/plans/price-bundle-slash.md）
+ */
+const SLASH_SET =
+  /(?:ml|g)\s*[/／]\s*(?![【\[(（「『]?\s*(?:本体|[詰つ]め?[替換かえ]え?|付け?替え?|つけかえ|替え?用|レフィル|リフィル|カートリッジ|約|大容量|通常|レギュラー|お試し|トライアル|ミニ|サンプル))[^\d\s/／][^/／]{0,30}?\d+\s*(?:ml|g)(?![a-z])/i;
+/** 選ばせる出品の言い方（「…から選択」「選べる」）。「/」でつないでも、選んだ1つを売る */
+const CHOICE_WORD = /選択|選べる/;
+
+function slashSet(name: string): boolean {
+  return SLASH_SET.test(name) && !CHOICE_WORD.test(name);
 }
 
 /**

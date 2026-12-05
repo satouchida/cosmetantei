@@ -16312,6 +16312,9 @@ test('265. Pick-N and buy-one-get-one bundles (「【選べる2コ】」「選�
     // live 2026-12-04（7f64994 の後）：容量の付いた別の商品を「+」でつないだ Yahoo! のセット
     'Torriden トリデン 美容液 ダイブイン セラム 50ml + スージング クリーム 100ml + ソリッドインリップエッセンス 11ml 韓国コスメ 正規品 ブラックフライデー',
     '化粧水 200ml+乳液 120ml',
+    // live 2026-12-04（52d63b26）：容量の付いた別の商品を「/」でつないだ楽天のセット（docs/plans/price-bundle-slash.md）
+    '【Torriden】トリデン ダイブイン セラム 50ml / ダイブイン 低分子 ヒアルロン酸 トナー 300ml/韓国コスメ/敏感肌/美容液/アンプル/化粧水/スキンケア/基礎化粧品【海外通販】',
+    '化粧水 200ml／乳液 120ml',
     'クレンジング 1.5g + 洗顔 0.5g',
     'トリデン ダイブイン セラム 50ml 1+1',
     'トリデン ダイブイン セラム 50ml 2＋1',
@@ -16336,6 +16339,20 @@ test('265. Pick-N and buy-one-get-one bundles (「【選べる2コ】」「選�
     'よりどりカラー リップ',
     'トリデン ダイブイン セラム 50ml ×2 コース付き',
     'トリデン ダイブイン セラム 50ml+10ml増量',
+    '送料無料【トリデン】 ダイブインセラム 40ml / 50ml / 70ml 選択 スキンケア',
+    '【Torriden】トリデン ダイブイン セラム 50ml 韓国コスメ/敏感肌/美容液/アンプル/スキンケア/基礎化粧品【海外通販】',
+    'ローション 150ml/しっとり/敏感肌/セラミド 3種 配合',
+    'キュレル 化粧水 150ml / 本体',
+    'セラム 50ml / 美容液 30ml 選べる',
+    'トリデン セラム 50ml / リフィル 40ml',
+    'トリデン セラム 40ml / 50ml',
+    // code-improver review：かっこの付いた詰替用・付け替え、同じ製品の別の容量（約・大容量・お試し）
+    'トリデン セラム 本体 50ml / 【詰め替え用】 40ml',
+    'トリデン セラム 本体 50ml / 付け替え用 40ml',
+    'トリデン クリーム 30g/ 約1ヶ月分 60g',
+    'トリデン セラム 30ml / 大容量 100ml',
+    'トリデン セラム 50ml / お試し 10ml',
+    'トリデン セラム 50ml/敏感肌/保湿/おまけ付き 5ml',
     'トリデン ダイブイン セラム 50ml + 10ml',
     'キュレル 化粧水 150ml + セラミド配合 保湿',
     'トリデン ダイブイン セラム 50ml + ヒアルロン酸 5種 配合',
@@ -16356,6 +16373,8 @@ test('265. Pick-N and buy-one-get-one bundles (「【選べる2コ】」「選�
         items: [
           item(balla, 3790, 'balla'), item('トリデン ダイブイン セラム 50ml 1+1', 2900, 'bogo'),
           item('Torriden トリデン ダイブイン セラム 50ml', 1650, 'serum50'), item('Torriden トリデン ダイブイン セラム 80ml 大容量', 2750, 'serum80'),
+          item('【Torriden】トリデン ダイブイン セラム 50ml / ダイブイン 低分子 ヒアルロン酸 トナー 300ml/韓国コスメ/敏感肌', 3950, 'slashset'),
+          item('送料無料【トリデン】 ダイブインセラム 40ml / 50ml / 70ml 選択 スキンケア', 1949, 'choice'),
         ],
       });
     }
@@ -16367,7 +16386,8 @@ test('265. Pick-N and buy-one-get-one bundles (「【選べる2コ】」「選�
   process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
   try {
     const prices = await researchPrices('トリデン ダイブイン セラム', 'serum');
-    assert.deepStrictEqual(prices.offers.map((o) => o.priceYen), [1650, 2750]);
+    assert.deepStrictEqual(prices.offers.map((o) => o.priceYen), [1650, 1949, 2750]);
+    assert.ok(prices.offers.find((o) => o.priceYen === 1949)?.variant?.choice, 'The size choice stays a single item');
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID']) delete process.env[key];
