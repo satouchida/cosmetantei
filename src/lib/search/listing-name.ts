@@ -274,6 +274,11 @@ const NAME_TAG = /【([^】]*)】/g;
 const NOT_A_BRAND_WORD =
   /^(?:医薬部外品|薬用|国内正規品|正規品|無添加|新商品|新発売|限定|大容量|詰め?替え?用?|つめかえ用?|本体|\d+(?:\.\d+)?\s*(?:ml|g|l|kg|枚|個|本))$/i;
 
+/** 名前の頭にあってもブランドではない語（「薬用」「医薬部外品」「大容量」「50ml」。docs/plans/card-brand-lines.md「Step 1」） */
+export function isNotABrandWord(word: string): boolean {
+  return NOT_A_BRAND_WORD.test(word.normalize('NFKC'));
+}
+
 /**
  * 商品名の最初の語が、【】の中にもう一度書かれていればそれ（「麗白 ハトムギ ボディミルク(400ml)【麗白】」→「麗白」）。
  * 楽天の商品にはブランドの欄が無いので、一覧に無いブランドのとき、お店の商品のブランド名に使う。無ければ ''

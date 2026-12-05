@@ -16648,3 +16648,21 @@ test('268. Price rows show cleaned product names (banners 「★…★」, 【�
   }
 });
 
+test('269. Card brand lines: a label word (「薬用」「医薬部外品」「大容量」) is not a brand line, and a name starting with the brand in another listed spelling drops it (live 2026-12-03: a 楽天 card showed 「薬用」 as its brand; 「ルシード 薬用アドバンスドリペア スキンクリーム 90g」 sat under 「マンダム LUCIDO」)', async () => {
+  const { listingCardLabels, savedCardLabels, getDisplayBrand } = await import('../src/lib/display-brand');
+  // Step 1: 名前の頭の「薬用」などはブランドの行にしない（名前はそのまま）
+  assert.deepStrictEqual(listingCardLabels({ brand: '', name: '薬用 ラメラ美白リンクル 潤織 うるおり セラミド クリーム' }), { brand: '', name: '薬用 ラメラ美白リンクル 潤織 うるおり セラミド クリーム' });
+  assert.strictEqual(getDisplayBrand('', '医薬部外品 薬用 美白クリーム'), '');
+  assert.strictEqual(getDisplayBrand('', '大容量 ボディミルク 500ml'), '');
+  // 一覧に無いブランドの語は、今までどおりブランドの行に出す
+  assert.strictEqual(listingCardLabels({ brand: '', name: 'EGLANTIER クリーム キレイ キレイシリーズ エクソソームクリーム' }).brand, 'EGLANTIER');
+  // Step 2: ブランド欄の中の一覧のブランドの、ほかの書き方で始まる名前
+  assert.deepStrictEqual(savedCardLabels({ brand: 'マンダム LUCIDO', name: 'ルシード 薬用アドバンスドリペア スキンクリーム 90g' }), { brand: 'マンダム LUCIDO', name: '薬用アドバンスドリペア スキンクリーム 90g' });
+  assert.deepStrictEqual(savedCardLabels({ brand: 'Torriden', name: 'トリデン ダイブイン セラム' }), { brand: 'トリデン', name: 'ダイブイン セラム' });
+  // 別の一覧のブランド・語の途中（「ルシードエル」）は外さない
+  assert.strictEqual(savedCardLabels({ brand: 'マンダム LUCIDO', name: 'ギャツビー ヘアワックス' }).name, 'ギャツビー ヘアワックス');
+  assert.strictEqual(savedCardLabels({ brand: 'マンダム LUCIDO', name: 'ルシードエル オイルトリートメント' }).name, 'ルシードエル オイルトリートメント');
+  // code-improver review：普通の英語の語でもあるブランドの書き方は、欄の語ごとには見ない（「Dr. Pair」の名前の「ペア …」を外さない）
+  assert.strictEqual(savedCardLabels({ brand: 'Dr. Pair', name: 'ペア リップ セット' }).name, 'ペア リップ セット');
+});
+

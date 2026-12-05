@@ -1,9 +1,13 @@
 import { labelBrandName, listedBrandName } from './services/brand-suggest';
-import { displayListingName, withoutShownSize } from './search/listing-name';
+import { displayListingName, isNotABrandWord, withoutShownSize } from './search/listing-name';
 import { readsAlike } from './search/product-identity';
 import type { Product } from './types';
 import { isShopListingProduct } from './product-source';
-import { searchKey } from './search/product-match';
+import { listedBrandSpellings, searchKey } from './search/product-match';
+import { AMBIGUOUS_BRAND_SPELLINGS } from './data/brands-jp';
+
+/** 普通の英語の語でもあるブランドの書き方（est・DEW・PAIR…）。ブランド欄の語を1つずつ見るときは使わない */
+const AMBIGUOUS_WORD_KEYS = new Set(AMBIGUOUS_BRAND_SPELLINGS.map(searchKey));
 
 /**
  * UI表示用の安全なブランド名取得（クライアントでも使えるよう、サーバー専用モジュールに依存しない）
@@ -27,7 +31,8 @@ export function getDisplayBrand(
   }
   if (name) {
     const firstWord = name.split(/[\s　]+/)[0];
-    if (firstWord && !isGenericTerm(firstWord) && firstWord.length >= 2 && firstWord.length <= 12) {
+    // 「薬用」「医薬部外品」のような名前の頭の語はブランドではない。次の語にも進まない（「ラメラ美白リンクル」もブランドではない）
+    if (firstWord && !isGenericTerm(firstWord) && !isNotABrandWord(firstWord) && firstWord.length >= 2 && firstWord.length <= 12) {
       return firstWord;
     }
   }
@@ -120,8 +125,17 @@ const MAX_BRAND_PREFIX = 30;
  */
 export function nameWithoutBrand(brand: string, name: string): string {
   if (!isKnownBrand(brand)) return name;
+  // ブランド欄の中の一覧のブランドの、ほかの書き方も（「マンダム LUCIDO」の名前が「ルシード …」で始まる。docs/plans/card-brand-lines.md「Step 2」）。
+  // listedBrandSpellings は欄の頭だけを見るので、何語かの欄は語ごとにも見る（「マンダム LUCIDO」の LUCIDO）。普通の英語の語でもある
+  // 書き方（「Dr. Pair」の Pair → ペア）は語ごとには見ない
+  const words = brand.normalize('NFKC').split(/\s+/).filter(Boolean);
+  const singleWords = words.length > 1 ? words.filter((w) => !AMBIGUOUS_WORD_KEYS.has(searchKey(w))) : [];
+  const spellings = [brand, ...singleWords].flatMap(listedBrandSpellings);
   const keys = new Set(
-    [brand, listedBrandName(brand), getDisplayBrand(brand, name)].filter((b): b is string => !!b).map(searchKey).filter((k) => k.length >= 2)
+    [brand, listedBrandName(brand), getDisplayBrand(brand, name), ...spellings]
+      .filter((b): b is string => !!b)
+      .map(searchKey)
+      .filter((k) => k.length >= 2)
   );
   for (let i = 1; i <= Math.min(name.length, MAX_BRAND_PREFIX); i++) {
     if (i < name.length && !AFTER_BRAND.test(name[i])) continue;

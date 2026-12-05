@@ -139,6 +139,7 @@ export const LiveSearchCandidateTray: React.FC<LiveSearchCandidateTrayProps> = (
             {candidates.map((product) => {
               const actives = quasiDrugActives(product);
               const listed = actives.length > 0 ? [] : ordinaryIngredients(product);
+              const labels = savedCardLabels(product);
               return (
                 <div
                   key={product.id}
@@ -148,11 +149,9 @@ export const LiveSearchCandidateTray: React.FC<LiveSearchCandidateTrayProps> = (
                     <ShopProductSummary product={product} />
                   ) : (
                     <div>
-                      {savedCardLabels(product).brand && (
-                        <div className="text-xs font-semibold text-sage-700 truncate">{savedCardLabels(product).brand}</div>
-                      )}
+                      {labels.brand && <div className="text-xs font-semibold text-sage-700 truncate">{labels.brand}</div>}
                       <h3 className="text-[0.9375rem] font-semibold text-ink line-clamp-2 leading-snug mt-0.5 break-keep [overflow-wrap:anywhere]">
-                        {savedCardLabels(product).name}
+                        {labels.name}
                       </h3>
 
                       {/* バッジは名前の下（ProductSuggestionCard と同じ並び） */}
