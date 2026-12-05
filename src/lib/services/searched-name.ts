@@ -3,7 +3,7 @@ import { listedBrandName } from './brand-suggest';
 import { toProductSearchQuery } from './page-search';
 import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
-import { matchesProductWords, queryNamesBrand, searchKey, withNameAliases } from '../search/product-match';
+import { matchesProductWords, ownBrandSpellings, queryNamesBrand, searchKey, withNameAliases } from '../search/product-match';
 import { foldLongVowels, MIN_FOLDED_READING, readingText } from '../search/reading-key';
 
 /**
@@ -48,29 +48,99 @@ function namesProductName(p: Product, query: string): boolean {
   // 候補の照合（rankProducts）と同じキーで比べる。ひらがなで聞かれても、確認済みの製品があれば有料の Web リサーチをしない
   const q = searchKey(query);
   if (!q) return false;
-  if (namesText(q, [p.name, `${p.brand} ${p.name}`])) return true;
+  if (namesKeyed(q, plainNames(p))) return true;
   // 書き方の違う同じ語（漢字・ローマ字）でも：検索語の読みが、製品名の読み（カタカナの名前・ローマ字・保存した読み）にあれば
   // （「ヴィセ nenmaku」「ヴィセ 粘膜フェイク」で、保存したネンマクフェイクに合えば調べない。docs/plans/same-phrase-any-script.md）
   const reading = searchKey(readingText(query));
   if (!reading || reading === q) return false;
-  const names = [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])];
-  const texts = names.flatMap((n) => [n, `${p.brand} ${n}`]);
+  if (namesKeyed(reading, readingNames(p, false))) return true;
   // 長音の揺れ（「tokyo」→ トキョ と トーキョー）は、両方をそろえて比べ直す（docs/plans/small-items-day5.md「Part 2」）
   const folded = foldLongVowels(reading);
-  return namesText(reading, texts) || (folded.length >= MIN_FOLDED_READING && namesText(folded, texts, true));
+  return folded.length >= MIN_FOLDED_READING && namesKeyed(folded, readingNames(p, true));
+}
+
+/**
+ * 比べる名前（照合キーにして、語の切れ目を \u0001 で残したもの。製品ごとに作り直さない）。
+ * - names：名前。どこで合ってもよい
+ * - branded：ブランドを付けた名前。brand 欄そのもの（今までどおり、どこで合ってもよい）と、一覧のブランドの別の書き方
+ *   （brand 欄が「Torriden」でも「トリデン ダイブイン セラム」が合う）。別の書き方は、頭から合い、ブランドより長いときだけ
+ *   （「トリデン」だけ・「デン ダイブイン」で合わせない）。名前の頭にブランドが別の書き方であれば、外した名前にも付ける
+ *   （「Torriden ダイブイン セラム」）。毎日の自動の保存が、保存した製品を見つけられず有料で調べ直していた
+ *   （docs/plans/seed-brand-spellings.md）
+ */
+interface KeyedNames {
+  names: string[];
+  branded: { text: string; anchored: boolean; brandLength: number }[];
+}
+
+const plainCache = new WeakMap<Product, KeyedNames>();
+const readingCache = new WeakMap<Product, KeyedNames>();
+const foldedReadingCache = new WeakMap<Product, KeyedNames>();
+
+function plainNames(p: Product): KeyedNames {
+  let k = plainCache.get(p);
+  if (!k) plainCache.set(p, (k = keyedNames(p, [p.name], false)));
+  return k;
+}
+
+function readingNames(p: Product, fold: boolean): KeyedNames {
+  const cache = fold ? foldedReadingCache : readingCache;
+  let k = cache.get(p);
+  if (!k) {
+    const names = [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])];
+    cache.set(p, (k = keyedNames(p, names, fold)));
+  }
+  return k;
+}
+
+/** 照合キー（語の切れ目は \u0001）。fold：長音をそろえる（searchKey の後に：ひらがなの名前もカタカナにしてから） */
+function spacedKey(text: string, fold: boolean): string {
+  return text
+    .split(/\s+/)
+    .map((w) => (fold ? foldLongVowels(searchKey(w)) : searchKey(w)))
+    .filter(Boolean)
+    .join('\u0001');
+}
+
+function keyedNames(p: Product, names: string[], fold: boolean): KeyedNames {
+  const field = spacedKey(p.brand || '', fold);
+  const others = [...new Set(ownBrandSpellings(p.brand || '').map((b) => spacedKey(b, fold)))].filter((b) => b && b !== field);
+  const bare = names.flatMap((n) => {
+    const rest = withoutLeadingBrand(n, field ? [field, ...others] : others, fold);
+    return rest ? [n, rest] : [n];
+  });
+  const keyed = bare.map((n) => spacedKey(n, fold)).filter(Boolean);
+  return {
+    names: keyed,
+    branded: [
+      ...(field ? keyed.map((n) => ({ text: `${field}\u0001${n}`, anchored: false, brandLength: 0 })) : []),
+      ...others.flatMap((b) => keyed.map((n) => ({ text: `${b}\u0001${n}`, anchored: true, brandLength: b.replace(/\u0001/g, '').length }))),
+    ],
+  };
+}
+
+/** 名前の頭の語がブランドの書き方（照合キー）なら、その後の名前。無ければ null */
+function withoutLeadingBrand(name: string, brandKeys: string[], fold: boolean): string | null {
+  const words = name.split(/\s+/).filter(Boolean);
+  for (const b of brandKeys) {
+    const count = b.split('\u0001').length;
+    if (words.length > count && spacedKey(words.slice(0, count).join(' '), fold) === b) return words.slice(count).join(' ');
+  }
+  return null;
 }
 
 /** 照合キー q が、どれかの名前に（語の切れ目をまたいで）あるか */
-function namesText(q: string, texts: string[], fold = false): boolean {
+function namesKeyed(q: string, k: KeyedNames): boolean {
   // 英字で終わる検索語（「ローション II」）は後ろに英字が続かない位置、数字で終わる検索語（「50」）は後ろに数字が
   // 続かない位置で合うときだけ（「II」で「III」、「50」で「500」に合わせない）。
-  // 製品名の語の切れ目（空白）は \u0001 で残し、検索語の文字の間にはあってもよいとする：切れ目の後の語は続きとみなさない
+  // 製品名の語の切れ目は \u0001 で残し、検索語の文字の間にはあってもよいとする：切れ目の後の語は続きとみなさない
   // （「Hydrating Cleanser」で「Hydrating Cleanser Normal to Dry Skin」に合う。「ローション II 150ml」も合う）
   const tail = /[a-z]$/.test(q) ? '(?![a-z])' : /[0-9]$/.test(q) ? '(?![0-9])' : '';
   const escaped = Array.from(q, (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\u0001?');
   const pattern = new RegExp(`${escaped}${tail}`);
-  // fold: 長音をそろえた読みと比べる（searchKey の後にそろえる：ひらがなの名前もカタカナにしてから）
-  const key = (word: string) => (fold ? foldLongVowels(searchKey(word)) : searchKey(word));
-  const spaced = (text: string) => text.split(/\s+/).map(key).filter(Boolean).join('\u0001');
-  return texts.some((t) => pattern.test(spaced(t)));
+  const fromStart = new RegExp(`^${escaped}${tail}`);
+  return (
+    k.names.some((t) => pattern.test(t)) ||
+    k.branded.some((b) => (b.anchored ? q.length > b.brandLength && fromStart.test(b.text) : pattern.test(b.text)))
+  );
 }

@@ -16699,3 +16699,51 @@ test('270. Romaji long vowels match katakana long vowels when readings are compa
   assert.ok(!namesProduct(coat, 'kouto'), 'A whole search that folds to 2 kana is not compared folded');
 });
 
+
+test('271. A product saved under another listed spelling of its brand is named by a search or seed name in any spelling (「Torriden」 for 「トリデン ダイブイン セラム」; CeraVe/セラヴィ added to the brand list): the daily seed run finds it saved and doesn\'t spend its paid lookup (Workers Logs 2026-12-05: index 22 セラヴィ was looked up and ended not_found, index 19 トリデン the night before)', async () => {
+  const { namesProduct } = await import('../src/lib/services/searched-name');
+  const { seedProduct } = await import('../src/lib/services/seeding');
+  const { addProductToDynamicCache, rememberVerifiedProducts } = await import('../src/lib/data/cosmetics-db');
+  const p = (brand: string, name: string) => verifiedProduct({ id: `spell_${brand}_${name}`, brand, name, category: 'serum', ingredients: ['水', 'BG', 'グリセリン'] });
+  // ブランド欄の書き方が検索語と違っても、ブランドを付けた名前で合う
+  assert.ok(namesProduct(p('Torriden', 'ダイブイン セラム'), 'トリデン ダイブイン セラム'));
+  assert.ok(namesProduct(p('トリデン', 'ダイブイン セラム'), 'Torriden ダイブイン セラム'));
+  assert.ok(namesProduct(p('ROUND LAB', '1025 独島 トナー'), 'ラウンドラボ 1025 独島 トナー'));
+  assert.ok(namesProduct(p('Anua', 'ドクダミ77% スージングトナー'), 'アヌア ドクダミ77% スージングトナー'));
+  assert.ok(namesProduct(p('Avene', 'ウオーター'), 'アベンヌ ウオーター'));
+  assert.ok(namesProduct(p('CeraVe', 'モイスチャライジングクリーム'), 'セラヴィ モイスチャライジングクリーム'));
+  // 名前の頭のブランドが別の書き方でも
+  assert.ok(namesProduct(p('トリデン', 'Torriden ダイブイン セラム'), 'トリデン ダイブイン セラム'));
+  // 今までどおり合わないもの：別の製品（名前の途中に語が入る）、別のブランド、名前の一部だけ
+  assert.ok(!namesProduct(p('Torriden', 'ダイブイン インテンシブ セラム'), 'トリデン ダイブイン セラム'));
+  assert.ok(!namesProduct(p('ROUND LAB', '1025 独島 トナー'), 'アヌア 1025 独島 トナー'));
+  assert.ok(!namesProduct(p('Torriden', 'ソリッドイン セラミド クリーム'), 'トリデン ダイブイン セラム'));
+  assert.ok(namesProduct(p('Torriden', 'Torriden ダイブイン セラム'), 'トリデン ダイブイン セラム'), 'The field\'s own spelling at the name start');
+  // code-improver review：別の書き方のブランドだけ・ブランドの途中から始まる検索語では合わない
+  assert.ok(!namesProduct(p('Torriden', 'ダイブイン セラム'), 'トリデン'));
+  assert.ok(!namesProduct(p('CeraVe', 'モイスチャライジングクリーム'), 'セラヴィ'));
+  assert.ok(!namesProduct(p('Torriden', 'ダイブイン セラム'), 'デン ダイブイン'));
+  // 会社名とブランドが並ぶ欄：ブランドの書き方では合い、会社名の別の書き方（Kao）では合わない
+  assert.ok(namesProduct(p('花王 / キュレル', '潤浸保湿 化粧水'), 'Curel 潤浸保湿 化粧水'));
+  assert.ok(!namesProduct(p('花王 / キュレル', '潤浸保湿 化粧水'), 'Kao 潤浸保湿 化粧水'));
+  // 読みの比べ方でも、ブランドの別の書き方が使える（ローマ字の検索語）
+  assert.ok(namesProduct(p('Torriden', 'ダイブイン セラム'), 'トリデン daibuin seramu'));
+
+  // 毎日の自動の保存：保存済み（ブランド欄が英字）なら 'cached'。外には問い合わせない
+  const saved = addProductToDynamicCache(p('Torriden', 'シードスペル ダイブイン セラム'));
+  await rememberVerifiedProducts([saved]);
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    requests.push(String(input instanceof Request ? input.url : input));
+    return new Response('unexpected', { status: 500 });
+  }) as typeof fetch;
+  try {
+    const outcome = await seedProduct('トリデン シードスペル ダイブイン セラム');
+    assert.strictEqual(outcome.result, 'cached');
+    assert.strictEqual(outcome.productId, saved.id);
+    assert.deepStrictEqual(requests, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

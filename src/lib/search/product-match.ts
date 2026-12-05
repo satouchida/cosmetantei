@@ -152,6 +152,19 @@ export function listedBrandSpellings(brandField: string): string[] {
 }
 
 /**
+ * 製品のブランド欄の、その製品のブランドの書き方（listedBrandSpellings と同じ）。会社名（花王）とほかのブランド（キュレル）が
+ * 並ぶ欄（「花王 / キュレル」）では、会社名の書き方を除く（会社名だけで、その会社のどのブランドの製品も名指ししない）
+ */
+export function ownBrandSpellings(brandField: string): string[] {
+  const keys = listedBrandKeys(brandField);
+  const own = keys.length > 1 ? keys.filter((k) => !makerKeys().names.has(k)) : keys;
+  if (own.length === 0) return [];
+  brandIndex ??= buildListedBrandIndex();
+  const { spellings } = brandIndex;
+  return own.flatMap((k) => spellings.get(k) ?? []);
+}
+
+/**
  * 検索語の語と、そのうち一覧のブランドの照合キー。一覧のブランドの書き方（続く語を含む）はブランドの照合キーにする
  * （「Maybelline」→ メイベリン）。ブランドは空白で区切った語の頭だけ（「dプログラムのローション」の中は探さない）
  */

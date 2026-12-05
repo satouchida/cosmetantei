@@ -175,6 +175,7 @@ export const BRANDS_JP: BrandEntry[] = [
   { name: 'ラ ロッシュ ポゼ', aliases: ['La Roche-Posay', 'ラロッシュポゼ'] },
   { name: 'ビオデルマ', aliases: ['BIODERMA'] },
   { name: 'セタフィル', aliases: ['Cetaphil'] },
+  { name: 'セラヴィ', aliases: ['CeraVe'] },
   { name: 'ニュートロジーナ', aliases: ['Neutrogena'] },
   { name: 'ポンズ', aliases: ['POND\'S', 'PONDS'] },
   { name: 'ダヴ', aliases: ['Dove'] },
