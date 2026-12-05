@@ -16671,3 +16671,31 @@ test('269. Card brand lines: a label word (「薬用」「医薬部外品」「�
   assert.strictEqual(savedCardLabels({ brand: 'Dr. Pair', name: 'ペア リップ セット' }).name, 'ペア リップ セット');
 });
 
+test('270. Romaji long vowels match katakana long vowels when readings are compared (「tokyo」→ トキョ matches トーキョー, 「toukyou」 too); search keys, display and saved readings are unchanged, and a reading still has to match the product\'s other words', async () => {
+  const { foldLongVowels } = await import('../src/lib/search/reading-key');
+  const { matchesProductWords } = await import('../src/lib/search/product-match');
+  const { namesProduct } = await import('../src/lib/services/searched-name');
+  assert.strictEqual(foldLongVowels('トーキョー'), 'トキョ');
+  assert.strictEqual(foldLongVowels('トウキョウ'), 'トキョ');
+  assert.strictEqual(foldLongVowels('ビール'), 'ビル');
+  assert.strictEqual(foldLongVowels('ウルウル'), 'ウルウル', 'ウ not after an オ-row kana stays');
+  const tokyo = verifiedProduct({ id: 'fold_tokyo', brand: 'ナチュラルズ', name: 'トーキョー ミルク', category: 'cream', ingredients: ['水', 'BG', 'グリセリン'] });
+  for (const q of ['ナチュラルズ tokyo', 'ナチュラルズ toukyou', 'ナチュラルズ tokyo ミルク']) {
+    assert.ok(matchesProductWords(tokyo, q), q);
+    assert.ok(namesProduct(tokyo, q), q);
+  }
+  // 読みの一致でも、ほかの語は製品にあること（「ローション」は無い）
+  assert.ok(!matchesProductWords(tokyo, 'ナチュラルズ tokyo ローション'));
+  assert.ok(!namesProduct(tokyo, 'ナチュラルズ tokyo ローション'));
+  // そろえる前の比べ方で合うものは、今までどおり
+  assert.ok(matchesProductWords(tokyo, 'ナチュラルズ トーキョー'));
+  // code-improver review：ひらがなの名前もそろえて比べる。そろえて2文字以下になる読み（「kouto」→ コト）は、そろえて比べない
+  const hiragana = verifiedProduct({ id: 'fold_hira', brand: 'ナチュラルズ', name: 'とうきょう ローション', category: 'toner', ingredients: ['水', 'BG', 'グリセリン'] });
+  assert.ok(namesProduct(hiragana, 'ナチュラルズ tokyo'));
+  assert.ok(matchesProductWords(hiragana, 'ナチュラルズ tokyo'));
+  const cotton = verifiedProduct({ id: 'fold_cotton', brand: 'ナチュラルズ', name: 'ナチュラルコトン クリーム', category: 'cream', ingredients: ['水', 'BG', 'グリセリン'] });
+  assert.ok(!matchesProductWords(cotton, 'ナチュラルズ kouto'), 'コト (2 kana) is not matched inside コトン');
+  const coat = verifiedProduct({ id: 'fold_coat', brand: 'ナチュラルズ', name: 'コート クリーム', category: 'cream', ingredients: ['水', 'BG', 'グリセリン'] });
+  assert.ok(!namesProduct(coat, 'kouto'), 'A whole search that folds to 2 kana is not compared folded');
+});
+

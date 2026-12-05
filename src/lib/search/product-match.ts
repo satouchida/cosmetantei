@@ -1,5 +1,5 @@
 import { soundKey } from './name-sound';
-import { readingText } from './reading-key';
+import { foldLongVowels, MIN_FOLDED_READING, readingText } from './reading-key';
 import { AMBIGUOUS_BRAND_SPELLINGS, BRANDS_JP } from '../data/brands-jp';
 import { NAME_ALIASES } from '../data/name-aliases';
 import { Product } from '../types';
@@ -286,6 +286,8 @@ const productKeyCache = new WeakMap<
     fulls: string[];
     /** 読みのキー（ローマ字・保存した名前の読みをカタカナにした「ブランド名＋製品名」。fulls と同じものは除く） */
     readings: string[];
+    /** readings と fulls の長音をそろえた形（foldLongVowels。語の読みと比べる） */
+    foldedReadings: string[];
     kindOnly: boolean;
     maker: boolean;
   }
@@ -299,13 +301,15 @@ function productKeys(p: Product) {
     // 一覧のブランドの書き方（名前のキー）でも「ブランド名＋製品名」を作る（英字のブランド欄を「メイベリン」で探せるように）
     const brands = listedBrandKeys(p.brand || '');
     const fulls = [brand + name, ...brands.map((b) => b + name)];
+    const readings = productReadings(p, brand, brands, fulls);
     keys = {
       name,
       brand,
       full: brand + name,
       brands,
       fulls,
-      readings: productReadings(p, brand, brands, fulls),
+      readings,
+      foldedReadings: [...readings, ...fulls].map(foldLongVowels),
       kindOnly: isKindOnlyName(p.name),
       maker: isMakerKey(brand),
     };
@@ -338,19 +342,26 @@ interface PreparedQuery {
   brandScoped: boolean;
   /** 語（tokens）の読みのキー（漢字・ローマ字をカタカナにした形）。語と同じなら無い */
   readings: Map<string, string>;
+  /** readings の長音をそろえた形（foldLongVowels。MIN_FOLDED_READING 文字以上のものだけ） */
+  foldedReadings: Map<string, string>;
 }
 
 function prepareQuery(query: string, brandScoped = false): PreparedQuery {
   const brandedWords = brandedTokens(query);
   // 語の読み（「粘膜フェイク」→ ネンマクフェイク、「nenmaku」→ ネンマク）。送りがな（落とし）が辞書の語と合うよう、元の書き方から読む
   const readings = new Map<string, string>();
+  const foldedReadings = new Map<string, string>();
   for (const raw of query.split(/[\s　]+/)) {
     const token = searchKey(raw);
     const reading = token && searchKey(readingText(raw));
-    if (reading && reading !== token) readings.set(token, reading);
+    if (!reading || reading === token) continue;
+    readings.set(token, reading);
+    const folded = foldLongVowels(reading);
+    if (folded.length >= MIN_FOLDED_READING) foldedReadings.set(token, folded);
   }
   return {
     readings,
+    foldedReadings,
     q: searchKey(query),
     branded: brandedWords.join(''),
     digits: query.replace(/[\s\-]/g, ''),
@@ -364,16 +375,22 @@ function prepareQuery(query: string, brandScoped = false): PreparedQuery {
 }
 
 /** rankProducts の点数（0 は合わない。BRAND_ONLY はブランド名だけの一致） */
-function scoreProduct(product: Product, { q, branded, digits, tokens, brandedTokens, brandScoped, readings: tokenReadings }: PreparedQuery): number {
-  const { name, brand, full, brands, fulls, readings, kindOnly } = productKeys(product);
+function scoreProduct(
+  product: Product,
+  { q, branded, digits, tokens, brandedTokens, brandScoped, readings: tokenReadings, foldedReadings: foldedTokenReadings }: PreparedQuery
+): number {
+  const { name, brand, full, brands, fulls, readings, foldedReadings, kindOnly } = productKeys(product);
   const categories = Object.hasOwn(CATEGORY_KEYS, product.category) ? CATEGORY_KEYS[product.category] : [];
   // 種類の語は、その語の下位の種類がこの製品の下位の種類と合うときだけ種類で当てる（「乳液」をフェイスクリームに当てない。
   // 製品の下位の種類が分からなければ今までどおり。docs/plans/name-search-kind-word.md）
   // 語は、書き方の違う同じ語（漢字・ひらがな・カタカナ・ローマ字）でも合う：語の読みが、製品の読み（カタカナの名前・
   // ローマ字・保存した名前の読み）にあるとき（docs/plans/same-phrase-any-script.md「Step 3」）
+  // 長音の揺れ（「tokyo」→ トキョ と トーキョー）は、語に読みがあるときだけそろえて比べる（Part 2）
   const byReading = (t: string) => {
     const r = tokenReadings.get(t);
-    return readings.some((f) => f.includes(r ?? t)) || (!!r && fulls.some((f) => f.includes(r)));
+    if (readings.some((f) => f.includes(r ?? t)) || (!!r && fulls.some((f) => f.includes(r)))) return true;
+    const folded = foldedTokenReadings.get(t);
+    return !!folded && foldedReadings.some((f) => f.includes(folded));
   };
   const inFields = (t: string) =>
     fulls.some((f) => f.includes(t)) || byReading(t) || categories.some((c) => c.key.includes(t) && kindWordFits(product, c.word));

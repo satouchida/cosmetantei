@@ -126,6 +126,18 @@ function readKanji(text: string): string {
 }
 
 /**
+ * 読みを比べるときの長音の揺れをそろえる（ローマ字の「tokyo」→ トキョ と「トーキョー」を同じにする）：「ー」を外し、オ段の後の
+ * 「ウ」を外す（「toukyou」→ トウキョウ → トキョ）。読みどうしを比べるときだけ使う（検索のキー・表示・保存した読みは変えない。
+ * docs/plans/small-items-day5.md「Part 2」）
+ */
+/** 長音をそろえた読みで比べるのに要る長さ（「kouto」→ コト・「biiru」→ ビル のような短い形を、ほかの語の中で合わせない） */
+export const MIN_FOLDED_READING = 3;
+
+export function foldLongVowels(katakana: string): string {
+  return katakana.replace(/ー/g, '').replace(/(?<=[オコソトノホモヨロヲゴゾドボポョォ])ウ/g, '');
+}
+
+/**
  * 読みのキー（カタカナにした形）。比べる前に searchKey と同じ正規化（ひらがな→カタカナ・記号と空白を外す）をかけるのは
  * 呼び出し側（normalize に searchKey を渡す。product-match.ts と読みのキーの循環を作らない）
  */

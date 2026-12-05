@@ -4,7 +4,7 @@ import { toProductSearchQuery } from './page-search';
 import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
 import { matchesProductWords, queryNamesBrand, searchKey, withNameAliases } from '../search/product-match';
-import { readingText } from '../search/reading-key';
+import { foldLongVowels, MIN_FOLDED_READING, readingText } from '../search/reading-key';
 
 /**
  * 製品が、チャットで調べた商品名そのものか（答えにするか・有料の Web リサーチを省くか）。
@@ -54,11 +54,14 @@ function namesProductName(p: Product, query: string): boolean {
   const reading = searchKey(readingText(query));
   if (!reading || reading === q) return false;
   const names = [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])];
-  return namesText(reading, names.flatMap((n) => [n, `${p.brand} ${n}`]));
+  const texts = names.flatMap((n) => [n, `${p.brand} ${n}`]);
+  // 長音の揺れ（「tokyo」→ トキョ と トーキョー）は、両方をそろえて比べ直す（docs/plans/small-items-day5.md「Part 2」）
+  const folded = foldLongVowels(reading);
+  return namesText(reading, texts) || (folded.length >= MIN_FOLDED_READING && namesText(folded, texts, true));
 }
 
 /** 照合キー q が、どれかの名前に（語の切れ目をまたいで）あるか */
-function namesText(q: string, texts: string[]): boolean {
+function namesText(q: string, texts: string[], fold = false): boolean {
   // 英字で終わる検索語（「ローション II」）は後ろに英字が続かない位置、数字で終わる検索語（「50」）は後ろに数字が
   // 続かない位置で合うときだけ（「II」で「III」、「50」で「500」に合わせない）。
   // 製品名の語の切れ目（空白）は \u0001 で残し、検索語の文字の間にはあってもよいとする：切れ目の後の語は続きとみなさない
@@ -66,6 +69,8 @@ function namesText(q: string, texts: string[]): boolean {
   const tail = /[a-z]$/.test(q) ? '(?![a-z])' : /[0-9]$/.test(q) ? '(?![0-9])' : '';
   const escaped = Array.from(q, (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\u0001?');
   const pattern = new RegExp(`${escaped}${tail}`);
-  const spaced = (text: string) => text.split(/\s+/).map(searchKey).filter(Boolean).join('\u0001');
+  // fold: 長音をそろえた読みと比べる（searchKey の後にそろえる：ひらがなの名前もカタカナにしてから）
+  const key = (word: string) => (fold ? foldLongVowels(searchKey(word)) : searchKey(word));
+  const spaced = (text: string) => text.split(/\s+/).map(key).filter(Boolean).join('\u0001');
   return texts.some((t) => pattern.test(spaced(t)));
 }
