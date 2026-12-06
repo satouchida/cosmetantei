@@ -106,6 +106,11 @@ export function useChatRequests(deps: ChatRequestDeps) {
       failure?: (result: { status: number | null; message: string }) => Partial<ChatMessage>;
       /** もう一度送るときの比較リストを絞る（タグで絞った比較は、その時のリストから同じ製品だけを送る） */
       narrowRoutine?: (routine: UserRoutineState) => UserRoutineState;
+      /**
+       * もう一度送るときの吹き出しの文を、送る比較リストから作り直す（消した製品の名前を出さない）。
+       * 送っても意味がないとき（比べる製品が足りない）は skip に案内を入れて、送らない
+       */
+      retryText?: (routine: UserRoutineState) => { text: string } | { skip: string };
     } = {}
   ): Promise<ChatResponse | null> => {
     if (busyRef.current) {
@@ -152,12 +157,12 @@ export function useChatRequests(deps: ChatRequestDeps) {
         const narrow = options.narrowRoutine ?? ((r: UserRoutineState) => r);
         retryRef.current.set(failure.id, async () => {
           const current = 'routine' in body && routineRef.current ? narrow(routineRef.current) : null;
-          // 比べる肌荒れしたコスメがもう無い（消した・移した）なら、送っても「追加してください」になるだけなので送らない
-          if (body.action === 'differential' && current && current.badProducts.length === 0) {
-            showToast('比べる肌荒れしたコスメがリストに無いため、送りませんでした', 'error');
+          const retry = current && options.retryText ? options.retryText(current) : { text: userContent };
+          if ('skip' in retry) {
+            showToast(retry.skip, 'error');
             return null;
           }
-          return runChatAction(userContent, current ? { ...body, routine: current } : body, toMessage, options);
+          return runChatAction(retry.text, current ? { ...body, routine: current } : body, toMessage, options);
         });
       }
       setMessages((prev) => [...prev, failure]);
@@ -338,15 +343,28 @@ export function useChatRequests(deps: ChatRequestDeps) {
   const handleRunDifferential = async (only?: { label: string; productIds: readonly string[] }) => {
     const narrowRoutine = only ? (r: UserRoutineState) => narrowedRoutine(r, only.productIds) : undefined;
     const sent = narrowRoutine ? narrowRoutine(routine) : routine;
-    if (sent.badProducts.length === 0) return;
-    const names = sent.badProducts.map((p) => p.name).join('、');
-    await runChatAction(
-      only
+    if (sent.badProducts.length === 0) {
+      // タグで絞った製品が押すまでに無くなったときは、何もしなかった理由を出す（ふつうの比較は今まで通り）
+      if (only) showToast('チェックした商品がリストに無いため、調べませんでした', 'error');
+      return;
+    }
+    const textFor = (r: UserRoutineState) => {
+      const names = r.badProducts.map((p) => p.name).join('、');
+      return only
         ? `⚡️ 「${only.label}」にチェックした肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`
-        : `⚡️ 肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`,
+        : `⚡️ 肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`;
+    };
+    await runChatAction(
+      textFor(sent),
       { action: 'differential', routine: sent },
       (data) => pickReply(data, ['differentialAnalysis', 'quickReplies']),
-      { loadingText: '原因候補の成分を絞り込んでいます...', narrowRoutine }
+      {
+        loadingText: '原因候補の成分を絞り込んでいます...',
+        narrowRoutine,
+        // 比べる肌荒れしたコスメがもう無い（消した・移した）なら、送っても「追加してください」になるだけなので送らない
+        retryText: (r) =>
+          r.badProducts.length === 0 ? { skip: '比べる肌荒れしたコスメがリストに無いため、送りませんでした' } : { text: textFor(r) },
+      }
     );
   };
 
@@ -363,8 +381,10 @@ export function useChatRequests(deps: ChatRequestDeps) {
     // 送った時点の、3か月以上前に追加した製品（結果のカードで確かめてもらう）
     // 名前は結果のカードと同じ（お店の商品は飾り・検索用の語を外した名前。shownLabels）
     const staleProductNames = staleEntries.map((e) => shownLabels(e.product).name);
+    const textFor = (products: readonly Product[]) =>
+      `🧴 今使っているコスメ（${products.map((p) => shownLabels(p).name).join('、')}）の組み合わせを調べてください`;
     await runChatAction(
-      `🧴 今使っているコスメ（${inUse.map((e) => shownLabels(e.product).name).join('、')}）の組み合わせを調べてください`,
+      textFor(inUse.map((e) => e.product)),
       // 比較リストは使わないので送らない
       {
         action: 'check_current_use',
@@ -381,6 +401,11 @@ export function useChatRequests(deps: ChatRequestDeps) {
         loadingText: '組み合わせを確かめています...',
         // もう一度送るときも比較リストは送らない（その時の「今も使っている」だけ）
         narrowRoutine: (r) => ({ badProducts: [], safeProducts: [], currentlyUsing: r.currentlyUsing }),
+        // 組み合わせは2点から（押したときと同じ決まり）
+        retryText: (r) =>
+          r.currentlyUsing.length < 2
+            ? { skip: '今も使っているコスメが2点未満のため、送りませんでした' }
+            : { text: textFor(r.currentlyUsing) },
         failure: (result) =>
           result.status === 400
             ? {

@@ -2,7 +2,7 @@ import qrcode from 'qrcode-generator';
 import { addPngText, ROUTINE_PNG_KEYWORD } from '../routine-share';
 
 /**
- * マイルーティンの画像（1080×1350 の PNG。Instagram・X・LINE の縦長に合う）を canvas で描く。
+ * マイルーティンを書き出す画像「マイ成分比較メモ」（1080×1350 の PNG。Instagram・X・LINE の縦長に合う）を canvas で描く。
  * docs/plans/routine-image.md
  * - 見えるのは「使えている」側のまとめ（気をつけたい成分の候補・使えるコスメ・件数）。
  *   肌荒れしたコスメの名前は、公開する画像に出さない（件数だけ）
@@ -144,7 +144,8 @@ export async function renderRoutineImage(content: RoutineImageContent): Promise<
   ctx.fillText('コスメ探偵', titleX, PAD - 2);
   ctx.fillStyle = COLORS.ink;
   setFont(44, 700);
-  ctx.fillText('マイルーティン', titleX, PAD + 34);
+  // 共有される画像なので、個人の記録のメモだと分かる名前にする（診断の結果に見える名前にしない。docs/launch-todo.md）
+  ctx.fillText('マイ成分比較メモ', titleX, PAD + 34);
   const d = content.date;
   setFont(26);
   ctx.fillStyle = COLORS.muted;
@@ -248,7 +249,7 @@ export async function renderRoutineImage(content: RoutineImageContent): Promise<
   ctx.fillStyle = COLORS.muted;
   setFont(22);
   ctx.textAlign = 'right';
-  ctx.fillText('成分を比べた候補です。医療的な診断ではありません。', WIDTH - PAD, HEIGHT - PAD - 36);
+  ctx.fillText('個人の記録メモであり、医療的な診断ではありません。', WIDTH - PAD, HEIGHT - PAD - 36);
   ctx.textAlign = 'left';
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));

@@ -90,10 +90,14 @@ function withoutNameTail(words: string[]): string[] {
     const again = kept.findIndex((w, i) => i - 1 >= MIN_WORDS_BETWEEN && w.toLowerCase() === first);
     if (again > 0) kept = kept.slice(0, again);
   }
-  // 種類の語が3つ以上続くところから後ろは、効能を並べた語（「オールインワンジェル 化粧水 美容液 乳液 クリーム …」）
-  const run = kept.findIndex(
-    (_, i) => i > 0 && kept.slice(0, i).some(isKindWord) && kept.slice(i, i + MIN_KIND_RUN).length === MIN_KIND_RUN && kept.slice(i, i + MIN_KIND_RUN).every(isKindWord)
-  );
+  // 種類の語が3つ以上続くところから後ろは、効能を並べた語（「オールインワンジェル 化粧水 美容液 乳液 クリーム …」）。
+  // 前の語に種類の語があるときだけ。語ごとの判定は1回だけにする（お店の商品のたびに呼ぶので、語の数の2乗にしない）
+  const kinds = kept.map(isKindWord);
+  const firstKind = kinds.indexOf(true);
+  const run =
+    firstKind < 0
+      ? -1
+      : kinds.findIndex((_, i) => i > firstKind && i + MIN_KIND_RUN <= kinds.length && kinds.slice(i, i + MIN_KIND_RUN).every(Boolean));
   if (run > 0) kept = kept.slice(0, run);
   // 種類の名前だけの語から後ろは、検索用の語の並び（「シルキーUVミルク spf50+ PA++++ 日焼け止め 紫外線吸収剤不使用 …」）。
   // 前の語が同じ種類を名乗り、後ろにかっこ・容量でない語が3語以上続くときだけ（「ノンケミカル UVカット 日焼け止め ミルク」は名前。

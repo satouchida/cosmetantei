@@ -93,7 +93,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
     if (!file || sharingRef.current) return;
     sharingRef.current = true;
     try {
-      await navigator.share({ files: [file], text: `コスメ探偵のマイルーティン ${SITE_URL} #コスメ探偵` });
+      await navigator.share({ files: [file], text: `コスメ探偵のマイ成分比較メモ ${SITE_URL} #コスメ探偵` });
       setStatus('共有しました');
     } catch (err) {
       // 共有の画面を閉じただけなら何もしない
@@ -165,7 +165,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             // eslint-disable-next-line @next/next/no-img-element -- その場で作った画像（blob の URL）
             <img
               src={rendered.url}
-              alt={`マイルーティンの画像（使えるコスメ ${snapshot.usable.filter((e) => isPersistable(e.product)).length}点${
+              alt={`マイ成分比較メモの画像（使えるコスメ ${snapshot.usable.filter((e) => isPersistable(e.product)).length}点${
                 culprits.length > 0 ? `、気をつけたい成分の候補 ${culprits.slice(0, 5).join('、')}` : ''
               }${includeData && !rendered.qrSkipped ? '、読み込み用のQRコードつき' : ''}）`}
               className="w-full h-full object-contain"

@@ -17279,7 +17279,7 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   assert.ok(dialog.includes('<span>共有リンクを<wbr />コピー</span>'));
   // 結果は role="status" の行に出る（読み上げられる）
   assert.ok(dialog.includes('<p role="status" className="text-xs text-ink-muted min-h-4">'));
-  assert.ok(dialog.includes('text: `コスメ探偵のマイルーティン ${SITE_URL} #コスメ探偵`'));
+  assert.ok(dialog.includes('text: `コスメ探偵のマイ成分比較メモ ${SITE_URL} #コスメ探偵`'));
   assert.strictEqual(SITE_URL, 'https://cosmetantei.app');
   // 規約に共有リンクが書いてある（同意の版は変えない）
   assert.ok(read('src/app/terms/page.tsx').includes('共有リンク（https://cosmetantei.app/#r=…）'));
@@ -17419,13 +17419,18 @@ test('284. Symptom tags on 肌荒れしたコスメ: three memo chips per produc
   const chat = read('src/components/chat/useChatRequests.ts');
   assert.match(chat, /const narrowRoutine = only \? \(r: UserRoutineState\) => narrowedRoutine\(r, only\.productIds\) : undefined;/);
   assert.match(chat, /\{ action: 'differential', routine: sent \}/);
-  assert.match(chat, /\{ loadingText: '原因候補の成分を絞り込んでいます\.\.\.', narrowRoutine \}/);
+  assert.match(chat, /loadingText: '原因候補の成分を絞り込んでいます\.\.\.',\s*narrowRoutine,/);
   assert.match(chat, /const narrow = options\.narrowRoutine \?\? \(\(r: UserRoutineState\) => r\);\s*retryRef\.current\.set\(failure\.id, async \(\) => \{\s*const current = 'routine' in body && routineRef\.current \? narrow\(routineRef\.current\) : null;/);
+  // もう一度送るときは、吹き出しの文をいま送るリストから作り直す（消した製品の名前を出さない）。送れないときは案内だけ（second review 2026-12-06）
+  assert.match(chat, /const retry = current && options\.retryText \? options\.retryText\(current\) : \{ text: userContent \};\s*if \('skip' in retry\) \{\s*showToast\(retry\.skip, 'error'\);\s*return null;\s*\}\s*return runChatAction\(retry\.text,/);
   // 比べる製品が残っていない比較は、もう一度送らない（空のリストを送らない）
-  assert.match(chat, /if \(body\.action === 'differential' && current && current\.badProducts\.length === 0\) \{\s*showToast\('比べる肌荒れしたコスメがリストに無いため、送りませんでした', 'error'\);\s*return null;/);
-  // 組み合わせのチェックは、もう一度送るときも比較リストを送らない（code review 2026-12-06。前からの不具合）
+  assert.match(chat, /r\.badProducts\.length === 0 \? \{ skip: '比べる肌荒れしたコスメがリストに無いため、送りませんでした' \} : \{ text: textFor\(r\) \}/);
+  // 組み合わせのチェックは、もう一度送るときも比較リストを送らない（code review 2026-12-06。前からの不具合）。2点未満なら送らない
   assert.ok(chat.includes("narrowRoutine: (r) => ({ badProducts: [], safeProducts: [], currentlyUsing: r.currentlyUsing }),"));
+  assert.match(chat, /r\.currentlyUsing\.length < 2\s*\? \{ skip: '今も使っているコスメが2点未満のため、送りませんでした' \}\s*: \{ text: textFor\(r\.currentlyUsing\) \}/);
   assert.ok(chat.includes('`⚡️ 「${only.label}」にチェックした肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`'));
+  // 押すまでにタグの製品が無くなったら、理由を出す
+  assert.ok(chat.includes("if (only) showToast('チェックした商品がリストに無いため、調べませんでした', 'error');"));
 
   // 画面：サンプル以外の製品に、押すと付く・外れるチップ（aria-pressed と ✓。押せる高さ 44px）
   const chips = read('src/components/routine/SymptomTagChips.tsx');
@@ -17446,4 +17451,28 @@ test('284. Symptom tags on 肌荒れしたコスメ: three memo chips per produc
   for (const word of ['原因を特定', '診断', '治']) {
     assert.ok(!chips.includes(word) && !section.includes(word), word);
   }
+});
+
+test('285. The saved image is named 「マイ成分比較メモ」 with 「個人の記録メモであり、医療的な診断ではありません。」 (the share text and the alt text say the same; never 鑑定書 or 診断カルテ), and trimming a shop name checks each word for a kind word once (a 3000-word name no longer takes a second) (docs/launch-todo.md section 6; docs/plans/shop-card-names-day3.md)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (path: string) => readFileSync(path, 'utf8');
+  const image = read('src/lib/client/routine-image.ts');
+  assert.ok(image.includes("ctx.fillText('マイ成分比較メモ', titleX, PAD + 34);"));
+  assert.ok(image.includes("ctx.fillText('個人の記録メモであり、医療的な診断ではありません。', WIDTH - PAD, HEIGHT - PAD - 36);"));
+  const dialog = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.ok(dialog.includes('alt={`マイ成分比較メモの画像（'));
+  for (const text of [image, dialog]) {
+    for (const word of ['鑑定書', '診断カルテ', 'マイルーティンの画像（', "'マイルーティン'"]) assert.ok(!text.includes(word), word);
+  }
+
+  const { withoutSearchTags } = await import('../src/lib/search/listing-name');
+  // 種類の語が3つ続くところから後ろを外す決まりは同じ（前の語に種類の語があるときだけ）
+  assert.strictEqual(withoutSearchTags('肌ラボ 極潤 オールインワンジェル 化粧水 美容液 乳液 クリーム 100g 保湿'), '肌ラボ 極潤 オールインワンジェル');
+  assert.strictEqual(withoutSearchTags('キュレル 化粧水 美容液 乳液'), 'キュレル 化粧水 美容液 乳液');
+  // 長い名前でも、語の数の2乗の時間にならない（直す前は 3000 語で約 1.2 秒）
+  const long = 'キュレル ' + Array.from({ length: 3000 }, (_, i) => `語${i}`).join(' ');
+  const started = performance.now();
+  withoutSearchTags(long);
+  const took = performance.now() - started;
+  assert.ok(took < 600, `Trimming took ${Math.round(took)} ms`);
 });
