@@ -16949,3 +16949,75 @@ test('275. Chat gate fallback (Clef unsure or down): ingredient names are matche
   assert.deepStrictEqual(findIngredientsInText('キュレルセラミド'), []);
   assert.deepStrictEqual(findIngredientsInText('セテアリルアルコール'), []);
 });
+
+test('276. Search filter: 「〜ない」「多い」「モデル」 block a query only as a word of their own (「キャンメイク 落ちないリップ」「ちふれ 限定モデル」 are searched, 「リップ 落ちない」 is not), 「株式会社」 no longer blocks, a trailing skin type is a product search after a listed brand (「ミノン 敏感肌」); products are not rejected for search-intent words (「崩れない」, 「花王株式会社」, a shop name with 「ランキング1位」「おすすめ」), but a page product named like a review article and non-cosmetic topics still are (docs/plans/launch-fixes-and-monetization-ui.md, Package 1.2)', async () => {
+  const { isNonCosmeticSearchQuery } = await import('../src/lib/services/query-check');
+  const { isActualCosmeticProduct } = await import('../src/lib/services/product-filter');
+
+  for (const q of [
+    'キャンメイク 落ちないリップ',
+    'ベタつかない日焼け止め',
+    '洗い流さないトリートメント',
+    '花王株式会社',
+    'ミノン 敏感肌',
+    '無印良品 化粧水 敏感肌',
+    'ちふれ 限定モデル',
+    // 一覧のブランドで始まれば、末尾の肌悩みの語も製品を探している
+    'ミノン ニキビ',
+  ]) {
+    assert.equal(isNonCosmeticSearchQuery(q), false, q);
+  }
+  for (const q of [
+    'リップ 落ちない',
+    '化粧水 合わない',
+    '炭 洗顔 敏感 肌',
+    '泡洗顔 敏感肌',
+    'ミノン 角栓',
+    'ちふれ モデル',
+    '化粧水 刺激 少ない',
+    'ちふれ 売ってない',
+    'ファンデ 崩れる',
+    'ちふれ 株価',
+    'ちふれ 口コミ',
+    '皮脂 多い',
+    // 句読点・区切りの前でも1語
+    'リップ 落ちない？',
+    '化粧水 合わない…',
+    'ちふれ 口紅 落ちない。',
+    '化粧水/合わない',
+    'ちふれ モデル!',
+    // 一覧のブランドではない語の後の肌質は、今までどおり除く
+    'スキン 敏感肌',
+    '炭 洗顔 敏感肌',
+    '',
+  ]) {
+    assert.equal(isNonCosmeticSearchQuery(q), true, q);
+  }
+
+  // 製品：検索の目的の語では除かない（全成分を確かめていない製品でも、名前の種類の語で通る）
+  const page = (name: string, brand: string, extra: Partial<Product> = {}): Product => ({
+    id: 'web_t276',
+    name,
+    brand,
+    country: 'JP',
+    category: 'other',
+    ingredients: [],
+    ...extra,
+  });
+  assert.ok(isActualCosmeticProduct(page('マシュマロフィニッシュパウダー 崩れない', 'キャンメイク')));
+  assert.ok(isActualCosmeticProduct(page('キュレル 潤浸保湿 化粧水', '花王株式会社')));
+  const shopName = '【ランキング1位】 ハトムギ 化粧水 大容量 ブルベ おすすめ 口コミ';
+  assert.ok(isActualCosmeticProduct(page(shopName, 'ナチュリエ', { id: 'shop_rakuten_t276' })));
+  assert.ok(isActualCosmeticProduct(page(shopName, 'ナチュリエ', { id: 'shoptext_t276', ingredientSource: 'shop_listing' })));
+  // Web で読んだページの製品は、口コミ・まとめの記事の題なら除く
+  assert.ok(!isActualCosmeticProduct(page(shopName, 'ナチュリエ')));
+  assert.ok(!isActualCosmeticProduct(page('化粧水 おすすめ ランキング', 'ミノン')));
+  assert.ok(isActualCosmeticProduct(page('化粧水 おすすめ ランキング', 'ミノン', { id: 'shop_rakuten_t276c' })));
+  assert.ok(!isActualCosmeticProduct(page('ミノン 化粧水 アットコスメ 評価', 'ミノン')));
+  // 「リップスリーピングマスク」は化粧品（「リップス」は暗号資産・アプリの話題の語）
+  assert.ok(isActualCosmeticProduct(page('リップスリーピングマスク', 'ラネージュ')));
+  // 化粧品ではない話題・種類の語だけ・空のブランドは、お店の商品でも除く
+  assert.ok(!isActualCosmeticProduct(page('コラーゲン サプリ パウダー', 'テストブランド', { id: 'shop_rakuten_t276b' })));
+  assert.ok(!isActualCosmeticProduct(page('リップ', 'テストブランド')));
+  assert.ok(!isActualCosmeticProduct(page('ハトムギ 化粧水', '')));
+});

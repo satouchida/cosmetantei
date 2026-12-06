@@ -1,7 +1,8 @@
-import { Product } from '../types';
+import { Product, SHOP_ID_PREFIX } from '../types';
 import { isStoredSource } from '../data/cosmetics-db';
 import { getDisplayBrand as getDisplayBrandWith } from '../display-brand';
-import { isGenericCosmeticTerm, isNonCosmeticSearchQuery } from './query-check';
+import { isGenericCosmeticTerm, isNonCosmeticProductText, isNonCosmeticSearchQuery, namesSearchIntent } from './query-check';
+import { isSellerTextProduct } from '../product-source';
 import { ENGLISH_BARE } from '../analyzer/kind-only-name';
 import { hasCredibleList } from '../analyzer/ingredient-match';
 
@@ -27,13 +28,17 @@ export function isActualCosmeticProduct(p: Product | string): boolean {
   const text = typeof p === 'string' ? p : `${p.brand} ${p.name}`;
   if (!text) return false;
 
-  // 1. ノイズワードが含まれていれば即NG
-  if (isNonCosmeticSearchQuery(text)) return false;
-
-  if (typeof p !== 'string') {
-    if (isNonCosmeticSearchQuery(p.name) || isNonCosmeticSearchQuery(p.brand)) {
+  // 1. ノイズワードが含まれていれば即NG。製品（名前・ブランド欄）は、化粧品ではない話題の語と空・種類の語で見る。
+  //    「〜ない」（「崩れない」）・ブランド欄の「株式会社」では除かない。検索の目的の語（口コミ・通販・ランキング・おすすめ）は、
+  //    お店の商品名（売り文句によく付く）でないときだけ（docs/plans/launch-fixes-and-monetization-ui.md、Package 1.2）
+  if (typeof p === 'string') {
+    if (isNonCosmeticSearchQuery(text)) return false;
+  } else {
+    if (isNonCosmeticProductText(text) || isNonCosmeticProductText(p.name) || isNonCosmeticProductText(p.brand)) {
       return false;
     }
+    const fromShop = p.id.startsWith(SHOP_ID_PREFIX) || isSellerTextProduct(p);
+    if (!fromShop && namesSearchIntent(text)) return false;
 
     // ブランド名が一般名詞である場合は即NG（Gemini判断）
     if (isGenericCosmeticTerm(p.brand)) {
