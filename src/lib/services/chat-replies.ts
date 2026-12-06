@@ -354,6 +354,20 @@ function groupWordHits(norm: string, includeNegated: boolean) {
 }
 
 /**
+ * 文章を語（空白で区切った部分）ごとに正規化してつなぐ。正規化は空白を消すので、語の始まりの位置を starts に残す
+ * （「キュレル セラミド」の「セラミド」は、前の語のカタカナに続いていても語の途中ではない）
+ */
+function normalizedWords(text: string): { norm: string; starts: Set<number> } {
+  const starts = new Set<number>();
+  let norm = '';
+  for (const word of text.normalize('NFKC').split(/\s+/)) {
+    starts.add(norm.length);
+    norm += normalizeIngredientName(word);
+  }
+  return { norm, starts };
+}
+
+/**
  * 文章に出てくる既知成分を取り出す（長い名前を優先し、重なる一致は捨てる）。
  * 「ジプロピレングリコール」の中の「プロピレングリコール」、「セテアリルアルコール」の中の
  * 「アルコール」を拾わないよう、カタカナ語はカタカナの途中では一致させない。
@@ -361,7 +375,7 @@ function groupWordHits(norm: string, includeNegated: boolean) {
  * 代わりの商品探しでは、含まないでほしい成分として拾う（includeNegated）
  */
 export function findIngredientsInText(text: string, { includeNegated = false } = {}): KnownIngredient[] {
-  const norm = normalizeIngredientName(text);
+  const { norm, starts } = normalizedWords(text);
   const ascii = text.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
   const hits: { item: KnownIngredient; start: number; end: number; inAscii: boolean }[] = [];
 
@@ -390,13 +404,14 @@ export function findIngredientsInText(text: string, { includeNegated = false } =
         const end = start + name.length;
         const before = norm[start - 1] ?? '';
         const after = norm[end] ?? '';
-        if (KATAKANA.test(name[0]) && KATAKANA.test(before)) continue;
+        // 空白の後・前は語の境目（語の途中の判定はしない）
+        if (KATAKANA.test(name[0]) && KATAKANA.test(before) && !starts.has(start)) continue;
         // 続くカタカナが「フリー」なら語の終わり（「グリセリンフリー」「サリチル酸フリー」「ビタミンCフリー」。
         // 「グリセリンフリーローション」のように後にカタカナ語が続いてもよい。含まないという意味は下で見る）
         const free = norm.startsWith('フリー', end);
-        if (KATAKANA.test(name[name.length - 1]) && KATAKANA.test(after) && !free) continue;
+        if (KATAKANA.test(name[name.length - 1]) && KATAKANA.test(after) && !free && !starts.has(end)) continue;
         // 「ビタミンC誘導体」「ビタミンCエチル」「アスコルビン酸グルコシド」は、アスコルビン酸とは性質の違う別の成分
-        if (norm.startsWith('誘導体', end) || (/[酸a-z0-9]$/.test(name) && KATAKANA.test(after) && !free)) continue;
+        if (norm.startsWith('誘導体', end) || (/[酸a-z0-9]$/.test(name) && KATAKANA.test(after) && !free && !starts.has(end))) continue;
         // 「無香料」「香料フリー」「パラベン不使用」は、その成分を含まないという意味
         if (!includeNegated && (before === '無' || free || norm.startsWith('不使用', end))) {
           continue;

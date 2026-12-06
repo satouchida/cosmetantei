@@ -7,6 +7,9 @@ import { runAfterResponse } from '../server/cloudflare';
 import { runWorkersAI } from '../server/workers-ai';
 import { isCosmeticTopicRelevant, isJailbreakAttempt, OFF_TOPIC_REPLY_JA } from './gemini';
 import { isGreetingOrConsultation } from './query-check';
+import { findIngredientsInText } from './chat-replies';
+import { resolveBrand, SEED_INDEX } from './brand-suggest';
+import { kindsInText } from '../analyzer/product-category';
 import { SUB_KIND_CHOICE_LABELS } from './subkind-choice';
 import { ClefModel, clefModelId, clefModelSetting } from './clef-models';
 
@@ -167,6 +170,18 @@ const REACTION_PATTERN = /肌荒れ(した|しました)|荒れた|赤くなっ�
 const PRICE_PATTERN = /最安|安く買|安い店|安いお店|価格|値段|どこで買|どこに売|どこで売|いくら/;
 const ALTERNATIVE_PATTERN = /代わり|代替|似た|似てる|乗り換え|おすすめ|入っていない|入ってない|不使用の|フリーの/;
 const CAUSE_PATTERN = /比較|あぶり出し|原因/;
+/** 成分のことを聞く言い方。無ければ、ブランド・種類の語と並んだ成分名は製品の名前の一部（「キールズ レチノール 美容液」） */
+const INGREDIENT_QUESTION_PATTERN = /とは|って|何|なに|働き|効果|効く|役割|刺激|どんな|教えて|知りたい|入って|[?？]/;
+
+/**
+ * 成分名を含む文が、製品を探す言い方か：成分のことを聞く言い方が無く、一覧のブランドで始まるか種類の語（美容液・クリーム）がある。
+ * ブランドは検索語と同じ読み方（resolveBrand：「VT CICA …」の2文字の「VT」も先頭なら分かる）。
+ * カタカナの語の途中の種類の語は数えない（「ティーツリーオイル」の「オイル」。kindsInText の語の判定）
+ */
+function namesProductWithIngredient(message: string): boolean {
+  if (INGREDIENT_QUESTION_PATTERN.test(message)) return false;
+  return kindsInText(message).size > 0 || !!resolveBrand(message, SEED_INDEX);
+}
 
 /**
  * キーワード判定（Clef が使えない場合のフォールバック、および shadow / off モードでの動作）
@@ -185,15 +200,15 @@ export function classifyWithHeuristics(message: string): Omit<GateDecision, 'sou
   if (ALTERNATIVE_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_alternative' };
   if (CAUSE_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_cause' };
 
-  // 成分名は「教えて」などの汎用的な相談語より優先する（ただし肌荒れの訴えは原因特定）
-  const lower = message.toLowerCase();
-  const mentionsIngredient = KNOWN_INGREDIENTS.some(
-    (ing) =>
-      message.includes(ing.nameJa) || ing.aliases.some((a) => a.length >= 2 && lower.includes(a.toLowerCase()))
-  );
+  // 成分名は「教えて」などの汎用的な相談語より優先する（ただし肌荒れの訴えは原因特定）。成分名は語として探す
+  // （英字の別名が別の語の途中に当たらない：「limit」の「mit」、「yamaha」の「aha」。返答の成分の説明と同じ照合）
+  const mentionsIngredient = findIngredientsInText(message).length > 0;
   // 「〜で肌荒れした」は、成分名を含んでいても原因特定（「香料入りの化粧水で肌荒れした」など）
   if (REACTION_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_cause' };
-  if (mentionsIngredient) return { scope: 'in_scope', intent: 'ingredient_question' };
+  // 製品名に成分名のあるもの（「VT CICA デイリースージングマスク」）は、成分の質問ではなく製品を探す（Web で調べる）
+  if (mentionsIngredient) {
+    return { scope: 'in_scope', intent: namesProductWithIngredient(message) ? 'product_lookup' : 'ingredient_question' };
+  }
   if (isGreetingOrConsultation(message)) return { scope: 'in_scope', intent: 'greeting_or_help' };
   return { scope: 'in_scope', intent: 'product_lookup' };
 }

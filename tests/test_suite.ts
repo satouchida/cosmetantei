@@ -16927,3 +16927,25 @@ test('274. アルコールフリーの印: every drying alcohol in the ingredien
   // A list with unnamed ingredients still can't say "free of"
   assert.strictEqual(freeOfFlags(verifiedProduct({ ingredients: ['水', 'BG'], undisclosedIngredientCount: 2 })).alcoholFree, undefined);
 });
+
+test('275. Chat gate fallback (Clef unsure or down): ingredient names are matched as words (「limit」「yamaha」 are not ingredient questions), a product name with an ingredient in it plus a listed brand or a kind word is a product lookup (web research), and a question about an ingredient stays an ingredient question; a space after a katakana brand is a word boundary (「キュレル セラミド」 finds セラミド) (docs/plans/launch-fixes-and-monetization-ui.md, Package 1.4)', async () => {
+  const { classifyWithHeuristics } = await import('../src/lib/services/chat-gate');
+  const { findIngredientsInText } = await import('../src/lib/services/chat-replies');
+  const intent = (m: string) => classifyWithHeuristics(m).intent;
+
+  for (const m of ['limit', 'yamaha']) assert.notStrictEqual(intent(m), 'ingredient_question', m);
+  for (const m of ['VT CICA デイリースージングマスク', 'キールズ レチノール 美容液', 'HABA スクワラン', 'セラミド クリーム', 'ビタミンC誘導体 美容液']) {
+    assert.strictEqual(intent(m), 'product_lookup', m);
+  }
+  for (const m of ['ナイアシンアミドとは？', 'ナイアシンアミド', 'レチノールって刺激ある？', 'グリセリンの働きを教えて', 'キュレル セラミド 入ってる？']) {
+    assert.strictEqual(intent(m), 'ingredient_question', m);
+  }
+  // A kind word inside a katakana ingredient name (「オイル」) is not a kind word
+  assert.strictEqual(intent('ティーツリーオイル'), 'ingredient_question');
+  assert.strictEqual(intent('香料入りの化粧水で肌荒れした'), 'find_cause');
+
+  assert.deepStrictEqual(findIngredientsInText('キュレル セラミド 入ってる？').map((k) => k.id), ['ceramides']);
+  // Without a space it is still one katakana word, and a fatty alcohol is not the drying-alcohol group
+  assert.deepStrictEqual(findIngredientsInText('キュレルセラミド'), []);
+  assert.deepStrictEqual(findIngredientsInText('セテアリルアルコール'), []);
+});
