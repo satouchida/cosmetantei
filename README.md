@@ -215,8 +215,9 @@ and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
   as `capped`.
 - **Per-client daily budgets:** per IP, per IPv4 /24, per cloud network and per session. After
   half of the day's budget is spent, they drop to a smaller percentage.
-- **Per-request cap:** one request reserves at most $0.30 of paid calls and starts no new paid
-  call after 60 seconds.
+- **Per-request cap:** one request reserves at most $0.60 of paid calls (`SPEND_PER_REQUEST_USD`)
+  and starts no new paid call after 60 seconds. That fits one web research with each page re-read
+  alone after the 2027-01-01 Gemini price rise (test 273).
 - **Telling the user:** when a paid call the user is waiting for is refused by a limit, the
   route adds `X-Spend-Limit: month | day | client | minute | unavailable`
   (`src/lib/server/api-route.ts`). `apiFetch` reads it and the chat shows one calm notice above the

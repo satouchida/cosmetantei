@@ -5,7 +5,7 @@ import { REFRESH_PER_DAY } from '../lib/services/refresh-limits';
  * 毎日の予定の仕事（wrangler.toml の [triggers]）：src/lib/data/seed-products.ts の製品を1つずつ、
  * POST /api/internal/seed で保存する。始める製品は日ごとにずらす（seedStartIndex）。
  * - 自分自身への Service binding（SELF）で呼ぶ：製品ごとに別の呼び出しになり、無料プランの CPU 時間（1回 10ms）と
- *   1回の要求の費用の上限（$0.30）を、製品ごとに使える。ネットワークは通らない
+ *   1回の要求の費用の上限（SPEND_PER_REQUEST_USD）を、製品ごとに使える。ネットワークは通らない
  * - 失敗しても次の製品へ進む。結果は件数だけをログに出す（[seed] の行）
  * 毎日の調べ直し（runRefreshSchedule。別の予定 REFRESH_CRON）：一覧の期限の近い製品を1つずつ、最大 REFRESH_PER_DAY 回
  * 調べ直す（{ refresh: true }。[verified-refresh] の行）。調べる製品が無くなったら（'none'）やめる。

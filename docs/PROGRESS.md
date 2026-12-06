@@ -112,10 +112,10 @@ From [03, Product](review/03-other-upgrades.md#product):
 
 ## Watch
 
-- **Before 2027-01-01:** the Gemini price doubles (`src/lib/server/prices.ts`). The per-request cap
-  `SPEND_PER_REQUEST_USD` (0.3) then no longer fits one web research (about $0.30 per 3-page read
-  plus search), so research would quietly come back incomplete. Raise it (and review the day and
-  client budgets) or derive it from the price table, with a test, before that date.
+- **Before 2027-01-01:** the Gemini price doubles (`src/lib/server/prices.ts`). Done 2026-12-06:
+  `SPEND_PER_REQUEST_USD` and `SPEND_PER_NEW_SESSION_USD` are $0.60 and `SPEND_PER_CLIENT_USD`
+  $1.00, so a web research with each page re-read alone still fits (test 273). Still to do: review
+  the day and month budgets against the measured cost per user.
 
 - **Ingredient database review:** due 2027-10-12; test 55 warns in CI. At the same review, check
   whether JCIA has published a newer quasi-drug name list (current: 2008-03-25 edition).

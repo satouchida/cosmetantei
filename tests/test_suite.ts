@@ -16825,3 +16825,80 @@ test('272. Seeding: a paid lookup that failed (the page read returned a Gemini e
     clearGatewayEnv();
   }
 });
+
+test('273. Spend caps: after the 2027-01-01 Gemini price rise, a 3-page read stopped for recitation can still re-read each page alone within the per-request and new-session caps in wrangler.toml; either old $0.30 cap alone refuses the third re-read (docs/plans/launch-fixes-and-monetization-ui.md, Package 1.1)', async (t) => {
+  const { readFileSync } = await import('node:fs');
+  const { readProductPages } = await import('../src/lib/services/page-reader');
+  const { withUsageRoute } = await import('../src/lib/server/usage');
+  const { reserveSpend, resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { WEB_SEARCH_COST_MICROS } = await import('../src/lib/server/prices');
+
+  const vars = readFileSync('wrangler.toml', 'utf8');
+  const usd = (name: string): string => {
+    const m = vars.match(new RegExp(`^${name} = "([0-9.]+)"$`, 'm'));
+    assert.ok(m, `${name} is set in wrangler.toml`);
+    return m[1];
+  };
+
+  const urls = ['https://shop-a.example/p/1', 'https://shop-b.example/p/2', 'https://shop-c.example/p/3'];
+  let singleReads = 0;
+  const reply = (finishReason: string, promptTokenCount: number, candidatesTokenCount: number) =>
+    new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: finishReason === 'STOP' ? '[]' : '' }] }, finishReason }],
+        usageMetadata: { promptTokenCount, candidatesTokenCount },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    if (!String(url).includes('generateContent')) return new Response('offline in tests', { status: 503 });
+    const sent = String(init?.body);
+    const pages = urls.filter((u) => sent.includes(u)).length;
+    // Workers Logs: a read stopped for recitation is billed about 600 prompt tokens; the largest page read was 43k
+    if (pages > 1) return reply('RECITATION', 650, 0);
+    singleReads += 1;
+    return reply('STOP', 43_000, 1_000);
+  }) as typeof fetch;
+
+  const names = ['SPEND_PER_REQUEST_USD', 'SPEND_PER_NEW_SESSION_USD', 'SPEND_PER_CLIENT_USD'];
+  const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+  const originalFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-02T00:00:00Z') });
+  // A chat request from a Turnstile session under 30 minutes old: the web search, then the page read
+  const research = async (perRequest: string, perNewSession: string) => {
+    resetSpendCap();
+    singleReads = 0;
+    process.env.SPEND_PER_REQUEST_USD = perRequest;
+    process.env.SPEND_PER_NEW_SESSION_USD = perNewSession;
+    process.env.SPEND_PER_CLIENT_USD = usd('SPEND_PER_CLIENT_USD');
+    return withUsageRoute(
+      'chat',
+      async () => {
+        assert.ok(await reserveSpend('web_search', WEB_SEARCH_COST_MICROS.exa), 'The search fits');
+        await readProductPages(urls, 'テストブランド 化粧水', { skipCache: true });
+        return singleReads;
+      },
+      [{ kind: 'new_session', key: 'sess:t273' }]
+    )();
+  };
+  try {
+    setGatewayEnv();
+    globalThis.fetch = fetchFn;
+    assert.strictEqual(
+      await research(usd('SPEND_PER_REQUEST_USD'), usd('SPEND_PER_NEW_SESSION_USD')),
+      3,
+      'With the caps in wrangler.toml, each of the three pages is re-read alone'
+    );
+    // Each old $0.30 cap alone refuses the third re-read (two fit: search + the settled batch + 2 × about $0.14)
+    assert.strictEqual(await research('0.3', usd('SPEND_PER_NEW_SESSION_USD')), 2, 'The old per-request cap refuses the third re-read');
+    assert.strictEqual(await research(usd('SPEND_PER_REQUEST_USD'), '0.3'), 2, 'The old new-session cap refuses the third re-read');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    resetSpendCap();
+    for (const n of names) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+  }
+});

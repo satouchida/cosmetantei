@@ -123,10 +123,11 @@ CHAT_GATE_MODE = "enforce"
 SPEND_BUDGET_USD = "10/100"
 # 利用者（IP。IPv6 は /48）ごとの1日あたりの上限（USD）。1人で全員の予算を使い切れないように。
 # "0" は「上限なし」ではなく、利用者からの有料の呼び出しをすべて断る
-SPEND_PER_CLIENT_USD = "0.5"
+SPEND_PER_CLIENT_USD = "1.0"
 # 発行してからこの分数までの Turnstile のセッションは、上限をこの額（USD/日）にする。Turnstile を解く業者で
-# 新しいセッションを次々に作られても、1つあたりの額を小さくする。製品を Web で1回調べられる額（$0.30 前後）は残す
-SPEND_PER_NEW_SESSION_USD = "0.3"
+# 新しいセッションを次々に作られても、1つあたりの額を小さくする。2027-01-01 の Gemini の値上げの後も、製品を Web で
+# 調べられる額（1回 $0.30 前後、ページを1つずつ読み直すと $0.43 前後。テスト 273）は残す
+SPEND_PER_NEW_SESSION_USD = "0.6"
 SPEND_NEW_SESSION_MINUTES = "30"
 # IP を並べて予算を使い切られないよう、まとめて数える上限（USD/日）。IPv4 の /24（隣り合う 256 個）ごとと、
 # クラウドの事業者（src/lib/server/hosting-networks.ts）ごと
@@ -153,8 +154,10 @@ SPEND_BACKGROUND_SHARE = "0.5"
 # 楽天・Yahoo! の API（無料）。アプリ ID ごとに1秒に1回までの規約に合わせ、全体で1分あたりの件数を数える
 SPEND_PER_MINUTE_RAKUTEN_API = "50"
 SPEND_PER_MINUTE_YAHOO_API = "50"
-# 1回の要求で確保してよい有料の呼び出しの見積もりの合計（ドル）。60 秒を過ぎたら新しい有料の呼び出しはしない
-SPEND_PER_REQUEST_USD = "0.3"
+# 1回の要求で確保してよい有料の呼び出しの見積もりの合計（ドル）。60 秒を過ぎたら新しい有料の呼び出しはしない。
+# 2027-01-01 から Gemini の単価が倍になる（src/lib/server/prices.ts）。3ページの読み取りが著作物の引用で止められ、
+# 1ページずつ読み直すと見積もりで約 $0.43 になるので、それが入る額にする（テスト 273）
+SPEND_PER_REQUEST_USD = "0.6"
 # 楽天の API に送る Origin。楽天のアプリに登録したサイトでないと 403 になる
 RAKUTEN_API_ORIGIN = "https://cosmetantei.app"
 # 検索結果の Clef フィルター: off | shadow | enforce。既定は off（2026-10-13 の評価で、今の検索結果に取り除く候補が無かったため）

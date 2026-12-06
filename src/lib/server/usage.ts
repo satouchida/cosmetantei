@@ -64,9 +64,10 @@ const routeContext = new AsyncLocalStorage<{
 }>();
 
 /**
- * 1回の要求で確保してよい有料の呼び出しの見積もりの合計（[vars] の SPEND_PER_REQUEST_USD、既定 $0.30）。
- * 調べものの段が重なっても、1回の要求で利用者の1日の予算（$0.50）を使い切らないように。
- * 製品を Web で調べる1回は、見積もりで約 $0.19〜0.29
+ * 1回の要求で確保してよい有料の呼び出しの見積もりの合計（[vars] の SPEND_PER_REQUEST_USD。無いときは $0.30）。
+ * 調べものの段が重なっても、1回の要求で利用者の1日の予算を使い切らないように。
+ * 2027-01-01 の Gemini の値上げの後は、検索と3ページの読み取りで見積もり約 $0.30、3ページの読み取りが
+ * 著作物の引用で止められて1ページずつ読み直すと約 $0.43（wrangler.toml は $0.60。テスト 273）
  */
 const DEFAULT_REQUEST_SPEND_USD = 0.3;
 function maxRequestSpendMicros(): number {
