@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Product, UserRoutineState } from '@/lib/types';
 import {
   getUsableServerSnapshot,
@@ -39,6 +39,15 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
     badRef.current = change(badRef.current);
     setBadState(badRef.current);
   };
+  // 肌荒れしたコスメは保存しないので、リストがある間は、ページを閉じる・読み込み直す前に確かめる
+  // （Instagram・Threads のアプリの中のブラウザで、うっかり閉じて消えないように）
+  const hasBad = badProducts.length > 0;
+  useEffect(() => {
+    if (!hasBad) return;
+    const confirmLeave = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', confirmLeave);
+    return () => window.removeEventListener('beforeunload', confirmLeave);
+  }, [hasBad]);
   // 使えるコスメはこの端末のブラウザに保存する（src/lib/usable-products.ts）。ほかのタブで、このタブの肌荒れした
   // コスメにある製品が使えるコスメに追加されたときは、このタブでは肌荒れしたコスメだけに出す（1つの製品は1つのリスト）
   const storedUsable = useSyncExternalStore(subscribeUsable, getUsableSnapshot, getUsableServerSnapshot);

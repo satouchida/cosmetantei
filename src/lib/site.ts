@@ -1,6 +1,10 @@
 /** 公開する URL（canonical・OGP・sitemap・robots の基準。workers.dev のアドレスは検索に出さない） */
 export const SITE_URL = 'https://cosmetantei.app';
 
+/** 公式の SNS（トップ画面と規約のページの下に出す。owner 2026-12-05。Threads は threads.com のアドレス） */
+export const INSTAGRAM_URL = 'https://www.instagram.com/cosmetantei.app/';
+export const THREADS_URL = 'https://www.threads.com/@cosmetantei.app';
+
 /**
  * 連絡先のメールアドレス（不具合の報告・お問い合わせ）。収集ボットに拾われないよう、ページの HTML にもスクリプトにも
  * 1つの文字列としては書かない：2つに分けて持ち、使うときにつなぐ（ブラウザでは描画の後。src/components/legal/ContactEmail.tsx）

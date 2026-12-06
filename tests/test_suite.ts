@@ -17262,3 +17262,47 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
   assert.ok(read('src/app/dev/gallery/page.tsx').includes('differentialSample: performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE]),'));
   assert.ok(read('src/app/dev/gallery/Gallery.tsx').includes('<DifferentialResultCard result={r.differentialSample} sample />'));
 });
+
+test('282. Sharing: the image dialog copies the share link (the same #r= link as the QR code) and the share text names the site; the page footer links the official Instagram and Threads accounts; leaving the page asks first while the 肌荒れしたコスメ list (never saved) has products (docs/plans/launch-fixes-and-monetization-ui.md, Package 2.4)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  const { INSTAGRAM_URL, THREADS_URL, SITE_URL, LEGAL_VERSION } = await import('../src/lib/site');
+
+  // 共有リンク：読み込み用のデータを入れたときだけ（QR コードと同じ encodeShareLink の結果）
+  const dialog = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.ok(dialog.includes('setResult({ includeData, rendered: { blob, url, shareUrl, qrSkipped: includeData && !shareUrl } });'));
+  assert.ok(dialog.includes('const shareUrl = includeData ? await encodeShareLink(snapshot) : null;'));
+  assert.ok(dialog.includes('await navigator.clipboard.writeText(rendered.shareUrl);'));
+  assert.ok(dialog.includes("setStatus('共有リンクをコピーしました');") && dialog.includes("setStatus('コピーできませんでした。');"));
+  assert.match(dialog, /\{rendered\?\.shareUrl && \(\s*<button type="button" onClick=\{copyLink\} className=\{`col-span-2 \$\{buttonSecondaryCompact\}`\}>/);
+  assert.ok(dialog.includes('<span>共有リンクを<wbr />コピー</span>'));
+  // 結果は role="status" の行に出る（読み上げられる）
+  assert.ok(dialog.includes('<p role="status" className="text-xs text-ink-muted min-h-4">'));
+  assert.ok(dialog.includes('text: `コスメ探偵のマイルーティン ${SITE_URL} #コスメ探偵`'));
+  assert.strictEqual(SITE_URL, 'https://cosmetantei.app');
+  // 規約に共有リンクが書いてある（同意の版は変えない）
+  assert.ok(read('src/app/terms/page.tsx').includes('共有リンク（https://cosmetantei.app/#r=…）'));
+  assert.ok(read('src/app/privacy/page.tsx').includes('共有リンク（https://cosmetantei.app/#r=…）'));
+  assert.strictEqual(LEGAL_VERSION, '2026-10-30-2');
+
+  // 公式の SNS：ただのリンク（新しいタブ、Referer を送らない）。押すまで何も読み込まない
+  assert.strictEqual(INSTAGRAM_URL, 'https://www.instagram.com/cosmetantei.app/');
+  assert.strictEqual(THREADS_URL, 'https://www.threads.com/@cosmetantei.app');
+  const legal = read('src/components/legal/LegalPage.tsx');
+  const links = legal.slice(legal.indexOf('export const LegalLinks'), legal.indexOf('</nav>', legal.indexOf('export const LegalLinks')));
+  for (const [name, constant] of [['Instagram', 'INSTAGRAM_URL'], ['Threads', 'THREADS_URL']]) {
+    assert.ok(
+      links.includes(`<a href={${constant}} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center hover:underline">\n      ${name}\n      <span className="sr-only">（新しいタブで開く）</span>`),
+      name
+    );
+  }
+  assert.ok(links.indexOf('<BugReportLink') < links.indexOf('INSTAGRAM_URL'), 'after the bug report link');
+
+  // 肌荒れしたコスメ（保存しない）がある間だけ、ページを離れる前に確かめる。無くなったら外す
+  const lists = read('src/components/chat/useRoutineLists.ts');
+  assert.ok(lists.includes('const hasBad = badProducts.length > 0;'));
+  assert.match(
+    lists,
+    /useEffect\(\(\) => \{\s*if \(!hasBad\) return;\s*const confirmLeave = \(e: BeforeUnloadEvent\) => e\.preventDefault\(\);\s*window\.addEventListener\('beforeunload', confirmLeave\);\s*return \(\) => window\.removeEventListener\('beforeunload', confirmLeave\);\s*\}, \[hasBad\]\);/
+  );
+});

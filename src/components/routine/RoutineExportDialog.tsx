@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Download, Image as ImageIcon, Loader2, Share2, X } from 'lucide-react';
+import { Download, Image as ImageIcon, Link2, Loader2, Share2, X } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
 import { buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from '../ui/design';
 import { isPersistable } from '@/lib/usable-products';
 import { encodeShareLink, excludedCount, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
 import { renderRoutineImage } from '@/lib/client/routine-image';
+import { SITE_URL } from '@/lib/site';
 
 interface RoutineExportDialogProps {
   snapshot: RoutineSnapshot;
@@ -19,6 +20,8 @@ interface RoutineExportDialogProps {
 interface Rendered {
   blob: Blob;
   url: string;
+  /** 2つのリストを読み込める共有リンク（https://cosmetantei.app/#r=…）。読み込み用のデータを入れないとき・入りきらないときは null */
+  shareUrl: string | null;
   /** QR コードに入りきらなかった（ファイルの中のデータだけ） */
   qrSkipped: boolean;
 }
@@ -66,7 +69,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
         });
         if (cancelled) return;
         url = URL.createObjectURL(blob);
-        setResult({ includeData, rendered: { blob, url, qrSkipped: includeData && !shareUrl } });
+        setResult({ includeData, rendered: { blob, url, shareUrl, qrSkipped: includeData && !shareUrl } });
         setStatus('画像ができました');
       } catch (err) {
         console.error('Routine image failed:', err instanceof Error ? err.message : err);
@@ -90,7 +93,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
     if (!file || sharingRef.current) return;
     sharingRef.current = true;
     try {
-      await navigator.share({ files: [file], text: 'コスメ探偵のマイルーティン #コスメ探偵' });
+      await navigator.share({ files: [file], text: `コスメ探偵のマイルーティン ${SITE_URL} #コスメ探偵` });
       setStatus('共有しました');
     } catch (err) {
       // 共有の画面を閉じただけなら何もしない
@@ -98,6 +101,17 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
       setStatus('共有できませんでした。「画像を保存」から保存してください。');
     } finally {
       sharingRef.current = false;
+    }
+  };
+
+  /** 共有リンク（QR コードと同じ内容）をコピーする。LINE などに画像なしで送れる */
+  const copyLink = async () => {
+    if (!rendered?.shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(rendered.shareUrl);
+      setStatus('共有リンクをコピーしました');
+    } catch {
+      setStatus('コピーできませんでした。');
     }
   };
 
@@ -204,6 +218,12 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             <Download className="w-5 h-5" aria-hidden />
             <span>画像を<wbr />保存</span>
           </button>
+          {rendered?.shareUrl && (
+            <button type="button" onClick={copyLink} className={`col-span-2 ${buttonSecondaryCompact}`}>
+              <Link2 className="w-5 h-5" aria-hidden />
+              <span>共有リンクを<wbr />コピー</span>
+            </button>
+          )}
         </div>
         <p role="status" className="text-xs text-ink-muted min-h-4">
           {status ?? (rendered || error ? null : '画像を作っています…')}

@@ -1,7 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
-import { AFFILIATE_DISCLOSURE } from '@/lib/site';
+import { AFFILIATE_DISCLOSURE, INSTAGRAM_URL, THREADS_URL } from '@/lib/site';
 import { BugReportLink } from './ContactEmail';
 
 /** 利用規約・プライバシーポリシーの見出しと本文の体裁 */
@@ -76,10 +76,11 @@ export const ExternalLink: React.FC<{ href: string; children?: React.ReactNode }
 
 /**
  * トップ画面と規約のページの下に出す、規約へのリンク（電気通信事業法の外部送信規律：1回の操作で届く位置）と、
- * 不具合の報告（メールを開く。本文はひな形だけ。アドレスはブラウザで組み立てる：ContactEmail.tsx）
+ * 不具合の報告（メールを開く。本文はひな形だけ。アドレスはブラウザで組み立てる：ContactEmail.tsx）と、公式の SNS
+ * （ただのリンク。押すまで何も読み込まない・送らない）
  */
 export const LegalLinks: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <nav aria-label="規約とお問い合わせ" className={`flex flex-wrap gap-x-4 text-xs text-ink-muted ${className}`}>
+  <nav aria-label="規約・お問い合わせ・公式SNS" className={`flex flex-wrap gap-x-4 text-xs text-ink-muted ${className}`}>
     <Link href="/terms" className="inline-flex min-h-11 items-center hover:underline">
       利用規約
     </Link>
@@ -87,5 +88,13 @@ export const LegalLinks: React.FC<{ className?: string }> = ({ className = '' })
       プライバシーポリシー（外部送信について）
     </Link>
     <BugReportLink className="inline-flex min-h-11 items-center hover:underline" />
+    <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center hover:underline">
+      Instagram
+      <span className="sr-only">（新しいタブで開く）</span>
+    </a>
+    <a href={THREADS_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center hover:underline">
+      Threads
+      <span className="sr-only">（新しいタブで開く）</span>
+    </a>
   </nav>
 );
