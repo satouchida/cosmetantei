@@ -41,6 +41,7 @@ import {
 
 export interface GalleryResults {
   analysis: ProductAnalysisResult;
+  analysisSafe: ProductAnalysisResult;
   analysisLong: ProductAnalysisResult;
   analysisLatin: ProductAnalysisResult;
   analysisStandard: ProductAnalysisResult;
@@ -225,6 +226,22 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
             onAddToBadRoutine={noop}
             onAddToUsableRoutine={noop}
             onFindAlternatives={noop}
+          />
+        </Bubble>
+      ),
+    },
+    {
+      id: 'analysis-safe',
+      title: '成分の分析（刺激になりやすい成分なし・販売ページのリンク）',
+      layout: 'chat',
+      render: () => (
+        <Bubble>
+          <IngredientAnalysisCard
+            analysis={r.analysisSafe}
+            onAddToBadRoutine={noop}
+            onAddToUsableRoutine={noop}
+            onFindAlternatives={noop}
+            onPriceLookup={noop}
           />
         </Bubble>
       ),

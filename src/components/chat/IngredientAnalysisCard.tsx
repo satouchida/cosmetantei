@@ -18,6 +18,8 @@ import { SoothingIngredientsSection } from './SoothingIngredientsSection';
 import { AIRatedIngredients } from './AIRatedIngredients';
 import { FullIngredientList } from './FullIngredientList';
 import { AnalysisRoutineActions } from './AnalysisRoutineActions';
+import { AnalyzedProductShopLinks } from './AnalyzedProductShopLinks';
+import { showsShopLinks } from '@/lib/analysis-shop-links';
 import { mildCautionNames } from '@/lib/caution-reason';
 import { productCategory } from '@/lib/analyzer/product-category';
 import { badge as badgeClass, busyLook, buttonSecondary, card, riskOf } from '../ui/design';
@@ -157,6 +159,11 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
           {/* 探した商品には販売ページ（アフィリエイト）のリンクが付く */}
           <span className={badgeClass('neutral')}>PR</span>
         </button>
+      )}
+
+      {/* 刺激になりやすい成分なしの製品は、その場で販売ページ・価格を探せる（PR。出す条件は showsShopLinks） */}
+      {showsShopLinks(analysis) && (
+        <AnalyzedProductShopLinks product={product} onPriceLookup={onPriceLookup} busy={busy} />
       )}
 
       <MedicalNotice subject="この成分チェック" />

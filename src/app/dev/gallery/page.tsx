@@ -5,6 +5,7 @@ import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/dif
 import {
   aiRatedLotion,
   aiRatings,
+  ihada,
   importedCream,
   longJapanese,
   longLatinName,
@@ -34,6 +35,7 @@ export default async function GalleryPage({
   // 分析の結果は、本物の分析（ルールだけで動き、API を呼ばない）で作る。型を変えても見本が古くならない
   const results = {
     analysis: analyzeProduct(melano),
+    analysisSafe: analyzeProduct(ihada),
     analysisLong: analyzeProduct(longJapanese),
     analysisLatin: analyzeProduct(longLatinName),
     analysisStandard: analyzeProduct(importedCream),

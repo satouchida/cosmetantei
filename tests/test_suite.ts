@@ -6826,7 +6826,7 @@ test('109. Terms and privacy pages: required notices, and the facts they state m
   assert.ok(privacy.includes('HttpOnly') && privacy.includes('Secure'));
   assert.match(read('next.config.mjs'), /Strict-Transport-Security/);
   // 販売ページへのリンクは Referer を送らない。ポリシーに「遷移元のアドレスを送る」と書かない
-  for (const f of ['AmazonAlternativeCard', 'PriceResultCard', 'ProductSuggestionCard', 'ProductSourceLink']) {
+  for (const f of ['AmazonAlternativeCard', 'AnalyzedProductShopLinks', 'PriceResultCard', 'ProductSuggestionCard', 'ProductSourceLink']) {
     assert.match(read(`src/components/chat/${f}.tsx`), /noreferrer/);
   }
   assert.match(read('src/components/search/ShopProductSummary.tsx'), /noreferrer/);
@@ -7198,6 +7198,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'chat/AIRatedIngredients': 'part of IngredientAnalysisCard (checked in /dev/gallery)',
     'chat/FullIngredientList': 'part of IngredientAnalysisCard (checked in /dev/gallery)',
     'chat/AnalysisRoutineActions': 'part of IngredientAnalysisCard (checked in /dev/gallery)',
+    'chat/AnalyzedProductShopLinks': 'part of IngredientAnalysisCard (checked in /dev/gallery)',
     'routine/BadProductsSection': 'part of RoutineSidebar (checked in /dev/gallery)',
     'routine/UsableProductsSection': 'part of RoutineSidebar (checked in /dev/gallery)',
     'routine/RoutineImageButtons': 'part of RoutineSidebar (checked in /dev/gallery)',
@@ -17077,4 +17078,51 @@ test('278. Brand sites checked 2026-12-06 are trusted (セタフィル, ビオ�
   ]) {
     assert.ok(!isTrustedSource(url), url);
   }
+});
+
+test('279. A safe single-product analysis gets a PR section to find the product in shops (Amazon, 楽天・Yahoo! prices, Qoo10, Yahoo!ショッピング), only for safe products within the Japanese standard that the app may keep; links are sponsored, read out the cleaned name, and carry the PR and search-results notes (docs/plans/launch-fixes-and-monetization-ui.md, Package 2.1)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (file: string) => readFileSync(file, 'utf8');
+  const links = read('src/components/chat/AnalyzedProductShopLinks.tsx');
+  const card = read('src/components/chat/IngredientAnalysisCard.tsx');
+
+  // 出すのは「刺激になりやすい成分なし」・日本の基準の中・保存してよい製品（入力した成分表示・お店の説明から読んだ製品は出さない）
+  const { showsShopLinks } = await import('../src/lib/analysis-shop-links');
+  const { analyzeProduct } = await import('../src/lib/analyzer/ingredient-analyzer');
+  const { ihada } = await import('../src/lib/dev/gallery-fixtures');
+  const safe = analyzeProduct(ihada);
+  assert.strictEqual(safe.overallRiskLevel, 'safe');
+  assert.ok(showsShopLinks(safe));
+  for (const level of ['caution', 'warning', 'insufficient_data'] as const) {
+    assert.ok(!showsShopLinks({ ...safe, overallRiskLevel: level }), level);
+  }
+  assert.ok(!showsShopLinks({ ...safe, outsideJpStandard: true }));
+  assert.ok(!showsShopLinks({ ...safe, product: { ...ihada, ingredientSource: 'user_label' } }), 'Typed label');
+  assert.ok(!showsShopLinks({ ...safe, product: { ...ihada, ingredientSource: 'shop_listing' } }), 'Rakuten description');
+  assert.ok(!showsShopLinks({ ...safe, product: { ...ihada, ingredientSource: 'shop_yahoo' } }), 'Yahoo! description');
+  // カードは AI の評価で差し替わった分析で決め、医療の注意より前に出す
+  assert.match(card, /\{showsShopLinks\(analysis\) && \(\s*<AnalyzedProductShopLinks product=\{product\} onPriceLookup=\{onPriceLookup\} busy=\{busy\} \/>/);
+  assert.ok(card.indexOf('<AnalyzedProductShopLinks') < card.indexOf('<MedicalNotice'));
+
+  // PR の見出し、リンクはその場で作り、sponsored。読み上げはブランドの行と飾りを外した名前
+  assert.ok(links.includes('この商品の<wbr />販売ページ・<wbr />価格を探す') && links.includes("badge('neutral')}>PR<"));
+  assert.ok(links.includes('buildAmazonAffiliateUrl(product.brand, product.name)'));
+  assert.ok(links.includes('buildQoo10AffiliateUrl(product.brand, product.name)'));
+  assert.ok(links.includes('buildYahooAffiliateUrl(product.brand, product.name)'));
+  assert.strictEqual((links.match(/rel="noopener noreferrer sponsored nofollow"/g) ?? []).length, 3);
+  assert.ok(links.includes('const spokenName = `${label.brand} ${label.name}`.trim();'));
+  assert.strictEqual((links.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 3);
+  assert.doesNotMatch(links, /\{product\.name\}/, 'Read-out text uses the cleaned name');
+  assert.ok(links.includes('aria-label={`楽天・Yahoo!の価格を見る（${spokenName}）`}'));
+  assert.ok(links.includes('aria-disabled={busy || undefined}'));
+  // 表示しただけで送信する画像は使わない。PR と検索結果の注意書き（代わりの商品のカードと同じ文）
+  assert.ok(!/valuecommerce|<img/.test(links));
+  const note = (src: string) => src.match(/PR：「Amazonで詳細・価格を見る」[^<]*<br \/>\s*※[^<]*/)?.[0].replace(/\s+/g, ' ');
+  assert.ok(note(links));
+  assert.strictEqual(note(links), note(read('src/components/chat/AmazonAlternativeCard.tsx')));
+  assert.ok(!links.includes('style={{'));
+
+  // 見本の画面（/dev/gallery）に、刺激になりやすい成分なしの分析がある
+  assert.ok(read('src/app/dev/gallery/page.tsx').includes('analysisSafe: analyzeProduct(ihada)'));
+  assert.match(read('src/app/dev/gallery/Gallery.tsx'), /analysis=\{r\.analysisSafe\}[\s\S]{0,200}onPriceLookup=\{noop\}/);
 });
