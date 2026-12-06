@@ -16,6 +16,7 @@ import {
   salicylicToner,
 } from '@/lib/dev/gallery-fixtures';
 import { Gallery } from './Gallery';
+import { SAMPLE_BAD, SAMPLE_USABLE } from '@/lib/sample-routine';
 
 export const metadata: Metadata = { title: '画面一覧（開発用）', robots: { index: false } };
 
@@ -43,6 +44,7 @@ export default async function GalleryPage({
     analysisAI: analyzeProduct(aiRatedLotion, aiRatings),
     differential: performDifferentialAnalysis(routineProducts.bad, routineProducts.safe),
     differentialBadOnly: performDifferentialAnalysis([melano], []),
+    differentialSample: performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE]),
     currentUse: checkCurrentUse([retinolSerum, salicylicToner]),
   };
 

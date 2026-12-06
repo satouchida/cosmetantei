@@ -7,16 +7,19 @@ import { shownProductLabel } from '@/lib/display-brand';
 import { AmazonAlternativeCard } from './AmazonAlternativeCard';
 import { PairFindingList } from './PairFindingList';
 import { MedicalNotice } from './MedicalNotice';
-import { card, panel, RISK_SCALE, riskBadge } from '../ui/design';
+import { badge, card, panel, RISK_SCALE, riskBadge } from '../ui/design';
+import { SAMPLE_NOTE } from '@/lib/sample-routine';
 
 interface DifferentialResultCardProps {
   result: DifferentialAnalysisResult;
   /** 代わりの商品の価格を調べる */
   onPriceLookup?: (product: Product) => void;
   busy?: boolean;
+  /** サンプル（例）の比較（「サンプル」と、利用者の結果でも商品の評価でもないことを書く） */
+  sample?: boolean;
 }
 
-export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ result, onPriceLookup, busy = false }) => {
+export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ result, onPriceLookup, busy = false, sample = false }) => {
   const { badProducts, safeProducts, culprits, summaryJa, adviceJa, safeAlternatives, pairFindings } = result;
 
   return (
@@ -27,10 +30,15 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
           <Flame className="w-[18px] h-[18px]" aria-hidden />
         </div>
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-ink leading-snug">差分分析の結果（原因候補の成分）</h2>
+          <h2 className="text-lg font-semibold text-ink leading-snug">
+            差分分析の結果（原因候補の成分）
+            {sample && <span className={`ml-1.5 align-middle ${badge('neutral')}`}>サンプル</span>}
+          </h2>
           <p className="text-xs text-ink-muted">問題なく使えるコスメに含まれる成分を除外し、原因になりうる成分の候補を絞り込みます</p>
         </div>
       </div>
+
+      {sample && <p className={`font-semibold ${panel('neutral')}`}>{SAMPLE_NOTE}</p>}
 
       {/* Comparison Overview */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

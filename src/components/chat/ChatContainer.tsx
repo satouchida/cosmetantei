@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ChatMessage, Product } from '@/lib/types';
+import { ChatMessage, DifferentialAnalysisResult, Product } from '@/lib/types';
 import { RoutineSidebar } from '../routine/RoutineSidebar';
 import { DIFFERENTIAL_LABEL } from '../routine/routine-labels';
 import { MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
@@ -26,9 +26,16 @@ import { RoutineSummaryBar } from './RoutineSummaryBar';
 import { MessageList } from './MessageList';
 import { ChatInputBar } from './ChatInputBar';
 import { ChatDialogs } from './ChatDialogs';
-import { currentTime, SAMPLE_CUREL, SAMPLE_IHADA, SAMPLE_MELANO, SEARCH_TRAY_ID, WAIT_MESSAGE } from './chat-helpers';
+import { currentTime, messageMeta, SEARCH_TRAY_ID, WAIT_MESSAGE } from './chat-helpers';
+import { RUN_SAMPLE_LABEL } from './quick-replies';
+import { hasOwnProducts, SAMPLE_BAD, SAMPLE_NOTE, SAMPLE_USABLE } from '@/lib/sample-routine';
 
-export const ChatContainer: React.FC = () => {
+interface ChatContainerProps {
+  /** サンプル（例）の比較の結果（トップページがサーバーで作る）。あれば最初の吹き出しにサンプルのボタンを出す */
+  sampleResult?: DifferentialAnalysisResult;
+}
+
+export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-1',
@@ -41,6 +48,7 @@ export const ChatContainer: React.FC = () => {
         '🧴 キュレルの泡洗顔を調べる',
         '💧 トリデンのセラムを調べる',
         '⚡️ メラノCCで赤みが出た',
+        ...(sampleResult ? [RUN_SAMPLE_LABEL] : []),
       ],
     },
   ]);
@@ -119,6 +127,45 @@ export const ChatContainer: React.FC = () => {
   const { offerExportAfterResult, handleExportImage, handleImportImage, importFromFragment } = transfer;
 
   // サーバーに頼む操作とクイック返信ボタン（useChatRequests.ts）
+  /** サンプルの製品をリストに入れる。使えるコスメの分は保存しない（sessionOnly。利用者の保存したリストを書き換えない） */
+  const loadSampleLists = () => {
+    updateBad(() => [...SAMPLE_BAD]);
+    const now = currentTime();
+    updateUsable((prev) => {
+      const kept = prev.filter((e) => !SAMPLE_BAD.some((p) => p.id === e.product.id));
+      const samples = SAMPLE_USABLE.filter((p) => !kept.some((e) => e.product.id === p.id)).map(
+        (product): UsableEntry => ({ product, addedAt: now, inUse: true, sessionOnly: true })
+      );
+      return [...kept, ...samples].slice(0, MAX_USABLE);
+    });
+  };
+
+  /**
+   * 「💡 サンプル（例）で比較を試す」：サーバーで作っておいた比較の結果を、例だと書いて出す（通信しない）。
+   * リストに利用者のコスメがあるときは、リストを変えない（消さない・サンプルと混ぜない）
+   */
+  const handleRunSample = (label: string) => {
+    if (!sampleResult) return;
+    const keepLists = hasOwnProducts(badRef.current, usable);
+    if (!keepLists) loadSampleLists();
+    setMessages((prev) => [
+      ...prev,
+      { ...messageMeta('user-quick'), role: 'user', content: label },
+      {
+        ...messageMeta('bot-sample'),
+        role: 'assistant',
+        content: keepLists
+          ? `${SAMPLE_NOTE}\n\n${sampleResult.summaryJa}\n\nリストにあなたのコスメがあるため、リストは変えていません。`
+          : `${SAMPLE_NOTE}\n\n${sampleResult.summaryJa}\n\nサンプルの商品をリストに入れました（使えるコスメの分は保存しません）。「🔄 リセットする」で肌荒れしたコスメのリストを空にできます。`,
+        differentialAnalysis: sampleResult,
+        sample: true,
+        quickReplies: keepLists
+          ? ['🧴 肌荒れしたコスメを入力する', '🔍 商品名で検索する']
+          : ['💡 原因候補を含まないアイテムは？', '🧴 肌荒れしたコスメを入力する', '🔄 リセットする'],
+      },
+    ]);
+  };
+
   const {
     isLoading,
     loadingText,
@@ -154,6 +201,7 @@ export const ChatContainer: React.FC = () => {
     handleAddToUsable,
     updateBad,
     offerExportAfterResult,
+    runSample: handleRunSample,
   });
 
   const scrollToBottom = () => {
@@ -165,17 +213,9 @@ export const ChatContainer: React.FC = () => {
     scrollToBottom();
   }, [messages, isLoading]);
 
-  /** 開発用のサンプル。使えるコスメの分は保存しない（sessionOnly。利用者の保存したリストを書き換えない） */
+  /** 開発用のサンプル（サイドバーのボタン） */
   const handleLoadSample = () => {
-    updateBad(() => [SAMPLE_MELANO]);
-    const now = currentTime();
-    updateUsable((prev) => {
-      const kept = prev.filter((e) => e.product.id !== SAMPLE_MELANO.id);
-      const samples = [SAMPLE_CUREL, SAMPLE_IHADA]
-        .filter((p) => !kept.some((e) => e.product.id === p.id))
-        .map((product): UsableEntry => ({ product, addedAt: now, inUse: true, sessionOnly: true }));
-      return [...kept, ...samples].slice(0, MAX_USABLE);
-    });
+    loadSampleLists();
     showToast(`テストデータを読み込みました！「${DIFFERENTIAL_LABEL}」を押せます`);
   };
 

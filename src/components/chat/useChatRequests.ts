@@ -42,6 +42,8 @@ export interface ChatRequestDeps {
   updateBad: (change: (prev: Product[]) => Product[]) => void;
   /** 比較の結果のあとの「リストを画像で保存しませんか？」（useRoutineTransfer） */
   offerExportAfterResult: () => void;
+  /** 「💡 サンプル（例）で比較を試す」（ChatContainer。通信しない） */
+  runSample: (label: string) => void;
 }
 
 /** サーバーに頼む操作（送信・バーコード・成分表示・比較・組み合わせ・価格・代わりの商品）と、クイック返信ボタン */
@@ -63,6 +65,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     handleAddToUsable,
     updateBad,
     offerExportAfterResult,
+    runSample,
   } = deps;
   const [isLoading, setIsLoading] = useState(false);
   // 一度押した有料の調べもののボタン（吹き出しの id と文言）。同じ吹き出しで何度も調べない
@@ -313,6 +316,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
       priceLookup: (label, product) => void handlePriceLookup(label, product),
       researchProduct: (label, product) => void handleResearchProduct(label, product),
       clearBad: () => updateBad(() => []),
+      runSample,
       appendLocalExchange,
       focusInput: () => inputRef.current?.focus(),
     });

@@ -7,6 +7,7 @@ import { SectionHeading } from './SectionHeading';
 import { EmptyState } from './EmptyState';
 import { ProductRow } from './ProductRow';
 import { ClearButton } from './ClearButton';
+import { isSampleProduct } from '@/lib/sample-routine';
 
 interface BadProductsSectionProps {
   /** 見出しの ID（RoutineSidebar の BAD_SECTION_ID） */
@@ -40,6 +41,7 @@ export const BadProductsSection: React.FC<BadProductsSectionProps> = ({ id, badP
                 brandClassName="text-rose-700"
                 onRemove={() => onRemoveBad(p.id)}
                 removeLabel={`「${p.name}」を肌荒れしたコスメから削除`}
+                note={isSampleProduct(p) ? <p className="text-xs text-ink-muted">サンプル（例）の商品です</p> : undefined}
               />
             </li>
           ))}

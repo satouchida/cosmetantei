@@ -9896,6 +9896,7 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
     priceLookup: record('priceLookup'),
     researchProduct: record('researchProduct'),
     clearBad: record('clearBad'),
+    runSample: record('runSample'),
     appendLocalExchange: (_label, reply) => void calls.push(`reply:${reply}`),
     focusInput: record('focusInput'),
   });
@@ -10120,6 +10121,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
       priceLookup: (label, p) => void calls.push(`price:${label}:${p.id}`),
       researchProduct: (label, p) => void calls.push(`research:${label}:${p.id}`),
       clearBad: record('clearBad'),
+      runSample: (label) => void calls.push(`sample:${label}`),
       appendLocalExchange: (label, reply, quickReplies) =>
         void calls.push(`reply:${label}:${reply}${quickReplies ? `:${quickReplies.join(',')}` : ''}`),
       focusInput: record('focusInput'),
@@ -17171,4 +17173,92 @@ test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピン
   assert.ok(alt.includes('className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}'));
   assert.ok(alt.includes("className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
   assert.ok(alt.includes("className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
+});
+
+test('281. The first bubble offers 「💡 サンプル（例）で比較を試す」: the comparison is made on the server page, shown without any request, and every bubble and the card say it is an example; the sample products go into the lists only when the visitor has none of their own (docs/plans/launch-fixes-and-monetization-ui.md, Package 2.3)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  const { getQuickReplyAction, splitQuickReplyIcon, RUN_SAMPLE_LABEL, CLIENT_HANDLED_LABELS } = await import('../src/components/chat/quick-replies');
+  const { dispatchQuickReply } = await import('../src/components/chat/quick-reply-dispatch');
+  const { hasOwnProducts, isSampleProduct, SAMPLE_BAD, SAMPLE_USABLE, SAMPLE_NOTE } = await import('../src/lib/sample-routine');
+  const { performDifferentialAnalysis } = await import('../src/lib/analyzer/differential-analysis');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+
+  // ボタン：ブラウザだけで処理する（サーバーに送らない）。先頭の 💡 は線のアイコン
+  assert.strictEqual(RUN_SAMPLE_LABEL, '💡 サンプル（例）で比較を試す');
+  assert.deepStrictEqual(getQuickReplyAction(RUN_SAMPLE_LABEL), { kind: 'run_sample' });
+  assert.ok(CLIENT_HANDLED_LABELS.includes(RUN_SAMPLE_LABEL));
+  assert.strictEqual(splitQuickReplyIcon(RUN_SAMPLE_LABEL).icon, 'idea');
+  const calls: string[] = [];
+  const record = (name: string) => () => void calls.push(name);
+  const handlers = {
+    openScanner: record('openScanner'),
+    openLabelInput: record('openLabelInput'),
+    isBusy: () => false,
+    showToast: record('showToast'),
+    isUsed: () => false,
+    markUsed: record('markUsed'),
+    takeRetry: () => undefined,
+    sendMessage: record('sendMessage'),
+    addToBad: () => 'added' as const,
+    addToUsable: () => 'added' as const,
+    priceLookup: record('priceLookup'),
+    researchProduct: record('researchProduct'),
+    clearBad: record('clearBad'),
+    runSample: (label: string) => void calls.push(`sample:${label}`),
+    appendLocalExchange: record('appendLocalExchange'),
+    focusInput: record('focusInput'),
+  };
+  const welcome = { id: 'welcome-1', role: 'assistant' as const, content: '', timestamp: 0 };
+  dispatchQuickReply(RUN_SAMPLE_LABEL, welcome, handlers);
+  assert.deepStrictEqual(calls, [`sample:${RUN_SAMPLE_LABEL}`]);
+  calls.length = 0;
+  // 応答を待っている間は押せない（吹き出しの順が入れ替わらないように）
+  dispatchQuickReply(RUN_SAMPLE_LABEL, welcome, { ...handlers, isBusy: () => true });
+  assert.deepStrictEqual(calls, ['showToast']);
+
+  // 比較の結果はトップページ（サーバー）で作って渡す。比較の処理をブラウザに入れない
+  const page = read('src/app/page.tsx');
+  assert.doesNotMatch(page, /'use client'/);
+  assert.ok(page.includes('<ChatContainer sampleResult={performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE])} />'));
+  const container = read('src/components/chat/ChatContainer.tsx');
+  assert.doesNotMatch(container, /analyzer\/differential-analysis/);
+  assert.ok(container.includes('...(sampleResult ? [RUN_SAMPLE_LABEL] : []),'));
+  // 押したとき：通信しない。返答の最初に例だと書き、カードに「サンプル」
+  const handler = container.slice(container.indexOf('const handleRunSample'), container.indexOf('const {', container.indexOf('const handleRunSample')));
+  assert.ok(handler.length > 100);
+  assert.doesNotMatch(handler, /fetch|apiFetch|runChatAction|sendMessage/);
+  assert.match(handler, /content: keepLists\s*\? `\$\{SAMPLE_NOTE\}\\n\\n\$\{sampleResult\.summaryJa\}/);
+  assert.match(handler, /: `\$\{SAMPLE_NOTE\}\\n\\n\$\{sampleResult\.summaryJa\}/);
+  assert.ok(handler.includes('differentialAnalysis: sampleResult,') && handler.includes('sample: true,'));
+  assert.ok(handler.includes('if (!keepLists) loadSampleLists();'));
+  // 使えるコスメに入れるサンプルは保存しない
+  assert.ok(container.includes('(product): UsableEntry => ({ product, addedAt: now, inUse: true, sessionOnly: true })'));
+  assert.ok(read('src/components/chat/MessageBubble.tsx').includes('sample={msg.sample}'));
+  const card = read('src/components/chat/DifferentialResultCard.tsx');
+  assert.ok(card.includes("{sample && <span className={`ml-1.5 align-middle ${badge('neutral')}`}>サンプル</span>}"));
+  assert.ok(card.includes("{sample && <p className={`font-semibold ${panel('neutral')}`}>{SAMPLE_NOTE}</p>}"));
+  assert.ok(read('src/components/routine/BadProductsSection.tsx').includes("note={isSampleProduct(p) ? <p className=\"text-xs text-ink-muted\">サンプル（例）の商品です</p> : undefined}"));
+  assert.match(SAMPLE_NOTE, /使い方の例です。あなたの肌の結果ではなく、表示した商品の評価でもありません。/);
+
+  // サンプルの結果：原因候補があり、書き方の決まり（断定・効能の語）に合う
+  const result = performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE]);
+  assert.ok(result.culprits.length > 0);
+  for (const text of [SAMPLE_NOTE, result.summaryJa, ...result.adviceJa, 'リストにあなたのコスメがあるため、リストは変えていません。', 'サンプルの商品をリストに入れました（使えるコスメの分は保存しません）。']) {
+    assert.ok(!hasProhibitedClaim(text), text);
+  }
+
+  // リストに利用者のコスメがあれば、リストは変えない
+  assert.ok([...SAMPLE_BAD, ...SAMPLE_USABLE].every(isSampleProduct));
+  const own = verifiedProduct({ id: 't281_own', name: 'T281 化粧水' });
+  const entry = (product: typeof own, sessionOnly?: true) => ({ product, addedAt: 0, inUse: true, ...(sessionOnly ? { sessionOnly } : {}) });
+  assert.strictEqual(hasOwnProducts([], []), false);
+  assert.strictEqual(hasOwnProducts([...SAMPLE_BAD], SAMPLE_USABLE.map((p) => entry(p, true))), false, 'samples only');
+  assert.strictEqual(hasOwnProducts([own], []), true, 'own product in the bad list');
+  assert.strictEqual(hasOwnProducts([], [entry(own)]), true, 'own product in the usable list');
+  assert.strictEqual(hasOwnProducts([...SAMPLE_BAD], [entry(own)]), true);
+
+  // 見本の画面
+  assert.ok(read('src/app/dev/gallery/page.tsx').includes('differentialSample: performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE]),'));
+  assert.ok(read('src/app/dev/gallery/Gallery.tsx').includes('<DifferentialResultCard result={r.differentialSample} sample />'));
 });

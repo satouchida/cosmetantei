@@ -49,6 +49,7 @@ export interface GalleryResults {
   analysisAI: ProductAnalysisResult;
   differential: DifferentialAnalysisResult;
   differentialBadOnly: DifferentialAnalysisResult;
+  differentialSample: DifferentialAnalysisResult;
   currentUse: CurrentUseCheckResult;
 }
 
@@ -309,6 +310,16 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
             <DifferentialResultCard result={r.differentialBadOnly} />
           </Bubble>
         </div>
+      ),
+    },
+    {
+      id: 'differential-sample',
+      title: 'サンプル（例）の比較',
+      layout: 'chat',
+      render: () => (
+        <Bubble>
+          <DifferentialResultCard result={r.differentialSample} sample />
+        </Bubble>
       ),
     },
     {

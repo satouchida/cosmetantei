@@ -292,6 +292,8 @@ export interface ChatMessage {
   alternativeCredits?: PriceApiCredit[];
   singleAnalysis?: ProductAnalysisResult;
   differentialAnalysis?: DifferentialAnalysisResult;
+  /** differentialAnalysis がサンプル（例）の比較（カードに「サンプル」と書く） */
+  sample?: true;
   currentUseCheck?: CurrentUseCheckResult;
   safeAlternatives?: Product[];
   priceResult?: PriceResult;

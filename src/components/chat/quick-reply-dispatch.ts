@@ -23,6 +23,8 @@ export interface QuickReplyHandlers {
   researchProduct: (label: string, product: Product) => void;
   /** 肌荒れしたコスメのリストを空にする */
   clearBad: () => void;
+  /** サンプル（例）の比較の結果を見せる（ブラウザだけ） */
+  runSample: (label: string) => void;
   /** 利用者の吹き出しと、ブラウザで作った返答の吹き出しを足す（サーバーには送らない） */
   appendLocalExchange: (label: string, reply: string, quickReplies?: string[]) => void;
   focusInput: () => void;
@@ -133,6 +135,9 @@ export function dispatchQuickReply(label: string, sourceMessage: ChatMessage, h:
       h.appendLocalExchange(label, '肌荒れしたコスメのリストを空にしました（使えるコスメはそのままです）。', [
         '🧴 肌荒れしたコスメを入力する',
       ]);
+      return;
+    case 'run_sample':
+      h.runSample(label);
       return;
     case 'prompt_input':
       h.appendLocalExchange(label, action.hint);

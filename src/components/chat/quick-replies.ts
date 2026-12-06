@@ -26,12 +26,17 @@ export type QuickReplyAction =
   | { kind: 'pick_from_cards' }
   /** 比較リストを空にする */
   | { kind: 'reset' }
+  /** サンプル（例）の比較の結果を見せる（ブラウザだけ。通信しない） */
+  | { kind: 'run_sample' }
   /** 入力欄にフォーカスし、何を入力すればよいか案内する */
   | { kind: 'prompt_input'; hint: string }
   /** そのままサーバーに送る（代わりの商品探しなど、サーバーで処理する依頼） */
   | { kind: 'server' };
 
 const PROMPT_PRODUCT_NAME = '調べたい化粧品の名前（ブランド名＋商品名）を入力してください。';
+
+/** 最初の吹き出しのサンプル（例）のボタン（docs/plans/launch-fixes-and-monetization-ui.md、Package 2.3） */
+export const RUN_SAMPLE_LABEL = '💡 サンプル（例）で比較を試す';
 
 /**
  * 返答の後も全成分を調べているときのボタン（サーバーの src/lib/services/chat-replies.ts と同じ文言。
@@ -61,6 +66,7 @@ const ACTIONS: Readonly<Record<string, QuickReplyAction>> = {
   '✅ この中のアイテムは問題なく使えた': { kind: 'pick_from_cards' },
 
   '🔄 リセットする': { kind: 'reset' },
+  [RUN_SAMPLE_LABEL]: { kind: 'run_sample' },
 
   '🧴 肌荒れしたコスメを入力する': { kind: 'prompt_input', hint: PROMPT_BAD_PRODUCT },
   '🔍 肌荒れしたコスメを検索': { kind: 'prompt_input', hint: PROMPT_BAD_PRODUCT },

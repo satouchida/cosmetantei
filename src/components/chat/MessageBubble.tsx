@@ -103,7 +103,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
         {/* Differential Culprit Card with Amazon safe recommendations */}
         {msg.differentialAnalysis && (
-          <DifferentialResultCard result={msg.differentialAnalysis} onPriceLookup={onPriceLookup} busy={busy} />
+          <DifferentialResultCard result={msg.differentialAnalysis} onPriceLookup={onPriceLookup} busy={busy} sample={msg.sample} />
         )}
 
         {msg.currentUseCheck && <CurrentUseResultCard result={msg.currentUseCheck} />}
