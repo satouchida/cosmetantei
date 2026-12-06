@@ -17321,3 +17321,27 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   assert.ok(read('src/components/routine/BadProductsSection.tsx').includes('残すときは「リストを画像で保存・共有」で画像に保存すると、次回「保存した画像から読み込む」で続きから使えます。'));
   assert.ok(read('src/components/routine/RoutineImageButtons.tsx').includes('<span>リストを<wbr />画像で<wbr />保存・共有</span>'));
 });
+
+test('283. Large text (OS text size, 200%): replies drop the assistant icon and narrow the bubble padding when the message row is under 18rem (the gallery bubble matches), the 全成分リスト hint moves under the heading, the legal dates wrap one date at a time, and the shop-listing Rakuten credit uses ApiCredits (pnpm check:responsive, 2026-12-06)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  // rem で測る container query（rem は文字の大きさで変わる）。行（@container/msg）の中のアイコンと吹き出しだけが変わる
+  for (const f of ['src/components/chat/MessageBubble.tsx', 'src/app/dev/gallery/Gallery.tsx']) {
+    const src = read(f);
+    assert.match(src, /className=\{?[`"]@container\/msg flex gap-3/, `${f}: the message row is the container`);
+    assert.match(src, /w-8 h-8 rounded-full bg-primary[^"]*@max-\[18rem\]\/msg:hidden/, `${f}: the icon hides`);
+    assert.ok(src.includes('rounded-2xl px-4 @max-[18rem]/msg:px-3 py-3'), `${f}: the bubble padding narrows`);
+  }
+  // 見出しの行は折り返す（ヒントを細い列に押し込まない）
+  assert.ok(read('src/components/chat/FullIngredientList.tsx').includes('<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-2">'));
+  // 日付は1つずつ
+  const legal = read('src/components/legal/LegalPage.tsx');
+  assert.ok(legal.includes('<p className="mt-1 flex flex-wrap gap-x-4 text-sm text-ink-muted">'));
+  assert.ok(legal.includes('<span>制定日：{enactedOn}</span>'));
+  assert.ok(legal.includes('{revisedOn && revisedOn !== enactedOn && <span>最終改定日：{revisedOn}</span>}'));
+  assert.ok(!legal.includes('　最終改定日'), 'no full-width space between the dates');
+  // 楽天のクレジットは Yahoo! と同じ ApiCredits（スニペットのまま。小さいリンクの例外と行の間隔はそちらで）
+  const source = read('src/components/chat/ProductSourceLink.tsx');
+  assert.match(source, /ingredientSource === 'shop_listing' && \([\s\S]*?販売ページの成分表示です。[\s\S]*?<ApiCredits credits=\{\['rakuten'\]\} \/>/);
+  assert.ok(!source.includes('Supported by Rakuten Developers'), 'the snippet lives only in ApiCredits');
+});

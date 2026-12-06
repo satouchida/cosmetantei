@@ -33,8 +33,9 @@ export const FullIngredientList: React.FC<FullIngredientListProps> = ({ ingredie
 
   return (
     <section>
-      <div className="flex items-baseline justify-between gap-2 mb-2">
-        {/* 件数の途中で折り返さない（「(8成」「分)」にしない） */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-2">
+        {/* 件数の途中で折り返さない（「(8成」「分)」にしない）。入りきらないときは「タップで成分解説を表示」を
+            見出しの下の行に送る（細い列に押し込まない） */}
         <h3 className="text-[0.9375rem] font-semibold">
           全成分リスト <span className="whitespace-nowrap">({ingredients.length}成分)</span>
         </h3>

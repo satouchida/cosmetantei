@@ -57,13 +57,13 @@ const noop = () => {};
 // 見本の画面を出すたびに変わらないよう、日時は固定する
 const NOW = Date.parse('2026-10-21T09:00:00+09:00');
 
-/** チャットの返信の吹き出し（ChatContainer と同じ幅・余白。結果のカードは幅いっぱい） */
+/** チャットの返信の吹き出し（MessageBubble と同じ幅・余白。結果のカードは幅いっぱい。文字が大きいときにアイコンを隠すのも同じ） */
 function Bubble({ children, card = true }: { children: React.ReactNode; card?: boolean }) {
   return (
-    <div className="flex gap-3 justify-start">
-      <div className="w-8 h-8 rounded-full bg-primary shrink-0 mt-0.5" aria-hidden />
+    <div className="@container/msg flex gap-3 justify-start">
+      <div className="w-8 h-8 rounded-full bg-primary shrink-0 mt-0.5 @max-[18rem]/msg:hidden" aria-hidden />
       <div
-        className={`${card ? 'min-w-0 flex-1 max-w-[720px]' : 'max-w-[88%] sm:max-w-[75%]'} rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs bg-white text-ink rounded-tl-sm border border-sand-200`}
+        className={`${card ? 'min-w-0 flex-1 max-w-[720px]' : 'max-w-[88%] sm:max-w-[75%]'} rounded-2xl px-4 @max-[18rem]/msg:px-3 py-3 text-sm leading-relaxed shadow-xs bg-white text-ink rounded-tl-sm border border-sand-200`}
       >
         {children}
       </div>

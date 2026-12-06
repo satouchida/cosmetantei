@@ -42,11 +42,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onPriceLookup,
   onQuickReply,
 }) => (
+    // 文字を大きくした画面（OS の文字サイズ・200%）では、rem で決めた余白が広がって返信の中身が細くなる
+    // （390px で 70px ほど。1行に1文字）。行の幅を rem で測り（@container/msg。rem は文字の大きさで変わる）、
+    // 18rem より狭いときはアイコンを隠して吹き出しの左右の余白を詰める。ふつうの文字の 320px の画面（18.5rem）は変わらない
     <div
-      className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+      className={`@container/msg flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
     >
       {msg.role === 'assistant' && (
-        <div className="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+        <div className="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 mt-0.5 shadow-xs @max-[18rem]/msg:hidden">
           <Bot className="w-[18px] h-[18px]" aria-hidden />
         </div>
       )}
@@ -61,7 +64,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           msg.priceResult
             ? 'min-w-0 flex-1 max-w-[720px]'
             : 'max-w-[88%] sm:max-w-[75%]'
-        } rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs ${
+        } rounded-2xl px-4 @max-[18rem]/msg:px-3 py-3 text-sm leading-relaxed shadow-xs ${
           msg.role === 'user'
             ? 'bg-primary text-on-primary rounded-tr-sm'
             : msg.isError

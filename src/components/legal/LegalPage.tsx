@@ -26,9 +26,11 @@ export const LegalPage: React.FC<{ title: string; enactedOn: string; revisedOn?:
     </header>
     <main className="max-w-[760px] mx-auto px-4 py-8">
       <h1 className="text-2xl font-bold text-ink">{title}</h1>
-      <p className="mt-1 text-sm text-ink-muted">
-        制定日：{enactedOn}
-        {revisedOn && revisedOn !== enactedOn && <>　最終改定日：{revisedOn}</>}
+      {/* 日付は1つずつまとめて、入りきらないときは2つ目の日付から次の行に送る（行の途中で日付を切らない。
+          文字 200% のスマホで日付1つが幅より長いときだけ、その中で折り返す） */}
+      <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-ink-muted">
+        <span>制定日：{enactedOn}</span>
+        {revisedOn && revisedOn !== enactedOn && <span>最終改定日：{revisedOn}</span>}
       </p>
       <div
         className={[

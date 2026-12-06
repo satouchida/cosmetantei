@@ -49,11 +49,8 @@ export const ProductSourceLink: React.FC<{ product: Product; className?: string 
       {product.ingredientSource === 'shop_listing' && (
         <div className="text-xs text-ink-muted">
           <p>販売ページの成分表示です。成分はパッケージで確かめてください。</p>
-          {/* Rakuten Web Services Attribution Snippet FROM HERE */}
-          <a href="https://developers.rakuten.com/" target="_blank" lang="en" rel="noopener noreferrer">
-            Supported by Rakuten Developers
-          </a>
-          {/* Rakuten Web Services Attribution Snippet TO HERE */}
+          {/* Yahoo! と同じクレジットの表示（1行に1つ、行の間を空ける。スニペットのリンクは小さいまま：ApiCredits） */}
+          <ApiCredits credits={['rakuten']} />
         </div>
       )}
       {/* 信頼するサイト（src/lib/data/trusted-sites.ts）ではないページ。調べた本人にだけ出している */}
