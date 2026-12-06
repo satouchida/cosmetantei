@@ -9,8 +9,8 @@ const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined
 
 /**
  * カードの「無香料」「アルコールフリー」の印。全成分の表示を成分DBで照合して決める（代わりの商品の確認と同じ照合）。
- * 香料は「香料」「Parfum」「Fragrance」等、アルコールは「エタノール」「変性アルコール」「Alcohol Denat.」等
- * （フェノキシエタノール・エタノールアミン類は含めない）。医薬部外品の有効成分も見る。
+ * 香料は「香料」「Parfum」「Fragrance」等、アルコールは成分DBの揮発性アルコール（drying_alcohol：「エタノール」「変性アルコール」
+ * 「Alcohol Denat.」「イソプロパノール」等。フェノキシエタノール・エタノールアミン類・セテアリルアルコールなどの高級アルコールは含めない）。医薬部外品の有効成分も見る。
  * 製品を作るとき（Open Beauty Facts・Web のページ・お店の説明・入力した成分表示）と、保存した製品を読み込むときに付ける
  * （Web のページ・お店の製品は、印を持たずに保存されていた）
  */
@@ -23,21 +23,26 @@ export function freeOfFlags(product: Product): FreeOfFlags {
   ) {
     return NO_FLAGS;
   }
-  const ids = new Set<string | undefined>();
+  let hasFragrance = false;
+  let hasAlcohol = false;
   for (const { raw } of labelIngredients(product)) {
-    if (MAY_BE_FRAGRANCE_OR_ETHANOL.test(normalizeIngredientName(raw))) ids.add(findMatchingKnownIngredient(raw)?.id);
+    if (!MAY_BE_FRAGRANCE_OR_ALCOHOL.test(normalizeIngredientName(raw))) continue;
+    const known = findMatchingKnownIngredient(raw);
+    if (known?.id === 'fragrance') hasFragrance = true;
+    if (known?.category === 'drying_alcohol') hasAlcohol = true;
   }
   // 「他 n成分」（名前の書かれていない成分）がある表示では、含まないとは言えない。含むことは分かる
-  const free = (id: string) => (ids.has(id) ? false : (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
-  return { fragranceFree: free('fragrance'), alcoholFree: free('ethanol') };
+  const free = (has: boolean) => (has ? false : (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
+  return { fragranceFree: free(hasFragrance), alcoholFree: free(hasAlcohol) };
 }
 
 /**
- * 成分DBの「香料」「エタノール」の項目に一致しうる名前（正規化した名前。項目の名前・別名はどれもこの語を含む。
- * src/lib/data/ingredients-db.ts）。これを含まない名前は照合しない（照合は1成分ずつ重く、保存した製品 300 件を
+ * 成分DBの「香料」と揮発性アルコール（drying_alcohol）の項目に一致しうる名前（正規化した名前。項目の名前・別名はどれもこの語を
+ * 含む。src/lib/data/ingredients-db.ts。テスト 274 で、どの名前・別名も印を外すことを確かめる）。これを含まない名前は照合しない（照合は1成分ずつ重く、保存した製品 300 件を
  * 読み込むたびにすべての成分を照合すると 1 秒近くかかる）
  */
-const MAY_BE_FRAGRANCE_OR_ETHANOL = /香料|fragrance|parfum|flavor|フレグランス|パルファム|エタノール|アルコール|alcohol|ethanol/;
+const MAY_BE_FRAGRANCE_OR_ALCOHOL =
+  /香料|fragrance|parfum|flavor|フレグランス|パルファム|エタノール|アルコール|alcohol|ethanol|イソプロパノール/;
 
 /** 製品に印を付け直す */
 export function withFreeOfFlags(product: Product): Product {

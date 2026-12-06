@@ -16902,3 +16902,28 @@ test('273. Spend caps: after the 2027-01-01 Gemini price rise, a 3-page read sto
     }
   }
 });
+
+test('274. アルコールフリーの印: every drying alcohol in the ingredient database clears it (isopropanol in any spelling, not only ethanol); fatty alcohols, phenoxyethanol and essential oils keep the badges as before (docs/plans/launch-fixes-and-monetization-ui.md, Package 1.3)', async () => {
+  const { freeOfFlags } = await import('../src/lib/analyzer/free-of');
+  const { KNOWN_INGREDIENTS } = await import('../src/lib/data/ingredients-db');
+  const flags = (ingredients: string[]) => freeOfFlags(verifiedProduct({ name: 't274 ローション', category: 'toner', ingredients }));
+
+  for (const name of ['イソプロパノール', 'イソプロピルアルコール', 'Isopropyl Alcohol']) {
+    assert.deepStrictEqual(flags(['水', 'BG', name]), { fragranceFree: true, alcoholFree: false }, name);
+  }
+  // Every name and alias of every drying alcohol in the database clears the badge (a new entry must pass the name filter too)
+  const dryingAlcohols = KNOWN_INGREDIENTS.filter((k) => k.category === 'drying_alcohol');
+  assert.ok(dryingAlcohols.length >= 2);
+  for (const k of dryingAlcohols) {
+    for (const name of [k.nameJa, ...k.aliases]) assert.strictEqual(flags(['水', name]).alcoholFree, false, `${k.id}: ${name}`);
+  }
+  // Not drying alcohols: fatty alcohols, phenoxyethanol, ethanolamines
+  assert.deepStrictEqual(flags(['水', 'セテアリルアルコール', 'ベヘニルアルコール', 'Cetyl Alcohol', 'フェノキシエタノール', 'トリエタノールアミン']), {
+    fragranceFree: true,
+    alcoholFree: true,
+  });
+  // An essential oil is not 香料 on the label (無香料 follows the label; test 23 keeps it off alternatives separately)
+  assert.strictEqual(flags(['水', 'ラベンダー油']).fragranceFree, true);
+  // A list with unnamed ingredients still can't say "free of"
+  assert.strictEqual(freeOfFlags(verifiedProduct({ ingredients: ['水', 'BG'], undisclosedIngredientCount: 2 })).alcoholFree, undefined);
+});
