@@ -17021,3 +17021,36 @@ test('276. Search filter: 「〜ない」「多い」「モデル」 block a que
   assert.ok(!isActualCosmeticProduct(page('リップ', 'テストブランド')));
   assert.ok(!isActualCosmeticProduct(page('ハトムギ 化粧水', '')));
 });
+
+test('277. Shop search links (Amazon, Qoo10, Yahoo!) leave out the company type of a brand field (「花王株式会社」→ 花王, 「株式会社コーセー」, 「(株)」), placeholder brands (「ブランド未登録」) and placeholder names (「製品 (JAN: …)」: Amazon searches the JAN code when the brand is unknown too, the other shops show no link), use the first spelling of 「ちふれ・CHIFURE」, and find the brand in the name whatever its separators (「ラ・ロッシュ・ポゼ」 is not added twice) (docs/plans/launch-fixes-and-monetization-ui.md, Package 1.5)', async () => {
+  const { shopSearchQuery } = await import('../src/lib/services/search-link-query');
+  const amazon = (brand: string, name: string) => new URL(buildAmazonAffiliateUrl(brand, name)).searchParams.get('k');
+  const both = (brand: string, name: string, expected: string) => {
+    assert.strictEqual(amazon(brand, name), expected, `amazon ${brand} ${name}`);
+    assert.strictEqual(shopSearchQuery(brand, name), expected, `shop ${brand} ${name}`);
+  };
+
+  both('花王株式会社', 'ハンドクリーム', '花王 ハンドクリーム');
+  both('株式会社コーセー', 'ハンドクリーム', 'コーセー ハンドクリーム');
+  both('㈱ナリス化粧品', 'ハンドクリーム', 'ナリス化粧品 ハンドクリーム');
+  both('ちふれ・CHIFURE', 'リップスティック', 'ちふれ リップスティック');
+  both('ブランド未記載', '化粧水 しっとり', '化粧水 しっとり');
+  both('ラ・ロッシュ・ポゼ', 'ラ・ロッシュ・ポゼ シカプラスト', 'ラ・ロッシュ・ポゼ シカプラスト');
+  both('ラ ロッシュ ポゼ', 'ラ・ロッシュ・ポゼ シカプラスト', 'ラ・ロッシュ・ポゼ シカプラスト');
+  both('(株)ナリス化粧品', 'ハンドクリーム', 'ナリス化粧品 ハンドクリーム');
+  both('ナリス化粧品（株）', 'ハンドクリーム', 'ナリス化粧品 ハンドクリーム');
+  both('有限会社テストラボ', 'ハンドクリーム', 'テストラボ ハンドクリーム');
+  // 今までどおり：ブランドが空（値段の検索）・全角のブランド
+  both('', 'ミノン 化粧水', 'ミノン 化粧水');
+  both('ＤＨＣ', 'DHC 薬用リップクリーム', 'DHC 薬用リップクリーム');
+  // 名前にブランドがあれば会社名は入れない（今までどおり）
+  both('花王株式会社', 'キュレル 潤浸保湿 化粧水', 'キュレル 潤浸保湿 化粧水');
+
+  // 仮の名前：Amazon はブランドだけ、ブランドも仮なら JAN コードで探す。Qoo10・Yahoo! はリンクを出さない
+  const placeholder = '製品 (JAN: 4901234567890)';
+  assert.strictEqual(amazon('ブランド未登録', placeholder), '4901234567890');
+  assert.strictEqual(amazon('ちふれ', placeholder), 'ちふれ');
+  assert.strictEqual(amazon('花王株式会社', placeholder), '花王');
+  assert.strictEqual(shopSearchQuery('ブランド未登録', placeholder), null);
+  assert.strictEqual(shopSearchQuery('ちふれ', placeholder), null);
+});
