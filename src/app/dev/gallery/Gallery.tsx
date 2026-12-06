@@ -20,6 +20,7 @@ import { LabelInputModal } from '@/components/label/LabelInputModal';
 import { BarcodeScannerModal } from '@/components/scanner/BarcodeScannerModal';
 import { ConsentDialog } from '@/components/legal/ConsentDialog';
 import { withHiddenEmoji } from '@/components/ui/emoji';
+import { NO_SYMPTOMS, type SymptomTags } from '@/lib/symptom-tags';
 import {
   rakutenListing,
   yahooListing,
@@ -86,6 +87,9 @@ const sidebarHandlers = {
   onClearUsable: noop,
   onCheckCurrentUse: noop,
   onRunDifferential: noop,
+  symptoms: NO_SYMPTOMS,
+  onToggleSymptom: noop,
+  onRunSymptomComparison: noop,
   onLoadSample: noop,
   onExportImage: noop,
   onImportImage: noop,
@@ -93,6 +97,12 @@ const sidebarHandlers = {
 };
 
 function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat' | 'full'; render: () => React.ReactNode }[] {
+  // 「どうなった？」のメモ：1つ目に1つ、2つ目に2つ、3つ目には無し（リストの一部だけなので、絞って比べるボタンが2つ出る）
+  const [first, second] = routineProducts.bad;
+  const galleryTags: SymptomTags = new Map([
+    [first.id, ['tingle_red']],
+    [second.id, ['tingle_red', 'dry_tight']],
+  ]);
   const snapshot = {
     badProducts: routineProducts.bad,
     usable: usableEntries(NOW),
@@ -391,7 +401,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'sidebar-full',
-      title: 'マイルーティン（長い名前・古い追加）',
+      title: 'マイルーティン（長い名前・古い追加・どうなった？のメモ）',
       layout: 'full',
       render: () => (
         <div className="h-dvh w-full max-w-[420px] lg:w-80 border-r border-sand-200">
@@ -401,6 +411,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
             staleIds={new Set([salicylicToner.id])}
             closeButtonRef={{ current: null }}
             {...sidebarHandlers}
+            symptoms={galleryTags}
           />
         </div>
       ),

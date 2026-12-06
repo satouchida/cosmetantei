@@ -20,6 +20,7 @@ import {
 import { dispatchQuickReply } from './quick-reply-dispatch';
 import { withoutSizeVariants } from '@/lib/search/size-option';
 import type { AddResult, ShowToast } from './useRoutineLists';
+import { narrowedRoutine } from '@/lib/symptom-tags';
 
 /** useChatRequests が使う、ほかのフック・ChatContainer の値と処理 */
 export interface ChatRequestDeps {
@@ -103,6 +104,8 @@ export function useChatRequests(deps: ChatRequestDeps) {
       loadingText?: string;
       /** 失敗の吹き出しを変える（状態コードごとの案内・入力し直しのボタン） */
       failure?: (result: { status: number | null; message: string }) => Partial<ChatMessage>;
+      /** もう一度送るときの比較リストを絞る（タグで絞った比較は、その時のリストから同じ製品だけを送る） */
+      narrowRoutine?: (routine: UserRoutineState) => UserRoutineState;
     } = {}
   ): Promise<ChatResponse | null> => {
     if (busyRef.current) {
@@ -146,9 +149,16 @@ export function useChatRequests(deps: ChatRequestDeps) {
       };
       if (retryable(result.status)) {
         // 比較リストを送る頼みごとは、失敗したときではなく、押したときのリストで送る
-        retryRef.current.set(failure.id, () =>
-          runChatAction(userContent, 'routine' in body && routineRef.current ? { ...body, routine: routineRef.current } : body, toMessage, options)
-        );
+        const narrow = options.narrowRoutine ?? ((r: UserRoutineState) => r);
+        retryRef.current.set(failure.id, async () => {
+          const current = 'routine' in body && routineRef.current ? narrow(routineRef.current) : null;
+          // 比べる肌荒れしたコスメがもう無い（消した・移した）なら、送っても「追加してください」になるだけなので送らない
+          if (body.action === 'differential' && current && current.badProducts.length === 0) {
+            showToast('比べる肌荒れしたコスメがリストに無いため、送りませんでした', 'error');
+            return null;
+          }
+          return runChatAction(userContent, current ? { ...body, routine: current } : body, toMessage, options);
+        });
       }
       setMessages((prev) => [...prev, failure]);
       setAnnouncement('');
@@ -321,13 +331,22 @@ export function useChatRequests(deps: ChatRequestDeps) {
       focusInput: () => inputRef.current?.focus(),
     });
 
-  const handleRunDifferential = async () => {
-    if (routine.badProducts.length === 0) return;
+  /**
+   * 肌荒れしたコスメの原因候補を調べる。only はタグで絞った比較（src/lib/symptom-tags.ts）：送るのはその製品だけで、
+   * タグは送らない（タグの名前は利用者の吹き出しにだけ出す。吹き出しはサーバーに送らない）
+   */
+  const handleRunDifferential = async (only?: { label: string; productIds: readonly string[] }) => {
+    const narrowRoutine = only ? (r: UserRoutineState) => narrowedRoutine(r, only.productIds) : undefined;
+    const sent = narrowRoutine ? narrowRoutine(routine) : routine;
+    if (sent.badProducts.length === 0) return;
+    const names = sent.badProducts.map((p) => p.name).join('、');
     await runChatAction(
-      `⚡️ 肌荒れコスメ（${routine.badProducts.map((p) => p.name).join('、')}）の、原因になりうる成分の候補を絞り込んでください`,
-      { action: 'differential', routine },
+      only
+        ? `⚡️ 「${only.label}」にチェックした肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`
+        : `⚡️ 肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`,
+      { action: 'differential', routine: sent },
       (data) => pickReply(data, ['differentialAnalysis', 'quickReplies']),
-      { loadingText: '原因候補の成分を絞り込んでいます...' }
+      { loadingText: '原因候補の成分を絞り込んでいます...', narrowRoutine }
     );
   };
 
@@ -360,6 +379,8 @@ export function useChatRequests(deps: ChatRequestDeps) {
       },
       {
         loadingText: '組み合わせを確かめています...',
+        // もう一度送るときも比較リストは送らない（その時の「今も使っている」だけ）
+        narrowRoutine: (r) => ({ badProducts: [], safeProducts: [], currentlyUsing: r.currentlyUsing }),
         failure: (result) =>
           result.status === 400
             ? {

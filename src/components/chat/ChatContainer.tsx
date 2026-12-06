@@ -98,6 +98,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     handleConfirmUsable,
     handleSetInUse,
     handleRemoveBad,
+    symptoms,
+    handleToggleSymptom,
   } = lists;
   // 有料の呼び出しが上限で断られたときの案内（apiFetch が応答のヘッダーを見て出す）
   const spendLimit = useSyncExternalStore(subscribeSpendLimit, getSpendLimitSnapshot, getSpendLimitServerSnapshot);
@@ -378,6 +380,14 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
               if (isBusy()) return showToast(WAIT_MESSAGE, 'error');
               closeSidebar();
               handleRunDifferential();
+            }}
+            symptoms={symptoms}
+            onToggleSymptom={handleToggleSymptom}
+            onRunSymptomComparison={(c) => {
+              if (isBusy()) return showToast(WAIT_MESSAGE, 'error');
+              closeSidebar();
+              // 送るのは製品だけ（タグの名前は利用者の吹き出しにだけ出す）
+              handleRunDifferential({ label: c.label, productIds: c.products.map((p) => p.id) });
             }}
             onLoadSample={handleLoadSample}
             onExportImage={handleExportImage}

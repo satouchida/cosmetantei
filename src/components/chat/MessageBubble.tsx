@@ -44,7 +44,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 }) => (
     // 文字を大きくした画面（OS の文字サイズ・200%）では、rem で決めた余白が広がって返信の中身が細くなる
     // （390px で 70px ほど。1行に1文字）。行の幅を rem で測り（@container/msg。rem は文字の大きさで変わる）、
-    // 18rem より狭いときはアイコンを隠して吹き出しの左右の余白を詰める。ふつうの文字の 320px の画面（18.5rem）は変わらない
+    // 18rem より狭いときはアイコン（返信・自分のメッセージとも）を隠して吹き出しの左右の余白を詰める。ふつうの文字の 320px の画面（18.5rem）は変わらない
     <div
       className={`@container/msg flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
     >
@@ -145,7 +145,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       </div>
 
       {msg.role === 'user' && (
-        <div className="w-8 h-8 rounded-full bg-surface-container-high text-ink-muted flex items-center justify-center shrink-0 mt-0.5">
+        <div className="w-8 h-8 rounded-full bg-surface-container-high text-ink-muted flex items-center justify-center shrink-0 mt-0.5 @max-[18rem]/msg:hidden">
           <User className="w-[18px] h-[18px]" aria-hidden />
         </div>
       )}

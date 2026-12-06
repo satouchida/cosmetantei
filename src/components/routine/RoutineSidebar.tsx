@@ -4,6 +4,7 @@ import React, { type RefObject } from 'react';
 import { UsableEntry } from '@/lib/usable-products';
 import { ClipboardList, X } from 'lucide-react';
 import type { Product } from '@/lib/types';
+import type { SymptomComparison, SymptomTag, SymptomTags } from '@/lib/symptom-tags';
 import { BadProductsSection } from './BadProductsSection';
 import { UsableProductsSection } from './UsableProductsSection';
 import { RoutineImageButtons } from './RoutineImageButtons';
@@ -33,6 +34,11 @@ interface RoutineSidebarProps {
   onClearUsable: () => void;
   onCheckCurrentUse: () => void;
   onRunDifferential: () => void;
+  /** 肌荒れしたコスメの「どうなった？」のメモ（この画面の中だけ） */
+  symptoms: SymptomTags;
+  onToggleSymptom: (productId: string, tag: SymptomTag) => void;
+  /** タグを付けた製品だけで原因候補を調べる */
+  onRunSymptomComparison: (comparison: SymptomComparison) => void;
   /** 開発用のサンプル（使えるコスメは保存しない） */
   onLoadSample: () => void;
   /** 応答を待っている（調べる操作は押しても受け付けず、案内が出る） */
@@ -58,6 +64,9 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
   onClearUsable,
   onCheckCurrentUse,
   onRunDifferential,
+  symptoms,
+  onToggleSymptom,
+  onRunSymptomComparison,
   onLoadSample,
   onExportImage,
   onImportImage,
@@ -96,7 +105,16 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
 
       <div className="relative flex-1 overflow-y-auto p-4 space-y-6">
         {/* 肌荒れしたコスメ（このページを開いている間だけ） */}
-        <BadProductsSection id={BAD_SECTION_ID} badProducts={badProducts} onRemoveBad={onRemoveBad} onClearBad={onClearBad} />
+        <BadProductsSection
+          id={BAD_SECTION_ID}
+          badProducts={badProducts}
+          onRemoveBad={onRemoveBad}
+          onClearBad={onClearBad}
+          symptoms={symptoms}
+          onToggleSymptom={onToggleSymptom}
+          onRunSymptomComparison={onRunSymptomComparison}
+          busy={busy}
+        />
 
         {/* 使えるコスメ（比較にはすべて、組み合わせチェックには今も使っているものだけ） */}
         <UsableProductsSection

@@ -14,6 +14,8 @@ import {
 import { MAX_ROUTINE_PRODUCTS } from '@/lib/product-validation';
 import { currentTime } from './chat-helpers';
 import { withoutSizeVariants } from '@/lib/search/size-option';
+import { isSampleProduct } from '@/lib/sample-routine';
+import { keepSymptomsOf, NO_SYMPTOMS, type SymptomTag, type SymptomTags, toggleSymptom } from '@/lib/symptom-tags';
 
 /** 画面の下に短い案内を出す（ChatContainer の showToast） */
 export type ShowToast = (msg: string, kind?: 'info' | 'error' | 'progress') => void;
@@ -36,9 +38,22 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   // 変えるときは updateBad だけを使う
   const [badProducts, setBadState] = useState<Product[]>([]);
   const badRef = useRef<Product[]>([]);
+  // 肌荒れしたコスメのメモ（どうなったか。src/lib/symptom-tags.ts）。リストと同じく、この画面の中だけ：
+  // routine（サーバーに送る形）・listsKey・画像・共有リンクには入れない
+  const [symptoms, setSymptoms] = useState<SymptomTags>(NO_SYMPTOMS);
   const updateBad = (change: (prev: Product[]) => Product[]) => {
-    badRef.current = change(badRef.current);
-    setBadState(badRef.current);
+    const next = change(badRef.current);
+    badRef.current = next;
+    setBadState(next);
+    // リストから外れた製品（削除・移動・クリア・画像の読み込み）のメモは消す。この呼び出しの後のリストで消す
+    // （更新が React でまとめて動くとき、消してすぐ追加し直した製品に前のメモが残らないように）
+    setSymptoms((prev) => keepSymptomsOf(prev, next));
+  };
+  /** 肌荒れしたコスメの製品にタグを付ける・外す（リストに無い製品・サンプルには付けない） */
+  const handleToggleSymptom = (productId: string, tag: SymptomTag) => {
+    const product = badRef.current.find((p) => p.id === productId);
+    if (!product || isSampleProduct(product)) return;
+    setSymptoms((prev) => toggleSymptom(prev, productId, tag));
   };
   // 使えるコスメはこの端末のブラウザに保存する（src/lib/usable-products.ts）。ほかのタブで、このタブの肌荒れした
   // コスメにある製品が使えるコスメに追加されたときは、このタブでは肌荒れしたコスメだけに出す（1つの製品は1つのリスト）
@@ -193,6 +208,8 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
     badProducts,
     badRef,
     updateBad,
+    symptoms,
+    handleToggleSymptom,
     usable,
     routine,
     registeredProducts,

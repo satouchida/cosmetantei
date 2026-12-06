@@ -7207,6 +7207,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'routine/EmptyState': 'inside the RoutineSidebar lists',
     'routine/ProductRow': 'inside the RoutineSidebar lists',
     'routine/InUseSwitch': 'inside the RoutineSidebar usable list',
+    'routine/SymptomTagChips': 'inside the RoutineSidebar 肌荒れしたコスメ list (checked in /dev/gallery)',
     'routine/ClearButton': 'inside the RoutineSidebar lists',
     'routine/ChecklistItem': 'inside the RoutineSidebar differential hint',
     'search/ShopProductSummary': 'inside LiveSearchCandidateTray (shop products, checked in /dev/gallery)',
@@ -17332,6 +17333,8 @@ test('283. Large text (OS text size, 200%): replies drop the assistant icon and 
     assert.match(src, /w-8 h-8 rounded-full bg-primary[^"]*@max-\[18rem\]\/msg:hidden/, `${f}: the icon hides`);
     assert.ok(src.includes('rounded-2xl px-4 @max-[18rem]/msg:px-3 py-3'), `${f}: the bubble padding narrows`);
   }
+  // 自分のメッセージのアイコンも隠す（吹き出しは 88% までなので、アイコンの分だけ細くなる）
+  assert.match(read('src/components/chat/MessageBubble.tsx'), /w-8 h-8 rounded-full bg-surface-container-high[^"]*@max-\[18rem\]\/msg:hidden/, 'the user icon hides too');
   // 見出しの行は折り返す（ヒントを細い列に押し込まない）
   assert.ok(read('src/components/chat/FullIngredientList.tsx').includes('<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-2">'));
   // 日付は1つずつ
@@ -17344,4 +17347,103 @@ test('283. Large text (OS text size, 200%): replies drop the assistant icon and 
   const source = read('src/components/chat/ProductSourceLink.tsx');
   assert.match(source, /ingredientSource === 'shop_listing' && \([\s\S]*?販売ページの成分表示です。[\s\S]*?<ApiCredits credits=\{\['rakuten'\]\} \/>/);
   assert.ok(!source.includes('Supported by Rakuten Developers'), 'the snippet lives only in ApiCredits');
+});
+
+test('284. Symptom tags on 肌荒れしたコスメ: three memo chips per product (not on samples), kept in memory with the list and dropped when the product leaves it, never in what is sent, saved or shared; a tag that covers part of the list offers a comparison of only those products, and its retry resends the same products (docs/plans/symptom-tags.md)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  const { SYMPTOM_TAGS, NO_SYMPTOMS, symptomsOf, toggleSymptom, keepSymptomsOf, symptomComparisons, narrowedRoutine } = await import('../src/lib/symptom-tags');
+  const { SAMPLE_MELANO } = await import('../src/lib/sample-routine');
+
+  assert.deepStrictEqual(SYMPTOM_TAGS.map((t) => t.label), ['ピリピリ・赤み', '乾燥・つっぱり', '毛穴・ポツポツ']);
+  const a = verifiedProduct({ id: 't284_a', name: 'T284 化粧水' });
+  const b = verifiedProduct({ id: 't284_b', name: 'T284 乳液' });
+  // 製品 ID が Object の既定の名前でも混ざらない（Map）
+  const odd = verifiedProduct({ id: 'constructor', name: 'T284 クリーム' });
+
+  // 付ける・外す：並びはいつも SYMPTOM_TAGS の順、タグが無くなった製品は消える
+  let tags = toggleSymptom(NO_SYMPTOMS, a.id, 'pores_bumps');
+  tags = toggleSymptom(tags, a.id, 'tingle_red');
+  assert.deepStrictEqual(symptomsOf(tags, a.id), ['tingle_red', 'pores_bumps']);
+  assert.deepStrictEqual(symptomsOf(toggleSymptom(tags, a.id, 'pores_bumps'), a.id), ['tingle_red']);
+  assert.strictEqual(toggleSymptom(toggleSymptom(NO_SYMPTOMS, b.id, 'dry_tight'), b.id, 'dry_tight').size, 0);
+  assert.deepStrictEqual(symptomsOf(NO_SYMPTOMS, 'constructor'), []);
+  assert.strictEqual(NO_SYMPTOMS.size, 0, 'toggling returns a new Map');
+
+  // リストから外れた製品のメモは消す。何も消えないときは同じ Map（再描画しない）
+  tags = toggleSymptom(tags, b.id, 'dry_tight');
+  assert.strictEqual(keepSymptomsOf(tags, [a, b]), tags);
+  assert.deepStrictEqual([...keepSymptomsOf(tags, [b]).keys()], [b.id]);
+  assert.strictEqual(keepSymptomsOf(tags, []).size, 0);
+
+  // 絞って比べる候補：タグを付けた製品がリストの一部だけのとき。全部・0点なら出さない。サンプルには付けない
+  const list = [a, b, odd];
+  const withOdd = toggleSymptom(toggleSymptom(NO_SYMPTOMS, a.id, 'tingle_red'), odd.id, 'tingle_red');
+  assert.deepStrictEqual(
+    symptomComparisons(list, withOdd).map((c) => [c.tag, c.label, c.products.map((p) => p.id)]),
+    [['tingle_red', 'ピリピリ・赤み', [a.id, odd.id]]]
+  );
+  const all = toggleSymptom(toggleSymptom(toggleSymptom(NO_SYMPTOMS, a.id, 'dry_tight'), b.id, 'dry_tight'), odd.id, 'dry_tight');
+  assert.deepStrictEqual(symptomComparisons(list, all), [], 'every product tagged = the normal comparison');
+  assert.deepStrictEqual(symptomComparisons(list, NO_SYMPTOMS), []);
+  const sampleTagged = toggleSymptom(NO_SYMPTOMS, SAMPLE_MELANO.id, 'tingle_red');
+  assert.deepStrictEqual(symptomComparisons([SAMPLE_MELANO, a], sampleTagged), [], 'samples are never compared by tag');
+
+  // 送る比較リスト：肌荒れしたコスメだけを絞る（使えるコスメはそのまま）。消した製品は送らない。タグは入れない
+  const routine = { badProducts: [a, b, odd], safeProducts: [b], currentlyUsing: [] };
+  const sent = narrowedRoutine(routine, [a.id, odd.id]);
+  assert.deepStrictEqual(sent.badProducts.map((p) => p.id), [a.id, odd.id]);
+  assert.strictEqual(sent.safeProducts, routine.safeProducts);
+  assert.deepStrictEqual(Object.keys(sent).sort(), ['badProducts', 'currentlyUsing', 'safeProducts']);
+  assert.deepStrictEqual(narrowedRoutine({ ...routine, badProducts: [b, odd] }, [a.id, odd.id]).badProducts.map((p) => p.id), [odd.id], 'a retry after a removal');
+
+  // 状態はリストと一緒：変えるのは updateBad だけなので、そこでリストに無い製品のメモを消す
+  const lists = read('src/components/chat/useRoutineLists.ts');
+  assert.match(lists, /const updateBad = [^]*?const next = change\(badRef\.current\);\s*badRef\.current = next;\s*setBadState\(next\);[^]*?setSymptoms\(\(prev\) => keepSymptomsOf\(prev, next\)\);/);
+  assert.match(lists, /const handleToggleSymptom = [^]*?if \(!product \|\| isSampleProduct\(product\)\) return;/);
+  // 送る形（routine）・画像・共有リンク・読み込み・送信には入れない
+  for (const f of [
+    'src/lib/usable-products.ts',
+    'src/lib/routine-share.ts',
+    'src/lib/client/routine-image.ts',
+    'src/lib/client/chat-request.ts',
+    'src/components/routine/RoutineExportDialog.tsx',
+    'src/components/routine/RoutineImportDialog.tsx',
+  ]) {
+    assert.ok(!/symptom|ピリピリ|つっぱり|ポツポツ/i.test(read(f)), `${f} must not know about symptom tags`);
+  }
+  assert.ok(!/symptom/.test(lists.match(/const routine: UserRoutineState = [^\n]*/)![0]), 'the routine sent to the server has no tags');
+  assert.ok(!/symptom/.test(lists.match(/const listsKey = [^\n]*/)![0]), 'the image-changed check ignores tags');
+
+  // 絞った比較：送るのは製品だけ（タグの名前は吹き出しにだけ）。もう一度送るときも同じ製品だけ
+  const chat = read('src/components/chat/useChatRequests.ts');
+  assert.match(chat, /const narrowRoutine = only \? \(r: UserRoutineState\) => narrowedRoutine\(r, only\.productIds\) : undefined;/);
+  assert.match(chat, /\{ action: 'differential', routine: sent \}/);
+  assert.match(chat, /\{ loadingText: '原因候補の成分を絞り込んでいます\.\.\.', narrowRoutine \}/);
+  assert.match(chat, /const narrow = options\.narrowRoutine \?\? \(\(r: UserRoutineState\) => r\);\s*retryRef\.current\.set\(failure\.id, async \(\) => \{\s*const current = 'routine' in body && routineRef\.current \? narrow\(routineRef\.current\) : null;/);
+  // 比べる製品が残っていない比較は、もう一度送らない（空のリストを送らない）
+  assert.match(chat, /if \(body\.action === 'differential' && current && current\.badProducts\.length === 0\) \{\s*showToast\('比べる肌荒れしたコスメがリストに無いため、送りませんでした', 'error'\);\s*return null;/);
+  // 組み合わせのチェックは、もう一度送るときも比較リストを送らない（code review 2026-12-06。前からの不具合）
+  assert.ok(chat.includes("narrowRoutine: (r) => ({ badProducts: [], safeProducts: [], currentlyUsing: r.currentlyUsing }),"));
+  assert.ok(chat.includes('`⚡️ 「${only.label}」にチェックした肌荒れコスメ（${names}）の、原因になりうる成分の候補を絞り込んでください`'));
+
+  // 画面：サンプル以外の製品に、押すと付く・外れるチップ（aria-pressed と ✓。押せる高さ 44px）
+  const chips = read('src/components/routine/SymptomTagChips.tsx');
+  assert.ok(chips.includes('aria-pressed={on}'));
+  assert.ok(chips.includes('aria-label={`${label}（${name}）`}'), 'the name starts with the visible label');
+  assert.ok(chips.includes('className="group min-h-11 inline-flex items-center"'));
+  assert.ok(chips.includes('{on && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden />}'), 'not color alone');
+  assert.match(chips, /aria-hidden>\s*どうなった？\s*<\/p>/);
+  const section = read('src/components/routine/BadProductsSection.tsx');
+  assert.match(section, /\{!isSampleProduct\(p\) && \(\s*<SymptomTagChips/);
+  assert.ok(section.includes('<span>「{c.label}」の<wbr />商品だけで<wbr />調べる（{c.products.length}点）</span>'));
+  // 何のメモかはリストの下に1回だけ（画像に入らないことも書く）
+  assert.ok(section.includes('「どうなった？」のメモは、この画面の中だけで使います（画像に入れず、どこにも送りません）。'));
+  assert.ok(section.includes('aria-disabled={busy || undefined}'));
+  const container = read('src/components/chat/ChatContainer.tsx');
+  assert.ok(container.includes('handleRunDifferential({ label: c.label, productIds: c.products.map((p) => p.id) });'));
+  // 禁止の語を使わない（test 108 と同じ一覧の一部）
+  for (const word of ['原因を特定', '診断', '治']) {
+    assert.ok(!chips.includes(word) && !section.includes(word), word);
+  }
 });
