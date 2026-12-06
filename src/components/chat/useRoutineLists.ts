@@ -3,6 +3,7 @@ import { Product, UserRoutineState } from '@/lib/types';
 import {
   getUsableServerSnapshot,
   getUsableSnapshot,
+  hasUnsavedProducts,
   isPersistable,
   isStale,
   MAX_USABLE,
@@ -39,15 +40,6 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
     badRef.current = change(badRef.current);
     setBadState(badRef.current);
   };
-  // 肌荒れしたコスメは保存しないので、リストがある間は、ページを閉じる・読み込み直す前に確かめる
-  // （Instagram・Threads のアプリの中のブラウザで、うっかり閉じて消えないように）
-  const hasBad = badProducts.length > 0;
-  useEffect(() => {
-    if (!hasBad) return;
-    const confirmLeave = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', confirmLeave);
-    return () => window.removeEventListener('beforeunload', confirmLeave);
-  }, [hasBad]);
   // 使えるコスメはこの端末のブラウザに保存する（src/lib/usable-products.ts）。ほかのタブで、このタブの肌荒れした
   // コスメにある製品が使えるコスメに追加されたときは、このタブでは肌荒れしたコスメだけに出す（1つの製品は1つのリスト）
   const storedUsable = useSyncExternalStore(subscribeUsable, getUsableSnapshot, getUsableServerSnapshot);
@@ -55,6 +47,16 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
     const badIds = new Set(badProducts.map((p) => p.id));
     return storedUsable.some((e) => badIds.has(e.product.id)) ? storedUsable.filter((e) => !badIds.has(e.product.id)) : storedUsable;
   }, [storedUsable, badProducts]);
+  // 消える製品（肌荒れしたコスメ・保存しない使えるコスメ。サンプルは除く）がある間は、ページを閉じる・読み込み直す前に
+  // ブラウザが確かめる（文言はブラウザが決める。保存のしかたはリストの下に書く）。Instagram・Threads のアプリの中のブラウザで、
+  // うっかり閉じて消えないように
+  const unsaved = hasUnsavedProducts(badProducts, usable);
+  useEffect(() => {
+    if (!unsaved) return;
+    const confirmLeave = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', confirmLeave);
+    return () => window.removeEventListener('beforeunload', confirmLeave);
+  }, [unsaved]);
   // サーバーに送る形：比較には使えるコスメのすべて、組み合わせチェックには今も使っているものだけ
   const routine: UserRoutineState = routineFromLists(badProducts, usable);
   // 代わりの商品のカードに出さない、登録した製品（RegisteredProducts.tsx）

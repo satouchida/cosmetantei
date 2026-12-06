@@ -17298,11 +17298,26 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   }
   assert.ok(links.indexOf('<BugReportLink') < links.indexOf('INSTAGRAM_URL'), 'after the bug report link');
 
-  // 肌荒れしたコスメ（保存しない）がある間だけ、ページを離れる前に確かめる。無くなったら外す
+  // 消える製品（肌荒れしたコスメ・保存しない使えるコスメ。サンプルは除く）がある間だけ、ページを離れる前に確かめる。無くなったら外す
   const lists = read('src/components/chat/useRoutineLists.ts');
-  assert.ok(lists.includes('const hasBad = badProducts.length > 0;'));
+  assert.ok(lists.includes('const unsaved = hasUnsavedProducts(badProducts, usable);'));
   assert.match(
     lists,
-    /useEffect\(\(\) => \{\s*if \(!hasBad\) return;\s*const confirmLeave = \(e: BeforeUnloadEvent\) => e\.preventDefault\(\);\s*window\.addEventListener\('beforeunload', confirmLeave\);\s*return \(\) => window\.removeEventListener\('beforeunload', confirmLeave\);\s*\}, \[hasBad\]\);/
+    /useEffect\(\(\) => \{\s*if \(!unsaved\) return;\s*const confirmLeave = \(e: BeforeUnloadEvent\) => e\.preventDefault\(\);\s*window\.addEventListener\('beforeunload', confirmLeave\);\s*return \(\) => window\.removeEventListener\('beforeunload', confirmLeave\);\s*\}, \[unsaved\]\);/
   );
+  const { hasUnsavedProducts } = await import('../src/lib/usable-products');
+  const { SAMPLE_BAD, SAMPLE_USABLE } = await import('../src/lib/sample-routine');
+  const saved = verifiedProduct({ id: 't282_saved', name: 'T282 化粧水' });
+  const typed = verifiedProduct({ id: 'label_t282', name: 'T282 入力した成分表示', ingredientSource: 'user_label' });
+  const shop = verifiedProduct({ id: 'shoptext_t282', name: 'T282 お店の商品', ingredientSource: 'shop_listing' });
+  const entry = (product: typeof saved, sessionOnly?: true) => ({ product, addedAt: 0, inUse: true, ...(sessionOnly ? { sessionOnly } : {}) });
+  assert.strictEqual(hasUnsavedProducts([], []), false);
+  assert.strictEqual(hasUnsavedProducts([], [entry(saved)]), false, 'saved usable products are kept');
+  assert.strictEqual(hasUnsavedProducts([saved], []), true, 'the 肌荒れしたコスメ list is never saved');
+  assert.strictEqual(hasUnsavedProducts([], [entry(typed)]), true, 'a typed label is not saved');
+  assert.strictEqual(hasUnsavedProducts([], [entry(shop)]), true, 'a product read from shop text is not saved');
+  assert.strictEqual(hasUnsavedProducts([...SAMPLE_BAD], SAMPLE_USABLE.map((p) => entry(p, true))), false, 'samples do not ask');
+  // 確かめる文言はブラウザが決めるので、保存のしかたはリストの下に書く
+  assert.ok(read('src/components/routine/BadProductsSection.tsx').includes('残すときは「リストを画像で保存・共有」で画像に保存すると、次回「保存した画像から読み込む」で続きから使えます。'));
+  assert.ok(read('src/components/routine/RoutineImageButtons.tsx').includes('<span>リストを<wbr />画像で<wbr />保存・共有</span>'));
 });

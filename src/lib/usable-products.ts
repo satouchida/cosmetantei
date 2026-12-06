@@ -2,6 +2,7 @@ import { Product, UserRoutineState } from './types';
 import { isSellerTextProduct, isUserLabelProduct } from './product-source';
 import { isValidProduct, MAX_ROUTINE_PRODUCTS } from './product-validation';
 import { createBrowserStore } from './client/browser-store';
+import { isSampleProduct } from './sample-routine';
 
 /**
  * 「使えるコスメ」のリスト（ブラウザ側。docs/plans/two-lists.md）。
@@ -79,6 +80,14 @@ export function routineFromLists(badProducts: Product[], usable: readonly Usable
 
 /** 保存する項目（保存しない製品・このページだけの製品を除く） */
 const isSaved = (e: UsableEntry): boolean => !e.sessionOnly && isPersistable(e.product);
+
+/**
+ * ページを閉じる・読み込み直すと消える製品があるか：肌荒れしたコスメ（保存しない）と、保存しない使えるコスメ（入力した成分表示・
+ * お店の説明から読んだ製品）。サンプル（例）の製品は数えない。あれば、ページを離れる前にブラウザが確かめる（useRoutineLists）
+ */
+export function hasUnsavedProducts(badProducts: readonly Product[], usable: readonly UsableEntry[]): boolean {
+  return badProducts.some((p) => !isSampleProduct(p)) || usable.some((e) => !isSaved(e) && !e.sessionOnly && !isSampleProduct(e.product));
+}
 
 /**
  * 保存された文字列を読む。サーバーが受け付けない製品（isValidProduct）・重複・上限を超えた分・

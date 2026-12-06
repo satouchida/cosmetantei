@@ -46,7 +46,9 @@ export const BadProductsSection: React.FC<BadProductsSectionProps> = ({ id, badP
             </li>
           ))}
         </ul>
-        <p className="text-xs text-ink-muted">このリストは保存しません。ページを閉じると消えます。</p>
+        <p className="text-xs text-ink-muted">
+          このリストは保存しません。ページを閉じると消えます。残すときは「リストを画像で保存・共有」で画像に保存すると、次回「保存した画像から読み込む」で続きから使えます。
+        </p>
         <ClearButton onClick={onClearBad}>肌荒れしたコスメのリストをクリア</ClearButton>
       </>
     )}
