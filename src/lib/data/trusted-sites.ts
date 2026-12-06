@@ -54,6 +54,9 @@ export const TRUSTED_DOMAINS: readonly string[] = [
   'isehan.co.jp',
   'muji.com',
   'cow-soap.co.jp',
+  // 松山油脂（Mマーク・リーフ&ボタニクス。製品は store.matsuyama.co.jp）・イミュ（ナチュリエ）。2026-12-06 に確かめた
+  'matsuyama.co.jp',
+  'naturie-net.jp',
   // 通販・専門のブランド
   'dhc.co.jp',
   'fancl.co.jp',
@@ -82,6 +85,12 @@ export const TRUSTED_DOMAINS: readonly string[] = [
   'kiehls.jp',
   'larocheposay.jp',
   'unilever.co.jp',
+  // 2026-12-06 に確かめたブランドの公式サイト（docs/plans/trusted-sites.md「Brand domains checked for Package 1.5」）
+  // ガルデルマ（セタフィル）・NAOS JAPAN（ビオデルマ）・ピエール ファーブル ジャポン（アベンヌ）・日本ロレアル（メイベリン）
+  'cetaphil.jp',
+  'bioderma.jp',
+  'avene.co.jp',
+  'maybelline.co.jp',
   // 化粧品の情報・通販のサイト（製品ページに全成分を載せている。オーナーの判断 2026-11-03）
   'lipscosme.com',
   'cosme.com',

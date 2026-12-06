@@ -17054,3 +17054,27 @@ test('277. Shop search links (Amazon, Qoo10, Yahoo!) leave out the company type 
   assert.strictEqual(shopSearchQuery('ブランド未登録', placeholder), null);
   assert.strictEqual(shopSearchQuery('ちふれ', placeholder), null);
 });
+
+test('278. Brand sites checked 2026-12-06 are trusted (セタフィル, ビオデルマ, アベンヌ, メイベリン, 松山油脂 including its store subdomain, ナチュリエ); the rejected candidates stay untrusted (CeraVe Egypt from the shadow log, the global COSRX shop, the plant-extract maker tokiwaph.co.jp, VT and Torriden until a company link is found) (docs/plans/trusted-sites.md, Package 1.5)', async () => {
+  const { isTrustedSource } = await import('../src/lib/data/trusted-sites');
+  for (const url of [
+    'https://www.cetaphil.jp/gentleskincleanser/3499320012644A.html',
+    'https://www.bioderma.jp/collections/sensibio/products/sensibio-h2o',
+    'https://www.avene.co.jp/products/avenewater/',
+    'https://www.maybelline.co.jp/all-products/lip/lipstick/super-stay-vinyl-ink',
+    'https://store.matsuyama.co.jp/products/p001105',
+    'https://www.naturie-net.jp/lotion',
+  ]) {
+    assert.ok(isTrustedSource(url), url);
+  }
+  for (const url of [
+    'https://www.cerave.eg/x',
+    'https://www.cosrx.com/products/x',
+    'https://www.tokiwaph.co.jp/',
+    'https://vtcosmetics.jp/product/detail.html?product_no=1086',
+    'https://torriden.jp/products/no0063',
+    'http://www.cetaphil.jp/x',
+  ]) {
+    assert.ok(!isTrustedSource(url), url);
+  }
+});
