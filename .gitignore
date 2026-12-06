@@ -61,6 +61,9 @@ AGENTS.md
 # 手元専用の公開・宣伝の作業リスト
 /docs/launch-todo.md
 
+# 手元専用の作業計画（新しい計画はリポジトリに入れない。前から入っているものは追跡されたまま）
+/docs/plans/
+
 # セキュリティ診断の成果物（/vuln-scan・/triage・/security-audit。手元専用）
 /VULN-FINDINGS.json
 /VULN-FINDINGS.md
