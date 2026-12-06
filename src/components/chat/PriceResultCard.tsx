@@ -6,6 +6,8 @@ import { PriceResult } from '@/lib/types';
 import { ExternalLink, Tag } from 'lucide-react';
 import { badge, buttonPrimary, buttonSecondaryCompact, card, innerCard } from '../ui/design';
 import { variantLabel } from '@/lib/search/listing-name';
+import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
+import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 
 interface PriceResultCardProps {
   result: PriceResult;
@@ -30,7 +32,16 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
     minute: '2-digit',
   });
 
-  const sponsored = result.offers.some((o) => o.sponsored) || !!safeHref(result.amazonUrl);
+  const amazonUrl = safeHref(result.amazonUrl);
+  // 価格が見つからなかったときも、ほかのお店の検索結果から探せるように（Yahoo!ショッピングの価格が並んでいれば出さない）
+  const qoo10Url = buildQoo10AffiliateUrl('', result.productQuery);
+  const yahooSearchUrl = result.offers.some((o) => o.marketplace === 'Yahoo!ショッピング')
+    ? null
+    : buildYahooAffiliateUrl('', result.productQuery);
+  const searchLinks = [amazonUrl && '「Amazonで探す」', qoo10Url && '「Qoo10で探す」', yahooSearchUrl && '「Yahoo!ショッピングで探す」']
+    .filter(Boolean)
+    .join('');
+  const sponsored = result.offers.some((o) => o.sponsored) || !!amazonUrl || !!qoo10Url || !!yahooSearchUrl;
   const credits = result.credits ?? [];
 
   return (
@@ -99,22 +110,58 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
         </ul>
       )}
 
-      {safeHref(result.amazonUrl) && (
+      {amazonUrl && (
         <a
-          href={result.amazonUrl}
+          href={amazonUrl}
           target="_blank"
           rel="noopener noreferrer sponsored nofollow"
           className={`w-full ${buttonPrimary}`}
         >
           <span>Amazonで探す</span>
           <ExternalLink className="w-4 h-4" aria-hidden />
-          <span className="sr-only">（新しいタブで開く）</span>
+          <span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>
         </a>
+      )}
+
+      {(qoo10Url || yahooSearchUrl) && (
+        // 補助のリンクは枠線のボタン。スマホでは縦に1つずつ、広い画面では横に並べる（1つだけなら幅いっぱい）
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {qoo10Url && (
+            <a
+              href={qoo10Url}
+              target="_blank"
+              rel="noopener noreferrer sponsored nofollow"
+              className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
+            >
+              <span>Qoo10で<wbr />探す</span>
+              <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+              <span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>
+            </a>
+          )}
+          {yahooSearchUrl && (
+            <a
+              href={yahooSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer sponsored nofollow"
+              className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
+            >
+              <span>Yahoo!ショッピングで<wbr />探す</span>
+              <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+              <span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>
+            </a>
+          )}
+        </div>
       )}
 
       {sponsored && (
         <p className="text-xs text-ink-muted">
           PR：このカードのリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。価格や表示の順番は紹介料に関係ありません。
+          {searchLinks && (
+            <>
+              <br />
+              ※{searchLinks}は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
+            </>
+          )}
         </p>
       )}
 

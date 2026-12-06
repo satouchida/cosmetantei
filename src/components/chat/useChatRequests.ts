@@ -247,7 +247,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     );
   };
 
-  /** 代わりの商品のカードの「価格を比べる」 */
+  /** 代わりの商品のカードの「楽天・Yahoo!の価格を見る」 */
   const handleAlternativePriceLookup = (product: Product) =>
     void handlePriceLookup(`💴 「${product.name}」の価格を調べる`, product);
 

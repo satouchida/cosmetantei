@@ -126,18 +126,19 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                   <span className="sr-only">（{p.name}、新しいタブで開く）</span>
                 </a>
                 {(canPrice || qoo10Url || yahooSearchUrl) && (
-                  // 補助の操作は枠線のボタンで横に並べる（片方だけなら1つで幅いっぱい）
-                  <div className="mt-2 grid grid-cols-2 gap-2">
+                  // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では1つのボタンが5行になる）。広い画面では
+                  // 価格のボタンを上の段に幅いっぱい、Qoo10・Yahoo!ショッピングをその下に横に並べる（片方だけなら幅いっぱい）
+                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {canPrice && (
                       <button
                         type="button"
                         onClick={() => onPriceLookup(p)}
-                        aria-label={`価格を比べる（${p.name}）`}
+                        aria-label={`楽天・Yahoo!の価格を見る（${p.name}）`}
                         aria-disabled={busy || undefined}
-                        className={`${qoo10Url || yahooSearchUrl ? '' : 'col-span-2'} ${buttonSecondaryCompact} ${busyLook}`}
+                        className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}
                       >
                         <JapaneseYen className="w-4 h-4 shrink-0" aria-hidden />
-                        <span>価格を<wbr />比べる</span>
+                        <span>楽天・Yahoo!の<wbr />価格を見る</span>
                       </button>
                     )}
                     {qoo10Url && (
@@ -145,7 +146,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                         href={qoo10Url}
                         target="_blank"
                         rel="noopener noreferrer sponsored nofollow"
-                        className={`${canPrice || yahooSearchUrl ? '' : 'col-span-2'} ${buttonSecondaryCompact}`}
+                        className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
                       >
                         <span>Qoo10で<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
@@ -157,8 +158,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                         href={yahooSearchUrl}
                         target="_blank"
                         rel="noopener noreferrer sponsored nofollow"
-                        // 3つ並ぶときは2列の下の段に幅いっぱいで（1つだけのときも幅いっぱい）
-                        className={`${canPrice && qoo10Url ? 'col-span-2' : canPrice || qoo10Url ? '' : 'col-span-2'} ${buttonSecondaryCompact}`}
+                        className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
                       >
                         <span>Yahoo!ショッピングで<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />

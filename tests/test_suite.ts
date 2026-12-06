@@ -9017,8 +9017,8 @@ test('145. Foundations are their own kind, other makeup has none, and the altern
   const card = readFileSync('src/components/chat/AmazonAlternativeCard.tsx', 'utf8');
   assert.match(card, /onClick=\{\(\) => onPriceLookup\(p\)\}/);
   assert.match(card, /canPrice = !!onPriceLookup && isPersistable\(p\)/);
-  // Qoo10 は Amazon のボタンと同じボタンの形（枠線）。Yahoo!ショッピングで探すがあれば2列に並ぶ（test 215）
-  assert.match(card, /className=\{`\$\{canPrice \|\| yahooSearchUrl \? '' : 'col-span-2'\} \$\{buttonSecondaryCompact\}`\}/);
+  // Qoo10 は Amazon のボタンと同じボタンの形（枠線）。Yahoo!ショッピングで探すがあれば2列に並ぶ（test 215）。価格のボタンは上の段に幅いっぱい（test 280）
+  assert.match(card, /className=\{`\$\{yahooSearchUrl \? '' : 'sm:col-span-2'\} \$\{buttonSecondaryCompact\}`\}/);
   assert.doesNotMatch(card, /textLink/);
   const chat = readFileSync('src/components/chat/ChatContainer.tsx', 'utf8');
   assert.match(readFileSync('src/components/chat/MessageBubble.tsx', 'utf8'), /<DifferentialResultCard result=\{msg\.differentialAnalysis\} onPriceLookup=\{onPriceLookup\}/);
@@ -17125,4 +17125,50 @@ test('279. A safe single-product analysis gets a PR section to find the product 
   // 見本の画面（/dev/gallery）に、刺激になりやすい成分なしの分析がある
   assert.ok(read('src/app/dev/gallery/page.tsx').includes('analysisSafe: analyzeProduct(ihada)'));
   assert.match(read('src/app/dev/gallery/Gallery.tsx'), /analysis=\{r\.analysisSafe\}[\s\S]{0,200}onPriceLookup=\{noop\}/);
+});
+
+test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピングで探す」 search links (Yahoo! only when no Yahoo!ショッピング price is listed), sponsored, PR-marked and named in the search-results note; the alternatives card\'s price button reads 「楽天・Yahoo!の価格を見る」 (docs/plans/launch-fixes-and-monetization-ui.md, Package 2.2)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { buildQoo10AffiliateUrl } = await import('../src/lib/services/qoo10-affiliate');
+  const { buildYahooAffiliateUrl } = await import('../src/lib/services/yahoo-search-affiliate');
+  const price = readFileSync('src/components/chat/PriceResultCard.tsx', 'utf8');
+
+  // 価格の検索に使った商品名で、Qoo10 と Yahoo!ショッピングの検索結果を開く
+  assert.ok(price.includes("buildQoo10AffiliateUrl('', result.productQuery)"));
+  assert.match(price, /result\.offers\.some\(\(o\) => o\.marketplace === 'Yahoo!ショッピング'\)\s*\?\s*null\s*:\s*buildYahooAffiliateUrl\('', result\.productQuery\)/);
+  // どれか1つでもアフィリエイトのリンクがあれば PR
+  assert.match(price, /const sponsored = result\.offers\.some\(\(o\) => o\.sponsored\) \|\| !!amazonUrl \|\| !!qoo10Url \|\| !!yahooSearchUrl;/);
+  // 検索のリンクはどれも sponsored で、読み上げに商品名（チャットに価格のカードが何枚あっても区別できる）
+  for (const label of ['<span>Amazonで探す</span>', '<span>Qoo10で<wbr />探す</span>', '<span>Yahoo!ショッピングで<wbr />探す</span>']) {
+    const at = price.indexOf(label);
+    assert.ok(at > 0, label);
+    const link = price.slice(price.lastIndexOf('<a', at), price.indexOf('</a>', at));
+    assert.ok(link.includes('rel="noopener noreferrer sponsored nofollow"'), `${label}: sponsored link`);
+    assert.ok(link.includes('<span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>'), `${label}: product name read out`);
+  }
+  // スマホでは縦に1つずつ、広い画面では2列（1つだけなら幅いっぱい）
+  assert.ok(price.includes('<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">'));
+  assert.ok(price.includes("className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
+  assert.ok(price.includes("className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
+  // 検索結果のページだと書く（出ているリンクの名前だけ）
+  assert.ok(price.includes("[amazonUrl && '「Amazonで探す」', qoo10Url && '「Qoo10で探す」', yahooSearchUrl && '「Yahoo!ショッピングで探す」']"));
+  assert.ok(price.includes('※{searchLinks}は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。'));
+  assert.doesNotMatch(price, /style=\{\{/);
+
+  // 価格の検索に使う商品名から、どちらのリンクも作れる（仮の名前「製品 (JAN: …)」では作らない）
+  assert.ok(buildQoo10AffiliateUrl('', 'キュレル 潤浸保湿 泡洗顔料'));
+  assert.ok(buildYahooAffiliateUrl('', 'キュレル 潤浸保湿 泡洗顔料'));
+  assert.strictEqual(buildQoo10AffiliateUrl('', '製品 (JAN: 4901301236579)'), null);
+  assert.strictEqual(buildYahooAffiliateUrl('', '製品 (JAN: 4901301236579)'), null);
+
+  // 代わりの商品のカード：何が起きるボタンかわかる名前（押すと楽天・Yahoo! などの価格を調べる）
+  const alt = readFileSync('src/components/chat/AmazonAlternativeCard.tsx', 'utf8');
+  assert.ok(alt.includes('<span>楽天・Yahoo!の<wbr />価格を見る</span>'));
+  assert.ok(alt.includes('aria-label={`楽天・Yahoo!の価格を見る（${p.name}）`}'));
+  assert.doesNotMatch(alt, /価格を(<wbr \/>)?比べる/);
+  // スマホでは縦に1つずつ（半分の幅では5行になる）。広い画面では価格のボタンが上の段に幅いっぱい、Qoo10・Yahoo!ショッピングはその下に2列
+  assert.ok(alt.includes('<div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">'));
+  assert.ok(alt.includes('className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}'));
+  assert.ok(alt.includes("className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
+  assert.ok(alt.includes("className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
 });
