@@ -17533,3 +17533,36 @@ test('287. The daily seed recognises a product saved under its English name (「
   assert.strictEqual(foldLongVowels('ウォーター'), foldLongVowels('ウオーター'));
   assert.strictEqual(foldLongVowels('コゥ'), foldLongVowels('コウ'), 'small vowels first, then the long-vowel ウ');
 });
+
+test('288. Shop descriptions: 「その他成分」 (without の) is the other-ingredients heading, 「成分・素材」 and 「成分 水、…」 start a list, and 「原産国」「生産国」「ご注意」 end one even without a space (makeup-remover replay 2026-12-07: アトピアD, OrBS and Pure Natural listings were read as no list; docs/plans/alternative-search-improvements.md「Measurements」)', async () => {
+  const shop = await import('../src/lib/services/shop-ingredients');
+  const { parseIngredientLabel } = await import('../src/lib/analyzer/label-parser');
+  // 2026-12-07 の楽天の説明で見つけた書き方（文は作り直した例。お店の文は保存しない）
+  // 「その他成分」：医薬部外品の残りの成分（有効成分の側に全部入って、多すぎる一覧として捨てていた）
+  const quasi = parseIngredientLabel('有効成分：グリチルレチン酸ステアリル その他成分：スクワラン、ワセリン、トコフェロール');
+  assert.deepStrictEqual(quasi.activeIngredients, ['グリチルレチン酸ステアリル']);
+  assert.deepStrictEqual(quasi.ingredients, ['スクワラン', 'ワセリン', 'トコフェロール']);
+  const balm = await shop.ingredientsFromCaption(
+    'ぬるま湯で洗い流してください。【成分】有効成分：グリチルレチン酸ステアリル その他成分：パルミチン酸エチルヘキシル、セバシン酸ジエチルヘキシル、合成炭化水素ワックス、オクチルドデカノール、ペンタンジオール、スクワラン、トコフェロール、BG【注意事項】お肌に合わないときは使用を中止してください。'
+  );
+  assert.deepStrictEqual(balm?.activeIngredients, ['グリチルレチン酸ステアリル']);
+  assert.strictEqual(balm?.ingredients.length, 8);
+
+  // 表の項目を区切りなしで並べた説明：「成分・素材」から「原産国」まで。後ろの「アルコール、防腐剤不使用」は成分ではない
+  const table = await shop.ingredientsFromCaption(
+    'メーカー・ブランド名テストJAN4500000000000内容量50ml成分・素材水、クチナシエキス、オウレンエキス、BG、グリセリン、ペンチレングリコール、クエン酸、ヒアルロン酸Na、カワラヨモギエキス原産国日本商品説明界面活性剤、アルコール、防腐剤不使用。水で浮かせて落とすタイプです。使用上の注意お肌に異常が生じていないかよく注意してください。'
+  );
+  assert.strictEqual(table?.ingredients[0], '水');
+  assert.strictEqual(table?.ingredients.at(-1), 'カワラヨモギエキス');
+  assert.ok(!table?.ingredients.includes('アルコール'));
+  // 「全成分・素材」は見出しごと外す（「・素材水」を1つ目の成分にしない）
+  assert.strictEqual(shop.cutIngredientBlock('全成分・素材水、BG、グリセリン【内容量】50ml')?.split('、')[0], '水');
+  // 空白をはさむ「成分 水、…」の見出しと、「 ご注意 ・傷や湿疹等…」で終わる一覧
+  const spaced = await shop.ingredientsFromCaption(
+    'すすいでください。 成分 水、ステアリン酸、グリセリン、ラウリン酸、水酸化K、パルミチン酸、BG、ミリスチン酸、トコフェロール、セルロースガム ご注意 ・傷や湿疹等、異常のある部位には使わないでください。 内容量 170g'
+  );
+  assert.strictEqual(spaced?.ingredients[0], '水');
+  assert.strictEqual(spaced?.ingredients.at(-1), 'セルロースガム');
+  // 成分名の中の「成分」（「保湿成分 …」）は、今までどおり見出しにしない
+  assert.strictEqual(shop.cutIngredientBlock('保湿成分 ヒアルロン酸、セラミドを配合しました。'), null);
+});
