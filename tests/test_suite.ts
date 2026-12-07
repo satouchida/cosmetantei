@@ -18025,3 +18025,30 @@ test('296. Citrus juices are rated low caution with the lime and lemon phototoxi
     assert.ok(rate(name).endsWith('/low_caution/other'), `${name}: ${rate(name)}`);
   }
 });
+
+test('297. An explanation is shown once per database entry: トウガラシ果実エキス and カプサイシン both match capsicum, and 敏感肌への注意 shows its explanation once while both names stay in the ingredient list; different entries still each get their own line (live check 2026-12-07)', () => {
+  const analysis = analyzeProduct({
+    id: 'test_capsicum_once',
+    name: '温感ジェル',
+    brand: 'テスト',
+    country: 'JP',
+    category: 'cream',
+    ingredients: ['水', 'グリセリン', 'トウガラシ果実エキス', 'カプサイシン', 'ベンザルコニウムクロリド'],
+  });
+  assert.strictEqual(analysis.ingredients.filter((i) => i.matchedKnown?.id === 'capsicum').length, 2);
+  const capsicumLines = analysis.warningsJa.filter((w) => w.includes('CIR、2007年'));
+  assert.strictEqual(capsicumLines.length, 1, analysis.warningsJa.join('\n'));
+  assert.strictEqual(analysis.warningsJa.length, 2, analysis.warningsJa.join('\n'));
+
+  // 肌を整える成分の説明も同じ（ビサボロール・α-ビサボロールは同じ項目）
+  const soothing = analyzeProduct({
+    id: 'test_bisabolol_once',
+    name: '保湿クリーム',
+    brand: 'テスト',
+    country: 'JP',
+    category: 'cream',
+    ingredients: ['水', 'グリセリン', 'ビサボロール', 'α-ビサボロール'],
+  });
+  assert.strictEqual(soothing.ingredients.filter((i) => i.matchedKnown?.id === 'bisabolol').length, 2);
+  assert.strictEqual(soothing.soothingHighlightsJa.filter((h) => h.startsWith('【ビサボロール】')).length, 1, soothing.soothingHighlightsJa.join('\n'));
+});

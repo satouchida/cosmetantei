@@ -63,6 +63,11 @@ function ratingOf(raw: string, aiEvaluations?: Map<string, KnownIngredient>): { 
   return { matched, aiRated };
 }
 
+/** 同じ文がまだ無いときだけ足す（同じ成分DBの項目の説明を2回出さない） */
+function pushOnce(list: string[], text: string): void {
+  if (!list.includes(text)) list.push(text);
+}
+
 /** ラベルの成分を1つずつ評価し、件数・注意・肌を整える成分・化粧品基準の成分・小麦由来の成分を集める */
 function rateIngredients(product: Product, aiEvaluations?: Map<string, KnownIngredient>): RatedIngredients {
   const analyzedIngredients: AnalyzedIngredient[] = [];
@@ -130,12 +135,11 @@ function rateIngredients(product: Product, aiEvaluations?: Map<string, KnownIngr
       ...(aiRated && { aiEvaluated: true }),
     });
 
-    if (matched.riskLevel === 'high_irritant' || matched.riskLevel === 'moderate_irritant') {
-      warningsJa.push(`【${matched.nameJa}】${aiLabel}: ${matched.reasonJa}`);
-    } else if (matched.riskLevel === 'active_caution') {
-      warningsJa.push(`【${matched.nameJa}】${aiLabel}: ${matched.reasonJa}`);
+    // 同じ成分DBの項目に当たる名前が2つ以上あっても（トウガラシ果実エキスとカプサイシン）、説明は1回だけ出す
+    if (isSuspect) {
+      pushOnce(warningsJa, `【${matched.nameJa}】${aiLabel}: ${matched.reasonJa}`);
     } else if (!raisedForLabel && (matched.category === 'soothing' || matched.category === 'barrier_support')) {
-      soothingHighlightsJa.push(`【${matched.nameJa}】${aiLabel}: ${withoutSafetyRating(matched.reasonJa)}`);
+      pushOnce(soothingHighlightsJa, `【${matched.nameJa}】${aiLabel}: ${withoutSafetyRating(matched.reasonJa)}`);
     }
   }
   return { analyzedIngredients, riskCounts, warningsJa, soothingHighlightsJa, standardFound, wheatNames, aiEvaluatedCount };
