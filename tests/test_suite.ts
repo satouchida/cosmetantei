@@ -17476,3 +17476,60 @@ test('285. The saved image is named 「マイ成分比較メモ」 with 「個�
   const took = performance.now() - started;
   assert.ok(took < 600, `Trimming took ${Math.round(took)} ms`);
 });
+
+test('286. The chat screen opens 利用規約 and プライバシーポリシー in a new tab, so its unsaved lists, 「どうなった？」 memos and chat are never dropped without the leave warning (moving inside the app skips beforeunload); the legal pages still link to each other in the same tab (docs/plans/post-launch-production-and-growth.md, Package 1)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (path: string) => readFileSync(path, 'utf8');
+  const uncommented = (file: string) => read(file).replace(/\{?\/\*[\s\S]*?\*\/\}?/g, '').replace(/^\s*\/\/.*$/gm, '');
+  // トップ画面の入力欄のバーは新しいタブで開く
+  assert.match(uncommented('src/components/chat/ChatInputBar.tsx'), /<LegalLinks openInNewTab className="justify-center -mb-2" \/>/);
+  // 規約のページの下は、今まで通り同じタブ（openInNewTab を付けない）
+  const legal = read('src/components/legal/LegalPage.tsx');
+  assert.match(legal, /<LegalLinks \/>/);
+  assert.ok(legal.includes("export const LegalLinks: React.FC<{ className?: string; openInNewTab?: boolean }> = ({ className = '', openInNewTab = false }) => ("));
+  assert.ok(legal.includes('<DocLink href="/terms" openInNewTab={openInNewTab}>') && legal.includes('<DocLink href="/privacy" openInNewTab={openInNewTab}>'));
+  // 新しいタブ：同意の画面と同じ rel、読み上げで新しいタブと分かる。同じタブ：Next.js の Link
+  const docLink = legal.slice(legal.indexOf('const DocLink'), legal.indexOf('export const LegalLinks'));
+  assert.match(
+    docLink,
+    /return openInNewTab \? \(\s*<a href=\{href\} target="_blank" rel="noopener" className=\{className\}>\s*\{children\}\s*<span className="sr-only">（新しいタブで開く）<\/span>\s*<\/a>\s*\) : \(\s*<Link href=\{href\} className=\{className\}>/
+  );
+  // ほかに、チャットの画面から同じタブで移るリンク・画面の移動は無い（Next.js の Link・router は規約のページだけ）
+  const { readdirSync } = await import('node:fs');
+  for (const dir of ['src/components/chat', 'src/components/routine', 'src/components/label', 'src/components/ui']) {
+    for (const file of readdirSync(dir).filter((f) => /\.tsx?$/.test(f))) {
+      const source = read(`${dir}/${file}`);
+      assert.ok(!/<Link\b|from 'next\/(?:link|navigation)'|router\.push|location\.(?:href|assign)/.test(source), `${dir}/${file}`);
+    }
+  }
+});
+
+test('287. The daily seed recognises a product saved under its English name (「CeraVe Moisturizing Cream」 for 「セラヴィ モイスチャライジングクリーム」, the brand-gated sound rule of the name search) and small-vowel spellings (ウオーター = ウォーター), while long vowels still are not read away (docs/plans/post-launch-production-and-growth.md, Package 2)', async () => {
+  const { namesProduct } = await import('../src/lib/services/searched-name');
+  const { toProductSearchQuery } = await import('../src/lib/services/page-search');
+  const { foldSmallVowels, foldLongVowels } = await import('../src/lib/search/reading-key');
+  const seedName = (query: string) => toProductSearchQuery(query)!;
+  const saved = (brand: string, name: string) => verifiedProduct({ id: `p287_${brand}_${name}`, brand, name, category: 'cream', ingredientSource: 'web_page' });
+
+  // 英字の名前（seed index 22。2026-12-05 の [seed] で、ページを読んでも合わずに not_found）
+  const cerave = seedName('セラヴィ モイスチャライジングクリーム');
+  assert.ok(namesProduct(saved('CeraVe', 'Moisturizing Cream'), cerave));
+  assert.ok(namesProduct(saved('CeraVe', 'CeraVe Moisturizing Cream'), cerave));
+  // 同じブランドの別の製品・ほかのブランドの同じ名前は合わない
+  assert.ok(!namesProduct(saved('CeraVe', 'Foaming Cleanser'), cerave));
+  assert.ok(!namesProduct(saved('CeraVe', 'Moisturizing Lotion'), cerave));
+  assert.ok(!namesProduct(saved('La Roche-Posay', 'Moisturizing Cream'), cerave));
+  // 容量の付いた名前は保存済み。音の頭だけ合う、同じブランドのずっと長い名前は保存済みとみなさない（調べ直す）
+  assert.ok(namesProduct(saved('CeraVe', 'Moisturizing Cream 340g'), cerave));
+  assert.ok(!namesProduct(saved('CeraVe', 'Moisturizing Cream Cleanser Hydrating Face Wash'), cerave));
+
+  // 小さい母音（seed index 24 アベンヌ ウオーター）。どちらの書き方でも
+  assert.ok(namesProduct(saved('アベンヌ', 'ウォーター'), seedName('アベンヌ ウオーター')));
+  assert.ok(namesProduct(saved('アベンヌ', 'ウオーター'), seedName('アベンヌ ウォーター')));
+  // 長音はそろえない（tests/search-cases.ts と同じ決まり）
+  assert.ok(!namesProduct(saved('メイベリン ニューヨーク', 'SPステイ ヴィニルインク'), seedName('メイベリン ヴィニールインク')));
+
+  assert.strictEqual(foldSmallVowels('ウォーター フィルム ショウ'), 'ウオーター フイルム ショウ', 'ャュョ stay small; the long vowel stays');
+  assert.strictEqual(foldLongVowels('ウォーター'), foldLongVowels('ウオーター'));
+  assert.strictEqual(foldLongVowels('コゥ'), foldLongVowels('コウ'), 'small vowels first, then the long-vowel ウ');
+});

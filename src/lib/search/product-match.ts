@@ -1,5 +1,5 @@
 import { soundKey } from './name-sound';
-import { foldLongVowels, MIN_FOLDED_READING, readingText } from './reading-key';
+import { foldLongVowels, foldSmallVowels, MIN_FOLDED_READING, readingText } from './reading-key';
 import { AMBIGUOUS_BRAND_SPELLINGS, BRANDS_JP } from '../data/brands-jp';
 import { NAME_ALIASES } from '../data/name-aliases';
 import { Product } from '../types';
@@ -301,6 +301,8 @@ const productKeyCache = new WeakMap<
     readings: string[];
     /** readings と fulls の長音をそろえた形（foldLongVowels。語の読みと比べる） */
     foldedReadings: string[];
+    /** readings と fulls の小さい母音を大きくした形（foldSmallVowels。カタカナだけの語とも比べる） */
+    smallVowelFolded: string[];
     kindOnly: boolean;
     maker: boolean;
   }
@@ -323,6 +325,7 @@ function productKeys(p: Product) {
       fulls,
       readings,
       foldedReadings: [...readings, ...fulls].map(foldLongVowels),
+      smallVowelFolded: [...readings, ...fulls].map(foldSmallVowels),
       kindOnly: isKindOnlyName(p.name),
       maker: isMakerKey(brand),
     };
@@ -357,6 +360,8 @@ interface PreparedQuery {
   readings: Map<string, string>;
   /** readings の長音をそろえた形（foldLongVowels。MIN_FOLDED_READING 文字以上のものだけ） */
   foldedReadings: Map<string, string>;
+  /** 語（読みがあれば読み）の小さい母音を大きくした形（foldSmallVowels。MIN_FOLDED_READING 文字以上のものだけ） */
+  smallVowelTokens: Map<string, string>;
 }
 
 function prepareQuery(query: string, brandScoped = false): PreparedQuery {
@@ -364,9 +369,12 @@ function prepareQuery(query: string, brandScoped = false): PreparedQuery {
   // 語の読み（「粘膜フェイク」→ ネンマクフェイク、「nenmaku」→ ネンマク）。送りがな（落とし）が辞書の語と合うよう、元の書き方から読む
   const readings = new Map<string, string>();
   const foldedReadings = new Map<string, string>();
+  const smallVowelTokens = new Map<string, string>();
   for (const raw of query.split(/[\s　]+/)) {
     const token = searchKey(raw);
     const reading = token && searchKey(readingText(raw));
+    const small = token && foldSmallVowels(reading || token);
+    if (small.length >= MIN_FOLDED_READING) smallVowelTokens.set(token, small);
     if (!reading || reading === token) continue;
     readings.set(token, reading);
     const folded = foldLongVowels(reading);
@@ -375,6 +383,7 @@ function prepareQuery(query: string, brandScoped = false): PreparedQuery {
   return {
     readings,
     foldedReadings,
+    smallVowelTokens,
     q: searchKey(query),
     branded: brandedWords.join(''),
     digits: query.replace(/[\s\-]/g, ''),
@@ -390,9 +399,9 @@ function prepareQuery(query: string, brandScoped = false): PreparedQuery {
 /** rankProducts の点数（0 は合わない。BRAND_ONLY はブランド名だけの一致） */
 function scoreProduct(
   product: Product,
-  { q, branded, digits, tokens, brandedTokens, brandScoped, readings: tokenReadings, foldedReadings: foldedTokenReadings }: PreparedQuery
+  { q, branded, digits, tokens, brandedTokens, brandScoped, readings: tokenReadings, foldedReadings: foldedTokenReadings, smallVowelTokens }: PreparedQuery
 ): number {
-  const { name, brand, full, brands, fulls, readings, foldedReadings, kindOnly } = productKeys(product);
+  const { name, brand, full, brands, fulls, readings, foldedReadings, smallVowelFolded, kindOnly } = productKeys(product);
   const categories = Object.hasOwn(CATEGORY_KEYS, product.category) ? CATEGORY_KEYS[product.category] : [];
   // 種類の語は、その語の下位の種類がこの製品の下位の種類と合うときだけ種類で当てる（「乳液」をフェイスクリームに当てない。
   // 製品の下位の種類が分からなければ今までどおり。docs/plans/name-search-kind-word.md）
@@ -403,7 +412,10 @@ function scoreProduct(
     const r = tokenReadings.get(t);
     if (readings.some((f) => f.includes(r ?? t)) || (!!r && fulls.some((f) => f.includes(r)))) return true;
     const folded = foldedTokenReadings.get(t);
-    return !!folded && foldedReadings.some((f) => f.includes(folded));
+    if (folded && foldedReadings.some((f) => f.includes(folded))) return true;
+    // 小さい母音の揺れ（「ウォーター」と「ウオーター」）は、カタカナだけの語でもそろえる（長音はそろえない）
+    const small = smallVowelTokens.get(t);
+    return !!small && smallVowelFolded.some((f) => f.includes(small));
   };
   const inFields = (t: string) =>
     fulls.some((f) => f.includes(t)) || byReading(t) || categories.some((c) => c.key.includes(t) && kindWordFits(product, c.word));
@@ -435,7 +447,7 @@ function scoreProduct(
   if (tokens.every(inFields) || brandedTokens.every(inFields)) return 120;
   // 英字だけで保存した製品を、カタカナの検索語で（「セザンヌ UVウルトラフィットベースN」→「Uv Ultra Fit Base N Spf 36 Pa++」）。
   // 検索語がこの製品のブランドを書いたときだけ（音の近い、ほかのブランドの製品を出さない。docs/plans/makeup-and-saved-kinds.md「Step 3」）
-  if (brands.some((b) => brandedTokens.includes(b)) && soundsLikeName(product.name, [brand, ...brands], brandedTokens.filter((t) => !brands.includes(t)))) return 200;
+  if (soundsLikeBranded(product, brand, brands, brandedTokens)) return 200;
   // 英字だけの短いブランド名は別の語の一部になりやすいので3文字から
   if (brand.length >= (/^[a-z0-9]+$/.test(brand) ? 3 : 2) && q.includes(brand)) return BRAND_ONLY;
   if (brands.some((b) => brandedTokens.includes(b))) return BRAND_ONLY;
@@ -466,13 +478,44 @@ const KANA_TEXT = /[ァ-ヺー]/;
  * 英字だけの製品名が、カタカナで書いた検索語（ブランドを除いた語）の読みで始まるか。製品名にカナがある・検索語にカナが無いときは
  * 比べない（同じ書き方どうしはふつうの照合で足りる）
  */
-function soundsLikeName(productName: string, brands: string[], rest: string[]): boolean {
+function soundsLikeName(productName: string, brands: string[], rest: string[], maxExtra = Infinity): boolean {
   const words = rest.join('');
   if (!KANA_TEXT.test(words) || KANA_TEXT.test(productName.normalize('NFKC'))) return false;
   const wanted = soundKey(words);
   if (!wanted || wanted.length < MIN_SOUND_MATCH) return false;
   // 名前の先頭のブランド名（「Torriden Dive In Serum」の Torriden）は除いて比べる
-  return [productName, withoutLeadingBrand(productName, brands)].some((n) => !!soundKey(n)?.startsWith(wanted));
+  return [productName, withoutLeadingBrand(productName, brands)].some((n) => {
+    const key = soundKey(n);
+    return !!key && key.startsWith(wanted) && key.length - wanted.length <= maxExtra;
+  });
+}
+
+/** 検索語がこの製品のブランドを書き、残りの語の音で英字だけの製品名が始まるか（音の近い、ほかのブランドの製品は合わない） */
+function soundsLikeBranded(product: Product, brand: string, brands: string[], brandedTokens: string[], maxExtra = Infinity): boolean {
+  return (
+    brands.some((b) => brandedTokens.includes(b)) &&
+    soundsLikeName(product.name, [brand, ...brands], brandedTokens.filter((t) => !brands.includes(t)), maxExtra)
+  );
+}
+
+/**
+ * 保存済みとみなす、製品名の音が検索語の音より長くてよい数（容量の「340g」ほど）。母音を比べない音の頭だけの一致なので、
+ * 短い商品名が同じブランドの長い別の製品（「ハイドレーティング」と「Hydrating Facial Cleanser」）に合わないように
+ */
+const SAVED_SOUND_EXTRA = 4;
+/** 直前の検索語の語（毎日の自動の保存は、同じ検索語で一覧の全製品を調べる） */
+let lastQueryTokens: { query: string; tokens: string[] } | null = null;
+
+/**
+ * 英字だけで保存した製品が、そのブランドを書いたカタカナの商品名か（rankProducts の音の照合と同じ決まりで、製品名の音の長さが
+ * ほぼ同じとき）。毎日の自動の保存が、ページで調べた「CeraVe Moisturizing Cream」を「セラヴィ モイスチャライジングクリーム」と
+ * 認める（docs/plans/post-launch-production-and-growth.md「Package 2」）
+ */
+export function soundsLikeProductName(product: Product, query: string): boolean {
+  const { brand, brands } = productKeys(product);
+  if (brands.length === 0) return false;
+  if (lastQueryTokens?.query !== query) lastQueryTokens = { query, tokens: brandedTokens(query) };
+  return soundsLikeBranded(product, brand, brands, lastQueryTokens.tokens, SAVED_SOUND_EXTRA);
 }
 
 /** 名前の先頭の語がブランド名（の書き方のどれか）なら、それを除いた名前。無ければそのまま */

@@ -125,16 +125,29 @@ function readKanji(text: string): string {
   return out;
 }
 
-/**
- * 読みを比べるときの長音の揺れをそろえる（ローマ字の「tokyo」→ トキョ と「トーキョー」を同じにする）：「ー」を外し、オ段の後の
- * 「ウ」を外す（「toukyou」→ トウキョウ → トキョ）。読みどうしを比べるときだけ使う（検索のキー・表示・保存した読みは変えない。
- * docs/plans/small-items-day5.md「Part 2」）
- */
 /** 長音をそろえた読みで比べるのに要る長さ（「kouto」→ コト・「biiru」→ ビル のような短い形を、ほかの語の中で合わせない） */
 export const MIN_FOLDED_READING = 3;
 
+const SMALL_VOWEL: Readonly<Record<string, string>> = { ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ' };
+
+/**
+ * 小さい母音を大きくする（「ウォーター」と「ウオーター」）。長音と違って意味の変わる語が無いので、カタカナだけの検索語でもそろえる
+ * （長音はそろえない：「ヴィニールインク」と「ヴィニルインク」。tests/search-cases.ts）
+ */
+export function foldSmallVowels(katakana: string): string {
+  return katakana.replace(/[ァィゥェォ]/g, (c) => SMALL_VOWEL[c]);
+}
+
+/**
+ * 読みを比べるときの長音の揺れをそろえる（ローマ字の「tokyo」→ トキョ と「トーキョー」を同じにする）：「ー」を外し、オ段の後の
+ * 「ウ」を外す（「toukyou」→ トウキョウ → トキョ）。小さい母音も大きくする（foldSmallVowels。小さいャュョは音が変わるので、そのまま）。
+ * 読みどうしを比べるときだけ使う（検索のキー・表示・保存した読みは変えない。docs/plans/small-items-day5.md「Part 2」）
+ */
 export function foldLongVowels(katakana: string): string {
-  return katakana.replace(/ー/g, '').replace(/(?<=[オコソトノホモヨロヲゴゾドボポョォ])ウ/g, '');
+  // 小さい母音を先に大きくする（「コゥ」の ゥ も、オ段の後のウとして外す）
+  return foldSmallVowels(katakana)
+    .replace(/ー/g, '')
+    .replace(/(?<=[オコソトノホモヨロヲゴゾドボポョ])ウ/g, '');
 }
 
 /**

@@ -77,18 +77,37 @@ export const ExternalLink: React.FC<{ href: string; children?: React.ReactNode }
 );
 
 /**
+ * 規約のページへのリンク。openInNewTab なら新しいタブで開く（トップ画面から：同じタブで移ると、保存していない
+ * リストと「どうなった？」のメモが、閉じる前の確認なしに消える。アプリの中の移動では beforeunload が起きない）。
+ * 規約のページどうしは同じタブで移る
+ */
+const DocLink: React.FC<{ href: string; openInNewTab: boolean; children: React.ReactNode }> = ({ href, openInNewTab, children }) => {
+  const className = 'inline-flex min-h-11 items-center hover:underline';
+  return openInNewTab ? (
+    <a href={href} target="_blank" rel="noopener" className={className}>
+      {children}
+      <span className="sr-only">（新しいタブで開く）</span>
+    </a>
+  ) : (
+    <Link href={href} className={className}>
+      {children}
+    </Link>
+  );
+};
+
+/**
  * トップ画面と規約のページの下に出す、規約へのリンク（電気通信事業法の外部送信規律：1回の操作で届く位置）と、
  * 不具合の報告（メールを開く。本文はひな形だけ。アドレスはブラウザで組み立てる：ContactEmail.tsx）と、公式の SNS
  * （ただのリンク。押すまで何も読み込まない・送らない）
  */
-export const LegalLinks: React.FC<{ className?: string }> = ({ className = '' }) => (
+export const LegalLinks: React.FC<{ className?: string; openInNewTab?: boolean }> = ({ className = '', openInNewTab = false }) => (
   <nav aria-label="規約・お問い合わせ・公式SNS" className={`flex flex-wrap gap-x-4 text-xs text-ink-muted ${className}`}>
-    <Link href="/terms" className="inline-flex min-h-11 items-center hover:underline">
+    <DocLink href="/terms" openInNewTab={openInNewTab}>
       利用規約
-    </Link>
-    <Link href="/privacy" className="inline-flex min-h-11 items-center hover:underline">
+    </DocLink>
+    <DocLink href="/privacy" openInNewTab={openInNewTab}>
       プライバシーポリシー（外部送信について）
-    </Link>
+    </DocLink>
     <BugReportLink className="inline-flex min-h-11 items-center hover:underline" />
     <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center hover:underline">
       Instagram

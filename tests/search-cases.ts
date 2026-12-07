@@ -27,6 +27,9 @@ export const SEARCH_CASES: readonly SearchCase[] = [
   { query: 'メイベリン ヴィニールインク', brand: 'メイベリン ニューヨーク', name: 'SPステイ ヴィニルインク', category: 'lip', matches: false, note: '長音の有無は読み替えない（意味が変わる語があるため）' },
   { query: 'マットインク 化粧水', brand: 'メイベリン ニューヨーク', name: 'SPステイ マットインク', category: 'lip', matches: false, note: '分類が違う' },
   { query: 'ほかのブランド スーパーステイ', brand: 'ほかのブランド', name: 'SPステイ マットインク', category: 'lip', matches: false, note: '略し方はそのブランドだけ' },
+  // 小さい母音の揺れ（docs/plans/post-launch-production-and-growth.md「Package 2」。長音はそろえない：上のヴィニールインク）
+  { query: 'アベンヌ ウォーター', brand: 'アベンヌ', name: 'ウオーター', category: 'toner', matches: true, note: '小さいォ＝オ（保存した名前が大きいオ）' },
+  { query: 'アベンヌ ウオーター', brand: 'アベンヌ', name: 'ウォーター', category: 'toner', matches: true, note: '小さいォ＝オ（検索語が大きいオ）' },
   // 以前からの照合
   { query: 'キュレル 潤浸保湿 化粧水', brand: 'Curel', name: '潤浸保湿 化粧水', category: 'toner', matches: true, note: '英字のブランド欄をカタカナで' },
   { query: 'マキアージュ ドラマティックエッセンスリキッド', brand: '資生堂 / マキアージュ', name: 'ドラマティックルージュEX', category: 'lip', matches: false, note: '同じブランドの別の製品は答えにしない（2026-11-03 のログ）' },

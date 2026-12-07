@@ -147,7 +147,8 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           }}
         />
         </div>
-        <LegalLinks className="justify-center -mb-2" />
+        {/* 新しいタブで開く（このタブのリスト・メモ・チャットを消さない） */}
+        <LegalLinks openInNewTab className="justify-center -mb-2" />
       </div>
     </div>
   );

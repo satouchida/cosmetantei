@@ -3,8 +3,8 @@ import { listedBrandName } from './brand-suggest';
 import { toProductSearchQuery } from './page-search';
 import { withoutListingNoise } from '../search/listing-name';
 import { isShopListingProduct } from '../product-source';
-import { matchesProductWords, ownBrandSpellings, queryNamesBrand, searchKey, withNameAliases } from '../search/product-match';
-import { foldLongVowels, MIN_FOLDED_READING, readingText } from '../search/reading-key';
+import { matchesProductWords, ownBrandSpellings, queryNamesBrand, searchKey, soundsLikeProductName, withNameAliases } from '../search/product-match';
+import { foldLongVowels, foldSmallVowels, MIN_FOLDED_READING, readingText } from '../search/reading-key';
 
 /**
  * 製品が、チャットで調べた商品名そのものか（答えにするか・有料の Web リサーチを省くか）。
@@ -49,6 +49,12 @@ function namesProductName(p: Product, query: string): boolean {
   const q = searchKey(query);
   if (!q) return false;
   if (namesKeyed(q, plainNames(p))) return true;
+  // 英字だけで保存した製品を、そのブランドを書いたカタカナの商品名で（「CeraVe Moisturizing Cream」と
+  // 「セラヴィ モイスチャライジングクリーム」。名前の検索と同じ音の決まり。docs/plans/post-launch-production-and-growth.md「Package 2」）
+  if (soundsLikeProductName(p, query)) return true;
+  // 小さい母音の揺れ（「アベンヌ ウオーター」と保存した「ウォーター」）は、カタカナだけの検索語でもそろえる（長音はそろえない）
+  const small = foldSmallVowels(q);
+  if (small.length >= MIN_FOLDED_READING && namesKeyed(small, smallVowelNames(p))) return true;
   // 書き方の違う同じ語（漢字・ローマ字）でも：検索語の読みが、製品名の読み（カタカナの名前・ローマ字・保存した読み）にあれば
   // （「ヴィセ nenmaku」「ヴィセ 粘膜フェイク」で、保存したネンマクフェイクに合えば調べない。docs/plans/same-phrase-any-script.md）
   const reading = searchKey(readingText(query));
@@ -73,36 +79,45 @@ interface KeyedNames {
   branded: { text: string; anchored: boolean; brandLength: number }[];
 }
 
+/** 照合キーの後にかける揺れのそろえ方（そのまま・長音・小さい母音） */
+type Fold = (key: string) => string;
+const noFold: Fold = (key) => key;
+
 const plainCache = new WeakMap<Product, KeyedNames>();
+const smallVowelCache = new WeakMap<Product, KeyedNames>();
 const readingCache = new WeakMap<Product, KeyedNames>();
 const foldedReadingCache = new WeakMap<Product, KeyedNames>();
 
-function plainNames(p: Product): KeyedNames {
-  let k = plainCache.get(p);
-  if (!k) plainCache.set(p, (k = keyedNames(p, [p.name], false)));
+function cachedNames(cache: WeakMap<Product, KeyedNames>, p: Product, names: () => string[], fold: Fold): KeyedNames {
+  let k = cache.get(p);
+  if (!k) cache.set(p, (k = keyedNames(p, names(), fold)));
   return k;
+}
+
+function plainNames(p: Product): KeyedNames {
+  return cachedNames(plainCache, p, () => [p.name], noFold);
+}
+
+/** 小さい母音を大きくした名前（「ウォーター」→ ウオーター） */
+function smallVowelNames(p: Product): KeyedNames {
+  return cachedNames(smallVowelCache, p, () => [p.name], foldSmallVowels);
 }
 
 function readingNames(p: Product, fold: boolean): KeyedNames {
-  const cache = fold ? foldedReadingCache : readingCache;
-  let k = cache.get(p);
-  if (!k) {
-    const names = [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])];
-    cache.set(p, (k = keyedNames(p, names, fold)));
-  }
-  return k;
+  const names = () => [readingText(p.name, { kanji: false }), ...(p.nameReading ? [p.nameReading] : [])];
+  return fold ? cachedNames(foldedReadingCache, p, names, foldLongVowels) : cachedNames(readingCache, p, names, noFold);
 }
 
-/** 照合キー（語の切れ目は \u0001）。fold：長音をそろえる（searchKey の後に：ひらがなの名前もカタカナにしてから） */
-function spacedKey(text: string, fold: boolean): string {
+/** 照合キー（語の切れ目は \u0001）。fold は searchKey の後に（ひらがなの名前もカタカナにしてから） */
+function spacedKey(text: string, fold: Fold): string {
   return text
     .split(/\s+/)
-    .map((w) => (fold ? foldLongVowels(searchKey(w)) : searchKey(w)))
+    .map((w) => fold(searchKey(w)))
     .filter(Boolean)
     .join('\u0001');
 }
 
-function keyedNames(p: Product, names: string[], fold: boolean): KeyedNames {
+function keyedNames(p: Product, names: string[], fold: Fold): KeyedNames {
   const field = spacedKey(p.brand || '', fold);
   const others = [...new Set(ownBrandSpellings(p.brand || '').map((b) => spacedKey(b, fold)))].filter((b) => b && b !== field);
   const bare = names.flatMap((n) => {
@@ -120,7 +135,7 @@ function keyedNames(p: Product, names: string[], fold: boolean): KeyedNames {
 }
 
 /** 名前の頭の語がブランドの書き方（照合キー）なら、その後の名前。無ければ null */
-function withoutLeadingBrand(name: string, brandKeys: string[], fold: boolean): string | null {
+function withoutLeadingBrand(name: string, brandKeys: string[], fold: Fold): string | null {
   const words = name.split(/\s+/).filter(Boolean);
   for (const b of brandKeys) {
     const count = b.split('\u0001').length;
