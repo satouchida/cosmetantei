@@ -1,6 +1,6 @@
 import 'server-only';
 import { ListingVariant, PriceApiCredit, PriceOffer, PriceResult } from '../types';
-import { buildAmazonAffiliateUrl } from './amazon-affiliate';
+import { amazonTagFor, buildAmazonAffiliateUrl } from './amazon-affiliate';
 import { rakutenOffers, ShopOfferCandidate, yahooOffers } from './shop-apis';
 import { ShopId, shopLink, shopOfUrl, SHOPS } from './shops';
 import { toProductSearchQuery } from './page-search';
@@ -135,7 +135,7 @@ export async function researchPrices(productQuery: string, kind?: AlternativeCat
     status: 'unavailable',
     offers: [],
     checkedAt: new Date().toISOString(),
-    amazonUrl: buildAmazonAffiliateUrl('', productQuery),
+    amazonUrl: buildAmazonAffiliateUrl('', productQuery, amazonTagFor('price')),
     credits: [],
   };
   const outcomes = await collectOffers(productQuery);

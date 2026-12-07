@@ -4,7 +4,7 @@ import React from 'react';
 import { ApiCredits } from '../ui/ApiCredits';
 import { PriceApiCredit, Product } from '@/lib/types';
 import { AlertTriangle, ShieldCheck, Search, ExternalLink } from 'lucide-react';
-import { buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
+import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 import { listingCardLabels, savedCardLabels } from '@/lib/display-brand';
@@ -213,7 +213,7 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
                   {/* 検索のリンクは横に並べる（狭い画面では折り返す） */}
                   <div className="flex flex-wrap gap-x-4">
                     <a
-                      href={buildAmazonAffiliateUrl(p.brand, p.name)}
+                      href={buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'))}
                       target="_blank"
                       rel="sponsored noopener noreferrer nofollow"
                       className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}

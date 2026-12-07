@@ -4,7 +4,7 @@ import React from 'react';
 import { Product } from '@/lib/types';
 import { ExternalLink, JapaneseYen } from 'lucide-react';
 import { badge, buttonPrimaryCompact, buttonSecondaryCompact, busyLook, panel } from '../ui/design';
-import { buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
+import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 import { listingCardLabels } from '@/lib/display-brand';
@@ -24,7 +24,7 @@ interface AnalyzedProductShopLinksProps {
  */
 export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> = ({ product, onPriceLookup, busy = false }) => {
   // いつもその場で作る（保存された製品のリンクには、前のタグが付いていることがある）
-  const amazonUrl = buildAmazonAffiliateUrl(product.brand, product.name);
+  const amazonUrl = buildAmazonAffiliateUrl(product.brand, product.name, amazonTagFor('safe'));
   const qoo10Url = buildQoo10AffiliateUrl(product.brand, product.name);
   const yahooSearchUrl = buildYahooAffiliateUrl(product.brand, product.name);
   const canPrice = !!onPriceLookup;

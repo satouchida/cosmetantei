@@ -17133,7 +17133,7 @@ test('279. A safe single-product analysis gets a PR section to find the product 
 
   // PR の見出し、リンクはその場で作り、sponsored。読み上げはブランドの行と飾りを外した名前
   assert.ok(links.includes('この商品の<wbr />販売ページ・<wbr />価格を探す') && links.includes("badge('neutral')}>PR<"));
-  assert.ok(links.includes('buildAmazonAffiliateUrl(product.brand, product.name)'));
+  assert.ok(links.includes("buildAmazonAffiliateUrl(product.brand, product.name, amazonTagFor('safe'))"));
   assert.ok(links.includes('buildQoo10AffiliateUrl(product.brand, product.name)'));
   assert.ok(links.includes('buildYahooAffiliateUrl(product.brand, product.name)'));
   assert.strictEqual((links.match(/rel="noopener noreferrer sponsored nofollow"/g) ?? []).length, 3);
@@ -18051,4 +18051,45 @@ test('297. An explanation is shown once per database entry: トウガラシ果�
   });
   assert.strictEqual(soothing.ingredients.filter((i) => i.matchedKnown?.id === 'bisabolol').length, 2);
   assert.strictEqual(soothing.soothingHighlightsJa.filter((h) => h.startsWith('【ビサボロール】')).length, 1, soothing.soothingHighlightsJa.join('\n'));
+});
+
+test('298. Amazon links carry a tracking ID for where they sit (safe: the checked product\'s shop links, alt: alternative cards, price: the price card), falling back to cosmetantei22-22 while a placement has none; any placement ID set must be a real-looking tracking ID and be named in the privacy policy (Package 3, docs/plans/post-launch-production-and-growth.md)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { AMAZON_AFFILIATE_TAG, AMAZON_PLACEMENT_TAGS, amazonTagFor } = await import('../src/lib/services/amazon-affiliate');
+  const privacy = readFileSync('src/app/privacy/page.tsx', 'utf8');
+  for (const placement of ['safe', 'alt', 'price'] as const) {
+    const set = AMAZON_PLACEMENT_TAGS[placement];
+    assert.strictEqual(amazonTagFor(placement), set || AMAZON_AFFILIATE_TAG, placement);
+    if (!set) continue;
+    assert.match(set, /^[a-z0-9-]+-22$/, `${placement}: ${set}`);
+    assert.ok(new RegExp(`tag=${set}(?![a-z0-9-])`).test(privacy), `The privacy policy must name the ${placement} tracking ID ${set}`);
+  }
+  // 既定のリンクは前と同じ
+  assert.strictEqual(buildAmazonAffiliateUrl('テスト', '化粧水'), buildAmazonAffiliateUrl('テスト', '化粧水', 'cosmetantei22-22'));
+
+  // どの場所のリンクも、その場所のタグで作る（タグの無い呼び出しを残さない）
+  const callers: [string, string, number][] = [
+    ['src/components/chat/AnalyzedProductShopLinks.tsx', 'safe', 1],
+    ['src/components/chat/AmazonAlternativeCard.tsx', 'alt', 1],
+    ['src/components/chat/ProductSuggestionCard.tsx', 'alt', 1],
+    ['src/lib/services/price-service.ts', 'price', 1],
+  ];
+  for (const [file, placement, count] of callers) {
+    const source = readFileSync(file, 'utf8');
+    const calls = source.match(/buildAmazonAffiliateUrl\([^;]*?\)\)?/g) ?? [];
+    assert.strictEqual(calls.length, count, `${file}: ${calls.join(' | ')}`);
+    for (const call of calls) assert.ok(call.includes(`amazonTagFor('${placement}')`), `${file}: ${call}`);
+  }
+  // ほかのファイルに Amazon のリンクを足すときも、場所を決める（下の4つは製品のデータに入れるだけで、リンクには出さない）
+  const { readdirSync } = await import('node:fs');
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []
+    );
+  const notLinks = new Set(['src/lib/data/cosmetics-db.ts', 'src/lib/services/open-beauty-facts.ts', 'src/lib/services/search-barcode-service.ts', 'src/lib/services/web-research.ts', 'src/lib/services/amazon-affiliate.ts']);
+  for (const file of walk('src')) {
+    if (notLinks.has(file)) continue;
+    const count = (readFileSync(file, 'utf8').match(/buildAmazonAffiliateUrl\(/g) ?? []).length;
+    assert.strictEqual(count, callers.filter(([f]) => f === file).length, `Amazon link without a placement: ${file}`);
+  }
 });

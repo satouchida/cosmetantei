@@ -6,7 +6,7 @@ import { ShoppingBag, ExternalLink, ShieldCheck, JapaneseYen } from 'lucide-reac
 import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
 import { badge, buttonPrimaryCompact, buttonSecondaryCompact, busyLook, innerCard, panel } from '../ui/design';
 import { kindLabel, productCategory, productSubKind } from '@/lib/analyzer/product-category';
-import { buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
+import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 import { isPersistable } from '@/lib/usable-products';
@@ -64,7 +64,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {products.map((p) => {
           // いつもその場で作る（保存された製品のリンクには、前のタグが付いていることがある）
-          const amazonUrl = buildAmazonAffiliateUrl(p.brand, p.name);
+          const amazonUrl = buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'));
           const qoo10Url = buildQoo10AffiliateUrl(p.brand, p.name);
           const yahooSearchUrl = buildYahooAffiliateUrl(p.brand, p.name);
           // サーバーが持っている製品だけ（入力した成分表示・お店の説明から読んだ製品は、サーバーが価格を調べない）

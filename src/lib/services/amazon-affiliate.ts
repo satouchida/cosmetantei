@@ -9,6 +9,26 @@ import { cleanBrandForSearch, looseSearchKey, placeholderBarcode } from './searc
 export const AMAZON_AFFILIATE_TAG =
   process.env.NEXT_PUBLIC_AMAZON_AFFILIATE_TAG || 'cosmetantei22-22';
 
+/** PR のリンクを置いた場所：調べたコスメのお店のリンク・代わりの商品のカード・販売価格のカード */
+export type AffiliatePlacement = 'safe' | 'alt' | 'price';
+
+/**
+ * 置いた場所ごとの Amazon のトラッキングID（アソシエイト・セントラルで作るもの。公開してよい値）。
+ * Amazon のレポートで、場所ごとのクリック・売上を分けて見られる（Cookie・利用者の識別子は足さない）。
+ * 空の場所は AMAZON_AFFILIATE_TAG。値を入れるときは、プライバシーポリシー第7条2.の Amazon の行にも
+ * そのタグを書く（テスト 298）。docs/plans/post-launch-production-and-growth.md の Package 3
+ */
+export const AMAZON_PLACEMENT_TAGS: Readonly<Record<AffiliatePlacement, string>> = {
+  safe: '',
+  alt: '',
+  price: '',
+};
+
+/** 置いた場所の Amazon のトラッキングID（未設定なら既定のタグ） */
+export function amazonTagFor(placement: AffiliatePlacement): string {
+  return AMAZON_PLACEMENT_TAGS[placement] || AMAZON_AFFILIATE_TAG;
+}
+
 /**
  * 商品名・ブランド名から Amazon.co.jp アフィリエイト検索URLを生成
  * - お店の商品名の飾り（【公式】「ポイント10倍 11月20〜21日」など）・容量・検索用の語（「崩れにくい 30代 40代 …」）は
