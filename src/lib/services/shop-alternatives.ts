@@ -43,6 +43,16 @@ interface ShopGenre {
   yahoo: number;
 }
 
+/**
+ * お店で探す語とジャンル。formGenre：その形の製品だけを入れた楽天のジャンル（説明に全成分のある出品が多い）。
+ * その形の製品はこのジャンルで探し、形の分からない製品は genre で探して、足りなければこのジャンルでも探す
+ */
+interface ShopSearch {
+  label: string;
+  genre?: ShopGenre;
+  formGenre?: { form: ProductForm; rakuten: number };
+}
+
 /** 種類ごとのお店のジャンル（2026-10-18 に確かめた、結果の多い ID。ファンデーションは 2026-11-03） */
 const GENRES: Record<AlternativeCategory, ShopGenre> = {
   sunscreen: { rakuten: 503054, yahoo: 46427 },
@@ -66,12 +76,14 @@ const GENRES: Record<AlternativeCategory, ShopGenre> = {
  * 別のジャンル）、保湿ジェル（クリームのジャンルか分からない）、リップクリーム（リップのジャンルが口紅側か分からない。
  * ジャンル無しで見つかっている）、拭き取り化粧水（化粧水のジャンルに入るか確かめていない。名前の語で探し、種類は名前で確かめる）
  */
-const SUB_KIND_SEARCH: Partial<Record<AlternativeCategory, Partial<Record<SubKind, { label: string; genre?: ShopGenre }>>>> = {
+const SUB_KIND_SEARCH: Partial<Record<AlternativeCategory, Partial<Record<SubKind, ShopSearch>>>> = {
   cleanser: {
     // 楽天は「クレンジング」（210450。バーム・オイル・ジェル・ミルク等を含む）。405100 は「クレンジングジェル」で、
     // バーム・オイルが見つからなかった（2026-11-22 に楽天の検索ページで確かめた。docs/plans/shop-names-and-cleansing-genre.md）。
-    // Yahoo! の 48902 は「クレンジング」
-    makeup_remover: { label: 'クレンジング', genre: { rakuten: 210450, yahoo: 48902 } },
+    // Yahoo! の 48902 は「クレンジング」。
+    // ただ 210450 の出品は、説明に全成分の無いものが多い（2026-12-07 の再現：30件中 読めたのは2件で、出せたのは0件。
+    // 405100 では3件確かめて3件出せた）。ジェルの製品は 405100 で、それ以外は 210450 で探し、足りなければ 405100 でも探す
+    makeup_remover: { label: 'クレンジング', genre: { rakuten: 210450, yahoo: 48902 }, formGenre: { form: 'gel', rakuten: 405100 } },
     body_wash: { label: 'ボディソープ' },
   },
   cream: {
@@ -102,7 +114,7 @@ export function shopSearchLabel(category: AlternativeCategory, subKind: SubKind 
 }
 
 /** お店で探す語とジャンル。下位の種類の決まった検索語があればそれ、無ければ種類の名前とジャンル */
-function shopSearchFor(category: AlternativeCategory, subKind: SubKind | undefined): { label: string; genre?: ShopGenre } {
+function shopSearchFor(category: AlternativeCategory, subKind: SubKind | undefined): ShopSearch {
   const bySubKind = subKind && SUB_KIND_SEARCH[category]?.[subKind];
   return bySubKind ?? { label: CATEGORY_LABELS_JA[category], genre: GENRES[category] };
 }
@@ -268,6 +280,8 @@ export interface ShopSearchCounts {
    * rakutenShown = linked + why の合計（docs/plans/shop-dedupe-and-yahoo-link-log.md「Step 2」）
    */
   yahooLink: { rakutenShown: number; linked: number; why: Record<YahooLinkMiss, number> };
+  /** 形のジャンル（formGenre）の楽天でも探して足した回数（0 か 1）。fetched などの数は、2回の検索の和 */
+  formGenreSearches: number;
 }
 
 /**
@@ -291,6 +305,7 @@ function emptyCounts(): ShopSearchCounts {
     notShown: 0,
     otherKindAfterRead: 0,
     yahooLink: { rakutenShown: 0, linked: 0, why: { noJan: 0, noYahoo: 0, set: 0, name: 0, variant: 0 } },
+    formGenreSearches: 0,
   };
 }
 
@@ -705,24 +720,86 @@ function withDeadline<T>(promise: Promise<T>): Promise<T | null> {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
+/** 数を足し合わせる（2回の検索の数。どの数も、それぞれの回の数の和） */
+function addCounts<T>(a: T, b: T): T {
+  if (typeof a === 'number') return (a + (b as number)) as T;
+  return Object.fromEntries(Object.entries(a as object).map(([k, v]) => [k, addCounts(v, (b as Record<string, unknown>)[k])])) as T;
+}
 
+/**
+ * お店の代わりの商品を探す。下位の種類に形のジャンル（formGenre）があれば：
+ * - その形の製品は、形のジャンルだけで探す
+ * - 形の分からない製品は、ふつうのジャンルで探し、limit 件に足りなければ形のジャンルの楽天でも探して足す（楽天を1回多く呼び、
+ *   約1秒待つ。足りたときは呼ばない）。別の形と分かっている製品（バーム・オイル）は、その形の候補を出したいので足さない
+ */
 export async function findShopAlternatives(input: ShopAlternativeInput): Promise<ShopAlternativeResult> {
+  if (!isRakutenApiConfigured() && !isYahooApiConfigured()) return { status: 'unavailable', products: [], credits: [], counts: emptyCounts() };
+  const search = input.category ? shopSearchFor(input.category, input.subKind) : undefined;
+  const formGenre = search?.formGenre;
+  const form = input.profile?.form;
+  const inFormGenre = !!formGenre && form === formGenre.form;
+  const { yahooItems, rakutenFailed, ...first } = await searchShops(input, {
+    rakuten: inFormGenre ? formGenre.rakuten : search?.genre?.rakuten,
+    yahoo: search?.genre?.yahoo,
+  });
+  // 足りたかは、注意を書く成分（香料・精油・アルコール）の無い商品の数で見る（呼び出し側の「足りた」と同じ）
+  const clean = first.products.filter((p) => !p.cautionIngredients?.length).length;
+  const short = first.status === 'ok' && clean < input.limit;
+  if (!formGenre || form || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
+  await wait(input.shopCallIntervalMs ?? API_INTERVAL_MS);
+  // Yahoo! は探し直さず、1回目の商品を楽天の出品の Yahoo! のリンクにだけ使う。1回目に出す商品と同じ出品・同じ製品は、
+  // 重複として外す（shown）。名前の系列では除かない（「ファンケル クレンジングジェル」はブランド名だけの系列になり、
+  // 同じブランドのジェルを全部外してしまう）
+  const second = await searchShops(
+    { ...input, limit: input.limit - clean, allowPaidLookups: false },
+    { rakuten: formGenre.rakuten, yahooItems, shown: first.products }
+  );
+  const counts = addCounts(first.counts, second.counts);
+  counts.formGenreSearches = 1;
+  if (second.status !== 'ok') return { ...first, counts };
+  const used = new Set([...first.credits, ...second.credits]);
+  return {
+    status: 'ok',
+    products: [...first.products, ...second.products],
+    credits: (['rakuten', 'yahoo'] as const).filter((s) => used.has(s)),
+    counts,
+  };
+}
+
+/**
+ * 1回の検索の楽天・Yahoo! のジャンル。yahooItems があれば Yahoo! は探さず、その商品を楽天の出品の Yahoo! のリンクにだけ使う
+ * （形のジャンルで足すとき）
+ */
+interface ShopRound {
+  rakuten: number | undefined;
+  yahoo?: number;
+  yahooItems?: ShopItem[];
+  /** もう出すと決めた商品（1回目の検索の結果）。同じ出品・同じ名前・同じ全成分の候補は重複として外す */
+  shown?: Product[];
+}
+
+/** 1回の検索。yahooItems：Yahoo! が返した商品（足す検索のリンクに使う） / rakutenFailed：楽天の検索が失敗した（続けて呼ばない） */
+async function searchShops(
+  input: ShopAlternativeInput,
+  round: ShopRound
+): Promise<ShopAlternativeResult & { yahooItems: ShopItem[]; rakutenFailed: boolean }> {
   const counts = emptyCounts();
-  if (!isRakutenApiConfigured() && !isYahooApiConfigured()) return { status: 'unavailable', products: [], credits: [], counts };
-  const { label, genre } = input.category ? shopSearchFor(input.category, input.subKind) : { label: input.kindWord ?? '', genre: undefined };
+  const label = input.category ? shopSearchFor(input.category, input.subKind).label : (input.kindWord ?? '');
   // お店に送るのは種類（下位の種類）の名前と決まった語だけ
   const keyword = [label, ...input.terms].join(' ');
   // 楽天を続けて呼ぶとき（下の 2b）に、前の呼び出しから間をあけるため
   let rakutenCalledAt = Date.now();
   const [rakuten, yahoo] = await Promise.all([
     // 終わった時刻から数える（429 で一度やり直したときも、次の呼び出しを続けて送らない）
-    rakutenItemSearch(keyword, { caption: true, genreId: genre?.rakuten }).finally(() => {
+    rakutenItemSearch(keyword, { caption: true, genreId: round.rakuten }).finally(() => {
       rakutenCalledAt = Date.now();
     }),
-    yahooItemSearch(keyword, { genreCategoryId: genre?.yahoo }),
+    round.yahooItems ? undefined : yahooItemSearch(keyword, { genreCategoryId: round.yahoo }),
   ]);
   counts.fetched = { rakuten: rakuten?.length ?? 0, yahoo: yahoo?.length ?? 0 };
-  if (!rakuten && !yahoo) return { status: 'unavailable', products: [], credits: [], counts };
+  const yahooItems = round.yahooItems ?? yahoo ?? [];
+  const rakutenFailed = rakuten === null;
+  if (!rakuten && !yahoo) return { status: 'unavailable', products: [], credits: [], counts, yahooItems, rakutenFailed };
   const drop = (reason: ShopDropReason, item: ShopItem) => {
     counts.dropped[reason]++;
     if (reason === 'noList') counts.noListByShop[item.shopId]++;
@@ -807,7 +884,12 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   // 同じ製品は1つだけ（別のお店・別の容量・先頭の 0 の違う JAN コード）。確かめた後で比べる
   // （確かめられない同じ製品の出品が先にあっても、確かめられる出品を落とさない）
   // 名前の後のお店の分類・管理の語（「ボディローション・ジェル」「ヴァセリン ヴアセリンアドバンスムコウ400」）も外して比べる
-  const listingKey = (item: ShopItem) => searchKey(withoutSearchTags(withoutListingNoise(item.name)).replace(SIZE, ''));
+  const listingKey = (item: Pick<ShopItem, 'name'>) => searchKey(withoutSearchTags(withoutListingNoise(item.name)).replace(SIZE, ''));
+  // 前の回で出すと決めた商品（round.shown）とも比べる
+  const earlier = round.shown ?? [];
+  const earlierIds = new Set(earlier.map((p) => p.id));
+  const earlierKeys = new Set(earlier.map(listingKey));
+  const earlierLists = new Set(earlier.map((p) => ingredientListKey(p.ingredients)).filter((k) => k !== ''));
   const add = (product: Product, item: ShopItem, listing?: ShopItem) => {
     // 全成分の比べる形（空の一覧どうしは同じにしない）
     const list = ingredientListKey(product.ingredients);
@@ -815,14 +897,19 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
     // 楽天で見つけた商品は、表示する楽天の出品の名前でも比べる（無料の確かめで見つけた楽天の出品と同じ商品）
     const shownKey = listingKey(listing ?? item);
     const jan = normalJan(item.janCode);
-    const duplicate = found.some(
-      (f) =>
-        f.product.id === product.id ||
-        (list !== '' && f.listKey === list) ||
-        listingKey(f.item) === key ||
-        listingKey(f.listing ?? f.item) === shownKey ||
-        (jan !== '' && normalJan(f.item.janCode) === jan)
-    );
+    const duplicate =
+      earlierIds.has(product.id) ||
+      earlierKeys.has(key) ||
+      earlierKeys.has(shownKey) ||
+      (list !== '' && earlierLists.has(list)) ||
+      found.some(
+        (f) =>
+          f.product.id === product.id ||
+          (list !== '' && f.listKey === list) ||
+          listingKey(f.item) === key ||
+          listingKey(f.listing ?? f.item) === shownKey ||
+          (jan !== '' && normalJan(f.item.janCode) === jan)
+      );
     if (duplicate) drop('duplicate', item);
     else found.push({ product, item, ...(listing && { listing }), listKey: list, cautions: alternativeCautions(product) });
   };
@@ -975,7 +1062,7 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   // 近い順に。同じ近さなら、確かめた順ではなくお店の関連順（交互の並び）。limit 件より後は出さない
   const shown = found.sort((a, b) => rank(b) - rank(a) || position.get(a.item)! - position.get(b.item)!).slice(0, input.limit);
   // 楽天の出品を出す商品に、同じ商品の Yahoo! の出品も付ける（docs/plans/alternatives-live-review-2026-11-23.md「Step 6」）
-  const twinChecks = shown.map(({ item, listing }) => yahooTwin(item, listing ?? item, yahoo ?? [], sheet, brands));
+  const twinChecks = shown.map(({ item, listing }) => yahooTwin(item, listing ?? item, yahooItems, sheet, brands));
   const twins = twinChecks.map((c) => c?.twin);
   for (const c of twinChecks) {
     if (!c) continue;
@@ -994,5 +1081,5 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   counts.notChecked = items.length - counts.checked;
   counts.shown = products.length;
   counts.notShown = found.length - shown.length;
-  return { status: 'ok', products, credits, counts };
+  return { status: 'ok', products, credits, counts, yahooItems, rakutenFailed };
 }
