@@ -17773,3 +17773,37 @@ test('290. Face wash: a gel searches 楽天 洗顔ジェル (405165) and a powde
     resetSpendCap();
   }
 });
+
+test('291. Essential oils named only 「<plant>油」 (ローズマリー油, レモングラス油, ニオイテンジクアオイ油…) are essential oils, so a person avoiding 香料 or an essential oil no longer gets them; carrier oils (ローズヒップ油, ツバキ油, オリーブ油, ヒマシ油) stay oils; 「精油」 itself can be avoided as the scent kind (gel replay 2026-12-07: ウテナ アロエス passed for a person avoiding 香料; docs/plans/moisturising-gel-drop.md §3)', async () => {
+  const { generateIngredientExplanation } = await import('../src/lib/analyzer/ingredient-rules');
+  const { alternativeGateReason } = await import('../src/lib/analyzer/alternative-gate');
+  for (const name of [
+    'ローズマリー油', 'レモングラス油', 'ニオイテンジクアオイ油', 'イランイラン油', 'ヒノキ油', 'カミツレ油', 'ローズ油', 'ローズマリー葉油',
+    '精油', '天然精油', 'エッセンシャルオイル', 'ローズマリー精油', 'ペパーミントエッセンシャルオイル', 'レモングラス精油', 'ショウガ根茎油', 'セイヨウネズ果実油',
+  ]) {
+    const rating = generateIngredientExplanation(name);
+    assert.strictEqual(rating.category, 'essential_oil', name);
+    assert.strictEqual(rating.riskLevel, 'moderate_irritant', name);
+  }
+  for (const name of ['グレープフルーツ油', 'ユズ油', 'オレンジ精油']) {
+    assert.strictEqual(generateIngredientExplanation(name).riskLevel, 'high_irritant', `${name}: citrus oils are rated like the citrus peel oils`);
+  }
+  // 油脂は、精油の植物名と前が同じでも（ローズ油 / ローズヒップ油）油脂のまま
+  for (const name of ['ローズヒップ油', 'ツバキ油', 'ツバキ種子油', 'オリーブ油', 'オリーブ果実油', 'カニナバラ果実油', 'ヒマシ油', '水添ヒマシ油']) {
+    assert.strictEqual(generateIngredientExplanation(name).category, 'barrier_support', name);
+  }
+  const toner = (ingredients: string[]) =>
+    verifiedProduct({ id: `eo_${ingredients.join('')}`, category: 'toner', ingredients });
+  const clean = ['水', 'BG', 'グリセリン'];
+  const avoidFragrance = alternativeGateReason([{ nameJa: '香料' }]);
+  const avoidEssentialOil = alternativeGateReason([{ nameJa: '精油' }]);
+  for (const oil of ['ローズマリー油', 'レモングラス油', 'ニオイテンジクアオイ油']) {
+    assert.strictEqual(avoidFragrance(toner([...clean, oil])), 'irritant', oil);
+    assert.strictEqual(alternativeGateReason([{ nameJa: 'ラベンダー油' }])(toner([...clean, oil])), 'irritant', oil);
+  }
+  assert.strictEqual(avoidEssentialOil(toner([...clean, 'ラベンダー油'])), 'irritant', 'Avoiding 精油 blocks an essential oil in the ingredients DB');
+  assert.strictEqual(avoidEssentialOil(toner([...clean, 'ローズマリー葉油'])), 'irritant');
+  assert.strictEqual(avoidEssentialOil(toner([...clean, '香料'])), 'irritant', 'Avoiding 精油 blocks 香料 too (the same scent kind)');
+  assert.strictEqual(avoidFragrance(toner([...clean, 'ローズヒップ油', 'ツバキ油'])), 'ok', 'Carrier oils are not blocked');
+  assert.strictEqual(alternativeGateReason([])(toner([...clean, 'ローズマリー油'])), 'ok', 'Without a scent avoid, an essential oil is a caution, not a block');
+});
