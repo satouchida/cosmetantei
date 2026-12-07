@@ -17807,3 +17807,34 @@ test('291. Essential oils named only 「<plant>油」 (ローズマリー油, �
   assert.strictEqual(avoidFragrance(toner([...clean, 'ローズヒップ油', 'ツバキ油'])), 'ok', 'Carrier oils are not blocked');
   assert.strictEqual(alternativeGateReason([])(toner([...clean, 'ローズマリー油'])), 'ok', 'Without a scent avoid, an essential oil is a caution, not a block');
 });
+
+test('292. Shop descriptions: without a 全成分 heading, 「原材料・成分」 (also glued), 「配合成分」 followed by a colon or by a name starting with katakana or 水, and 「成分内容/」 start a list; the same list written twice is read; 「未開封」「使用方法」 after a space and 「主な仕様」 anywhere end a list (moisturising-gel replay 2026-12-07: ナチュリエ, ピュアバリア, Dr.ウィラード and うる肌アロエ had a list but were read as none; docs/plans/moisturising-gel-drop.md §2)', async () => {
+  const { cutIngredientBlock, ingredientsFromCaption } = await import('../src/lib/services/shop-ingredients');
+  const list = '水、BG、グリセリン、ペンチレングリコール、カルボマー、水酸化K、アルギン酸Na、トコフェロール、フェノキシエタノール';
+  assert.strictEqual(cutIngredientBlock(`ベタつきを避けたいボディにも原材料・成分${list} 内容量 180g`), list);
+  assert.strictEqual(cutIngredientBlock(`かゆみの緩和としても働きかけます配合成分:${list} 内容量 180g`), list);
+  assert.strictEqual(cutIngredientBlock(`区分:医薬部外品配合成分${list} 内容量 180g`), list);
+  assert.strictEqual(cutIngredientBlock(`愛用者が多い商品です。 310g 成分内容/${list} 未開封:2年間 高温・直射日光を避けて保管して下さい。`), list);
+  // 同じ一覧が2回なら、その一覧。違う一覧が2つなら、どちらか分からない
+  assert.strictEqual(cutIngredientBlock(`生産国 日本製 全成分(化粧品のみ) ${list} 商品区分 化粧品 商品について … 生産国 日本製 全成分(化粧品のみ) ${list} 商品区分 化粧品`), list);
+  assert.strictEqual(cutIngredientBlock(`全成分:${list} 内容量 30g 【詰め替え】全成分:水、BG、グリセリン、カルボマー、水酸化K、アルギン酸Na、トコフェロール、エタノール 内容量 30g`), null);
+  // 全成分の見出しがあれば、「配合成分」（主な成分だけのこともある）は見ない
+  assert.strictEqual(cutIngredientBlock(`配合成分:ヒアルロン酸、セラミド 全成分:${list} 内容量 30g`), list);
+  // 注意書きの「配合成分から」は見出しではない
+  assert.strictEqual(cutIngredientBlock('※配合成分から美白、シワ改善、毛穴改善等の効能を示すものではありません。泡立てずに使用し、肌へ広げます。'), null);
+  // 一覧の終わり：空白のあとの「使用方法」、どこにあっても「主な仕様」
+  assert.strictEqual(cutIngredientBlock(`全成分:${list} 使用方法 顔を濡らした後、さくらんぼ粒大を手のひらに取り`), list);
+  assert.strictEqual(cutIngredientBlock(`原材料・成分 ${list}主な仕様 内容量 100ml`), list);
+  const label = await ingredientsFromCaption(`かゆみの緩和としても働きかけます配合成分:${list} 内容量 180g`);
+  assert.deepStrictEqual(label?.ingredients, list.split('、'));
+  // 「配合成分」だけで、水が最初の3項目に無い一覧は、主な成分を並べただけかもしれないので読まない
+  const highlights = 'ヒアルロン酸、セラミド、コラーゲン、プラセンタエキス、ローズエキス、カミツレエキス、アロエエキス、ユズエキス、ハトムギエキス';
+  assert.strictEqual(cutIngredientBlock(`配合成分:${highlights} 内容量 180g`), null);
+  assert.strictEqual(cutIngredientBlock(`配合成分${highlights} 内容量 180g`), null);
+  assert.strictEqual(await ingredientsFromCaption(`配合成分:${highlights} 内容量 180g`), null);
+  assert.strictEqual(cutIngredientBlock(`原材料・成分${highlights} 内容量 180g`), highlights, 'The water check is for 配合成分 only');
+  // 前に空白・句点が無い「成分内容/」は、全成分の見出しが無いときの見出しで読む
+  assert.strictEqual(cutIngredientBlock(`ボディ用成分内容/${list} 未開封:2年間`), list);
+  // 「成分内容量」の「内容」は外さない（内容量で一覧が終わる）
+  assert.strictEqual(cutIngredientBlock(`。成分内容量30g、${list}`), null);
+});

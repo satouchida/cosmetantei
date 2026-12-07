@@ -52,12 +52,12 @@ const STOP_WORDS =
  * 「容量」だけは短く、ほかの語の一部にもなるので入れない（docs/plans/shop-list-end-words.md「Step 1」）
  */
 const STRONG_STOP_AFTER_SPACE =
-  '(?:メーカー|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|内容量|保存方法|保管方法|使用期限|消費期限|製造番号|ロット)';
+  '(?:メーカー|商品区分|区分|広告文責|製造販売元|製造元|発売元|販売元|内容量|保存方法|保管方法|使用期限|消費期限|製造番号|ロット|未開封|ご?使用方法)';
 /**
  * 成分名に決して出てこない語は、どこにあっても終わり（「…その他の成分」注意事項肌に…」）。表の項目を区切りなしで並べた説明
  * （「…カワラヨモギエキス原産国日本商品説明…」）と、「 ご注意 ・傷や湿疹等…」の注意書きも
  */
-const STRONG_STOP_ANYWHERE = '(?:注意事項|ご?使用上の(?:ご)?注意|ご注意|広告文責|お問い?合わせ|〒|備考|原産国|生産国)';
+const STRONG_STOP_ANYWHERE = '(?:注意事項|ご?使用上の(?:ご)?注意|ご注意|広告文責|お問い?合わせ|〒|備考|原産国|生産国|主な仕様)';
 /**
  * 使っていない成分の注（「※鉱物油、石油系界面活性剤、香料、…不使用」）。語の頭の「※」から、短い間に「不使用」などが続くもの。
  * 成分名に付けた有効成分の印（「トラネキサム酸※、水」）は語の頭ではないので当たらない。印の説明（「※印は有効成分」）も当たらない
@@ -74,6 +74,15 @@ const STOP_HEADING = new RegExp(
  */
 const INGREDIENT_HEADING =
   /全成分(?:・素材)?|成分・素材|(?:^|\n|【|■|◆|●|◇|□|▼|≪|《|\[)\s*成分\s*(?:[:：】\]》≫]|\n)|(?<=[。\s])成分(?=\s?[^\s、。:：(（「」]{1,30}[、,])/g;
+/**
+ * 全成分の見出しが無いときだけ使う見出し。「原材料・成分」（区切りなしでも：「…ボディにも原材料・成分水、…」）、
+ * 「配合成分」のあとに区切り（：）か、カタカナか「水」で始まり区切り（、）の付いた名前が続くもの（「医薬部外品配合成分アミノカプロン酸、…」。
+ * 「※配合成分から美白、…」の注意書きは当たらない）、
+ * 「成分内容/」。「配合成分：ヒアルロン酸、…」は主な成分だけのこともあるので、全成分の見出しがあればそちらを読む
+ * （少ない一覧は MIN_SHOP_INGREDIENTS で外れる）
+ */
+const FALLBACK_INGREDIENT_HEADING =
+  /原材料・成分|配合成分(?=\s?[:：]|\s?[ァ-ヶ水][^\s、。:：(（「」]{0,29}[、,])|成分内容(?=\s*[/／:：])/g;
 /** 成分ではない語（症状・注意の文に出る） */
 const SYMPTOM_WORD = /^(?:はれ|かゆみ|刺激|赤み|傷|湿しん|しっしん|かぶれ|ただれ|色素沈着|白斑)(?:等|など)?$/;
 const SENTENCE = /[。！？!?]|ます|です|ください|ません|ること|場合/;
@@ -102,8 +111,6 @@ function captionText(caption: string): string {
     .normalize('NFKC');
 }
 
-/** 商品説明から、全成分の部分を切り出す。見つからない・2つ以上あるときは null */
-
 /** ハイフン・ダッシュ・マイナスの書き分け（「PEG−60」と「PEG-60」。NFKC は U+2212 を変えない）。長音の「ー」は含めない */
 const DASHES = /[\u2010-\u2015\u2212]/g;
 
@@ -115,6 +122,10 @@ export function ingredientListKey(list: readonly string[]): string {
   return list.map((name) => name.normalize('NFKC').replace(DASHES, '-').replace(/\s+/g, '')).join('|');
 }
 
+/**
+ * 商品説明から、全成分の部分を切り出す。見つからない・違う一覧が2つ以上あるときは null。
+ * 同じ一覧を2回書いた説明（「全成分(化粧品のみ) 水、…」が2回）は、その一覧
+ */
 export function cutIngredientBlock(caption: string): string | null {
   let text = captionText(caption);
   // 途中で切れているかもしれない長さは、説明の全体で見る（【変更後】で切った後ではなく）
@@ -123,13 +134,32 @@ export function cutIngredientBlock(caption: string): string | null {
   const changed = text.lastIndexOf('変更後');
   if (changed >= 0) text = text.slice(changed + '変更後'.length);
   else if (text.includes('変更前')) return null;
-  const headings = [...text.matchAll(INGREDIENT_HEADING)];
-  if (headings.length !== 1) return null;
-  const heading = headings[0];
-  // 「全成分表示】」「全成分（2024年現在）：」のような見出しの続きも外す
-  let block = text
-    .slice(heading.index + heading[0].length)
-    .replace(/^\s*(?:表示)?\s*(?:[（(][^）)]{0,20}[）)])?\s*[:：】\]》≫]?\s*/, '')
+  let headings = [...text.matchAll(INGREDIENT_HEADING)];
+  if (headings.length === 0) headings = [...text.matchAll(FALLBACK_INGREDIENT_HEADING)];
+  if (headings.length === 0) return null;
+  const blocks = headings.map((heading) => blockAfterHeading(text.slice(heading.index + heading[0].length), fullLength));
+  const [first] = blocks;
+  if (!first || !blocks.every((block) => block === first)) return null;
+  // 「配合成分」だけの一覧は、主な成分を並べただけのこともある。水が最初の3項目に無ければ全成分とみなさない
+  if (headings.every((heading) => heading[0] === '配合成分') && !startsWithWater(first)) return null;
+  return first;
+}
+
+/** 水（精製水など）。全成分の一覧は、ほとんどが水から始まる */
+const WATER_ITEM = /^(?:水|精製水|イオン交換水|温泉水|海洋深層水|天然水)$/;
+
+function startsWithWater(block: string): boolean {
+  return block
+    .split(/[、,・]/)
+    .slice(0, 3)
+    .some((item) => WATER_ITEM.test(item.trim()));
+}
+
+/** 見出しのあとから、成分の一覧を切り出す */
+function blockAfterHeading(afterHeading: string, fullLength: number): string | null {
+  // 「全成分表示】」「全成分（2024年現在）：」「成分内容/」のような見出しの続きも外す
+  let block = afterHeading
+    .replace(/^\s*(?:表示|内容(?!量))?\s*(?:[（(][^）)]{0,20}[）)])?\s*[:：】\]》≫/／]?\s*/, '')
     // 「成分成分水、…」のように見出しが重なっていたら、もう1つも外す
     .replace(/^成分\s*[:：】]?\s*/, '');
   // 色・種類ごとの一覧（「【ホワイト】水、… 【ピンク】水、…」）は、どれがこの商品か分からない
