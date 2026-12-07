@@ -17917,3 +17917,26 @@ test('293. Ingredient names shops use that had no rating are rated by the rules:
   assert.strictEqual(rate('ラウレス硫酸Na'), 'moderate_irritant/sulfate');
   assert.strictEqual(rate('アセチルヒアルロン酸Na'), 'safe/moisturizer');
 });
+
+test('294. A count of 2 or more right after the size (「30ml 3本」「200mL 2個」「150g 6本」) is a multi-pack even without × or セット; 「1本」, 「2本分」, 「3本目」, 「2個付き」 and 「2個以上」 are not (moisturising-gel replay 2026-12-07: ヒアルジェルプラス 「30ml 3本」 was shown although its 1本 listing was there; docs/plans/moisturising-gel-drop.md)', async () => {
+  const { notSingleItem } = await import('../src/lib/search/listing-name');
+  for (const name of [
+    'ヒアルジェルプラス 30ml 3本 Hyalugel Plus ヒアルロン酸 保湿ジェル 無香料',
+    'ちふれ化粧品 クレンジングリキッド 詰替用 200mL 2個',
+    '菊正宗 日本酒保湿洗顔料 男性用 150g 6本 化粧品 メンズ',
+    'LUCIDO（ルシード）洗顔料 オイルクリア ノンスクラブ 無香料 本体 130g 3個 マンダム',
+    'クレンジング ローションMa 380ml 3本',
+  ]) {
+    assert.strictEqual(notSingleItem(name, false), true, name);
+  }
+  for (const name of [
+    'ヒアルジェルプラス 30ml 1本 Hyalugel Plus ヒアルロン酸 保湿ジェル 無香料',
+    'ビタミンC 美容液 30ml 2本分の大容量',
+    'クレンジングバーム 90g 3本目無料キャンペーン',
+    '保湿クリーム 50g 2個付きのおまけ',
+    'ジェル 100g 2個以上で送料無料',
+    'セラム 30ml',
+  ]) {
+    assert.strictEqual(notSingleItem(name, false), false, name);
+  }
+});
