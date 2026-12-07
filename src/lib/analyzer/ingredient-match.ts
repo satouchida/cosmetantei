@@ -105,6 +105,9 @@ function aliasIsPartOf(item: KnownIngredient, normAlias: string, norm: string): 
   // 鉱物油：パラフィンスルホン酸Na などの洗浄成分は油ではない。イソパラフィンは名前で決めず AI が判定する（analyzer/mineral-oil.ts）
   if (item.id === 'mineral_oil' && /イソパラフィン|isoparaffin|スルホン酸|硫酸|sulfon|sulfate/.test(norm)) return false;
 
+  // デオキシアルブチン・ヒドロキシエクトインは別の化合物（アルブチン・エクトインの評価や試験の結果は当てはまらない）
+  if ((item.id === 'arbutin' && /デオキシ|deoxy/.test(norm)) || (item.id === 'ectoine' && /ヒドロキシ|hydroxy/.test(norm))) return false;
+
   // 有効成分（グリチルリチン酸2K, アラントイン, ナイアシンアミド）
   if (norm.includes(normAlias) && normAlias.length >= 4) {
     // 水酸化亜鉛・過酸化亜鉛・水酸化チタンは紫外線散乱剤の酸化亜鉛・酸化チタンではない

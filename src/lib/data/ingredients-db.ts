@@ -12,6 +12,8 @@ const REVIEWED_2026_10_18 = '2026-10-18';
 const REVIEWED_2026_11_19 = '2026-11-19';
 /** 2026-12-03：よく使う保湿剤の評価（docs/plans/small-data-fixes.md「Step 1」） */
 const REVIEWED_2026_12_03 = '2026-12-03';
+/** 2026-12-07：お店の成分表示で評価の無かった名前（防腐剤・陽イオン界面活性剤・メントール等。docs/plans/moisturising-gel-drop.md） */
+const REVIEWED_2026_12_07 = '2026-12-07';
 
 const UV_ABSORBER_ADVICE =
   '肌が敏感な時期は刺激を感じることがあります。日焼け止めで赤みやかゆみが出たことがある場合は、紫外線吸収剤を使わない「ノンケミカル」の製品と比べてみてください。';
@@ -238,6 +240,70 @@ const REF = {
   sassevilleYellow11_2009: {
     title: 'Sasseville D, Joncas V. Allergic contact cheilitis from D & C Yellow 11. Contact Dermatitis 2009;60(5):294-5',
     url: 'https://pubmed.ncbi.nlm.nih.gov/19397626/',
+  },
+  mentholReview2007: {
+    title: 'Patel T, Ishiuji Y, Yosipovitch G. Menthol: a refreshing look at this ancient compound. J Am Acad Dermatol 2007;57(5):873-8',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/17498839/',
+  },
+  rifmMenthol2008: {
+    title: 'Bhatia SP, et al. Fragrance material review on menthol. Food Chem Toxicol 2008;46 Suppl 11:S209-14',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/18640186/',
+  },
+  benzalkoniumIsaac2017: {
+    title: 'Isaac J, Scheinman PL. Benzalkonium Chloride: An Irritant and Sensitizer. Dermatitis 2017;28(6):346-352',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/28885313/',
+  },
+  benzalkoniumBasketter2004: {
+    title: 'Basketter DA, et al. Strong irritants masquerading as skin allergens: the case of benzalkonium chloride. Contact Dermatitis 2004',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/15186375/',
+  },
+  ipbcBadreshia2002: {
+    title: 'Badreshia S, Marks JG Jr. Iodopropynyl butylcarbamate. Am J Contact Dermat 2002',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/12022126/',
+  },
+  ipbcDenmark2013: {
+    title: 'Martin-Gorgojo A, Johansen JD. Contact dermatitis caused by iodopropynyl butylcarbamate in Denmark. Contact Dermatitis 2013',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/23869727/',
+  },
+  cirCetrimonium1997: {
+    title: 'CIR. Final report on the safety assessment of cetrimonium chloride, cetrimonium bromide, and steartrimonium chloride. Int J Toxicol 1997;16(3):195-220',
+    url: 'https://doi.org/10.1080/109158197227152',
+  },
+  sccsPhmb2017: {
+    title: 'SCCS Opinion on Polyaminopropyl Biguanide (PHMB) – Submission III (SCCS/1581/16): safe as a preservative up to 0.1%',
+    url: 'https://health.ec.europa.eu/publications/polyaminopropyl-biguanide-phmb-submission-iii_en',
+  },
+  phmbMalmo2021: {
+    title: 'Sukakul T, et al. Contact allergy to polyhexamethylene biguanide (polyaminopropyl biguanide). Contact Dermatitis 2021;84(5):326-331',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/33098110/',
+  },
+  hinokitiolFujita1983: {
+    title: 'Fujita M, Aoki T. Allergic contact dermatitis to pyridoxine ester and hinokitiol. Contact Dermatitis 1983;9(1):61-5',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/6839740/',
+  },
+  sccsSilver2026: {
+    title: 'SCCS Scientific Advice on Silver used in cosmetic products (SCCS/1687/25, final 26 March 2026)',
+    url: 'https://health.ec.europa.eu/publications/sccs-scientific-advice-silver-used-cosmetic-products-casec-no-7440-22-4231-131-3_en',
+  },
+  sccsArbutin2023: {
+    title: 'SCCS Opinion on the safety of alpha- and beta-arbutin in cosmetic products (SCCS/1642/22)',
+    url: 'https://health.ec.europa.eu/publications/safety-alpha-arbutin-and-beta-arbutin-cosmetic-products_en',
+  },
+  euArbutin2024: {
+    title: 'Commission Regulation (EU) 2024/996: Vitamin A, Alpha-Arbutin and Arbutin (Annex III)',
+    url: 'https://eur-lex.europa.eu/eli/reg/2024/996/oj',
+  },
+  cirBisabolol1999: {
+    title: 'CIR. Final report on the safety assessment of bisabolol. Int J Toxicol 1999;18(3_suppl):33-40',
+    url: 'https://doi.org/10.1177/109158189901800305',
+  },
+  ectoineTrial2007: {
+    title: 'Heinrich U, Garbe B, Tronnier H. In vivo assessment of Ectoin: a randomized, vehicle-controlled clinical trial. Skin Pharmacol Physiol 2007',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/17519560/',
+  },
+  ectoineReview2022: {
+    title: 'Kauth M, Trusova OV. Topical ectoine application in children and adults to treat inflammatory diseases associated with an impaired skin barrier: a systematic review. Dermatol Ther 2022',
+    url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8850511/',
   },
 } satisfies Record<string, ReferenceLink>;
 
@@ -908,6 +974,172 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
       '小麦アレルギーがある方や、この成分を含む製品で顔のかゆみ・腫れが出たことがある方は避けてください。厚生労働省は2011年の通知で、小麦由来の成分に「小麦由来」などと表示するよう業界に求めています（成分名に「小麦」「コムギ」が入る場合は成分名だけでよいとされています）。',
     sources: [REF.mhlwWheatSoapRecall, REF.mhlwWheatNotice2010, REF.mhlwWheatLabelling2011],
     reviewedAt: '2026-10-14',
+  },
+
+  // ==========================================
+  // お店の成分表示で評価の無かった名前（2026-12-07。docs/plans/moisturising-gel-drop.md §2）
+  // 部分一致で照合するので、別名は他の成分の名前の一部にならない長さ・形にする（「銀」は2文字以下なので完全一致だけ）
+  // ==========================================
+  {
+    id: 'benzalkonium_chloride',
+    nameJa: 'ベンザルコニウムクロリド（塩化ベンザルコニウム）',
+    nameEn: 'Benzalkonium Chloride',
+    aliases: ['ベンザルコニウムクロリド', '塩化ベンザルコニウム', 'ベンザルコニウム塩化物', 'benzalkonium chloride'],
+    category: 'preservative',
+    riskLevel: 'moderate_irritant',
+    reasonJa:
+      '殺菌・防腐の目的で使われる陽イオン界面活性剤です。肌への刺激が強いことで知られ、アレルギーの報告もあります。皮膚炎のある人のパッチテストで陽性になる人は多いものの、その多くはアレルギーではなく刺激による反応だとする報告もあります。肌のバリアが弱っているときは注意して使うよう勧められています。',
+    sensitiveSkinAdviceJa: '日本の化粧品基準では、洗い流さない製品は0.05%までです。肌荒れ中にしみる場合は、この成分を含まない製品と比べる手がかりになります。',
+    sources: [REF.benzalkoniumIsaac2017, REF.benzalkoniumBasketter2004, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'iodopropynyl_butylcarbamate',
+    nameJa: 'ブチルカルバミン酸ヨウ化プロピニル (IPBC)',
+    nameEn: 'Iodopropynyl Butylcarbamate (IPBC)',
+    aliases: ['ブチルカルバミン酸ヨウ化プロピニル', 'ヨウ化プロピニルブチルカルバミン酸', 'ヨードプロピニルブチルカルバメート', 'iodopropynyl butylcarbamate', 'ipbc'],
+    category: 'preservative',
+    riskLevel: 'low_caution',
+    reasonJa: '化粧品に使われるようになってから、接触アレルギーの報告が出ている防腐剤です。',
+    sensitiveSkinAdviceJa: '日本の化粧品基準では0.02%までで、スプレー（エアゾール）には配合できません。',
+    sources: [REF.ipbcBadreshia2002, REF.ipbcDenmark2013, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'polyaminopropyl_biguanide',
+    nameJa: 'ポリアミノプロピルビグアニド (PHMB)',
+    nameEn: 'Polyaminopropyl Biguanide (PHMB)',
+    aliases: ['ポリアミノプロピルビグアニド', 'ポリアミノプロピルビグアナイド', 'ポリヘキサメチレンビグアニド', 'polyaminopropyl biguanide', 'polyhexamethylene biguanide', 'phmb'],
+    category: 'preservative',
+    riskLevel: 'low_caution',
+    reasonJa:
+      '防腐剤・殺菌剤です。EUの科学委員会（SCCS）は、防腐剤として0.1%までなら安全と評価しています（スプレーへの使用は勧めていません）。パッチテストで陽性になる人は、以前考えられていたより多いという報告があります。',
+    sensitiveSkinAdviceJa: '日本の化粧品基準でも0.1%までです。顔や首にかぶれが出たことがある場合は、全成分表示で確認できます。',
+    sources: [REF.sccsPhmb2017, REF.phmbMalmo2021, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'hinokitiol',
+    nameJa: 'ヒノキチオール',
+    nameEn: 'Hinokitiol',
+    aliases: ['ヒノキチオール', 'hinokitiol'],
+    category: 'preservative',
+    riskLevel: 'low_caution',
+    reasonJa: 'ヒバなどの木に含まれる成分で、抗菌・防腐の目的で使われます。アレルギー性接触皮膚炎の報告があります。',
+    sensitiveSkinAdviceJa: '日本の化粧品基準では、洗い流さない製品は0.10%まで、粘膜に使う製品は0.050%までです。',
+    sources: [REF.hinokitiolFujita1983, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'cetrimonium',
+    nameJa: 'セトリモニウムクロリド / セトリモニウムブロミド',
+    nameEn: 'Cetrimonium Chloride / Cetrimonium Bromide',
+    aliases: [
+      'セトリモニウムクロリド',
+      'セトリモニウムブロミド',
+      'ステアルトリモニウムクロリド',
+      '塩化セチルトリメチルアンモニウム',
+      '臭化セチルトリメチルアンモニウム',
+      '塩化ステアリルトリメチルアンモニウム',
+      'cetrimonium chloride',
+      'cetrimonium bromide',
+      'steartrimonium chloride',
+    ],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa:
+      'ヘアコンディショナーなどに使われる陽イオン界面活性剤です。米国の安全性評価（CIR）は、肌や目への刺激が見られることから、洗い流す製品では安全、洗い流さない製品では0.25%までなら安全としています。',
+    sensitiveSkinAdviceJa: '顔に残る製品で刺激を感じる場合は、この成分を含まない製品と比べる手がかりになります。',
+    sources: [REF.cirCetrimonium1997],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'menthol',
+    nameJa: 'メントール',
+    nameEn: 'Menthol',
+    aliases: ['メントール', 'l-メントール', 'dl-メントール', 'menthol'],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa: 'ハッカに含まれる成分で、冷たさを感じる神経のセンサー（TRPM8）に働いて、スーッとした冷感を出します。かゆみを抑える外用薬や、冷感をうたう化粧品に使われます。',
+    sensitiveSkinAdviceJa: '冷感を刺激やピリピリ感として感じる人もいます。苦手な場合は「ノンメントール」の製品と比べてみてください。',
+    sources: [REF.mentholReview2007, REF.rifmMenthol2008],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'arbutin',
+    nameJa: 'アルブチン / α-アルブチン',
+    nameEn: 'Arbutin / Alpha-Arbutin',
+    aliases: ['アルブチン', 'α-アルブチン', 'β-アルブチン', 'arbutin', 'alpha-arbutin'],
+    category: 'potent_active',
+    riskLevel: 'active_caution',
+    reasonJa:
+      '美白の目的で配合される成分で、医薬部外品の有効成分としても使われます。EUの科学委員会（SCCS）は、α-アルブチンは顔用クリームで2%まで、アルブチン（β）は7%までなら安全とし、不純物のハイドロキノンはできるだけ少なくするよう求めています。EUは2024年に配合の上限を定めました。',
+    sensitiveSkinAdviceJa: '医薬部外品では、有効成分の欄に書かれます。',
+    sources: [REF.sccsArbutin2023, REF.euArbutin2024, REF.jciaQuasiDrugNames],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'silver',
+    // 「成分が入っていないコスメを探す」ボタンは最初の名前を使い、文章の成分名は2文字から読むので「酸化銀」を先に
+    nameJa: '酸化銀 / 銀',
+    // 英語の「silver」は別名にしない（部分一致で Silver Birch・Silver Fir などの植物エキスに当たる）。nameEn で完全一致だけ
+    nameEn: 'Silver',
+    aliases: ['銀', '酸化銀', 'silver oxide'],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa:
+      '抗菌の目的で使われる銀の成分です。EUの科学委員会（SCCS）は2026年、粒子状の銀（ナノより大きいもの）は肌から吸収されないとして、洗い流さない製品で0.3%まで安全と評価しました。ナノの銀や酸化銀は、この評価の対象ではありません。',
+    sensitiveSkinAdviceJa: '金属でかぶれたことがある場合は、全成分表示で確認できます。',
+    sources: [REF.sccsSilver2026],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'bisabolol',
+    nameJa: 'ビサボロール',
+    nameEn: 'Bisabolol',
+    aliases: ['ビサボロール', 'α-ビサボロール', 'bisabolol', 'alpha-bisabolol'],
+    category: 'soothing',
+    riskLevel: 'safe',
+    reasonJa: '天然にも含まれる成分で、肌を整える目的で配合されます。米国の安全性評価（CIR）は、感作性・光感作性は見られなかったとして、化粧品での使用を安全としています。',
+    sensitiveSkinAdviceJa: '肌荒れを防ぐ製品によく配合されます。',
+    sources: [REF.cirBisabolol1999],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'ectoine',
+    nameJa: 'エクトイン',
+    nameEn: 'Ectoine',
+    aliases: ['エクトイン', 'ectoine', 'ectoin'],
+    category: 'moisturizer',
+    riskLevel: 'safe',
+    reasonJa:
+      '塩分の多い環境に住む微生物が作る保湿成分です。2%配合のクリームを使った健康な女性104人の試験では副作用は出ず、アトピー性皮膚炎などに使った試験をまとめた報告では、肌の乾燥が和らいだとされています。',
+    sensitiveSkinAdviceJa: '乾燥しやすい肌の保湿成分として使われます。',
+    sources: [REF.ectoineTrial2007, REF.ectoineReview2022],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'human_stem_cell_conditioned_media',
+    nameJa: 'ヒト幹細胞順化培養液（ヒト由来の細胞の培養液）',
+    nameEn: 'Human Stem Cell Conditioned Media',
+    aliases: [
+      'ヒト幹細胞順化培養液',
+      'ヒト幹細胞培養液',
+      'ヒト脂肪細胞順化培養液',
+      'ヒト脂肪細胞順化培養液エキス',
+      'ヒト臍帯血細胞順化培養液',
+      'ヒト歯髄細胞順化培養液',
+      'ヒト骨髄間葉系幹細胞順化培養液',
+      'ヒト線維芽細胞順化培養液',
+      'human adipocyte conditioned media extract',
+    ],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa:
+      '人の細胞を培養した液から作る成分です。EUでは人に由来する細胞・組織を化粧品に使うことは禁止されています。日本では、生物由来原料基準に合うものに限って配合できます。化粧品としての安全性のデータは多くありません。',
+    sensitiveSkinAdviceJa: '人に由来する成分を避けたい場合は、成分名の「ヒト」で確認できます。',
+    sources: [REF.euCosmetics, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_07,
   },
 
   // ==========================================

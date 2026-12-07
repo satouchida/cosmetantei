@@ -17840,7 +17840,7 @@ test('292. Shop descriptions: without a 全成分 heading, 「原材料・成分
   assert.strictEqual(cutIngredientBlock(`。成分内容量30g、${list}`), null);
 });
 
-test('293. Ingredient names shops use that had no rating are rated by the rules: アクア (water), minerals and salts, polymers, emollients and plant oils, ethoxylated emulsifiers (ステアレス-2, PPG-13デシルテトラデセス-24), alkyl glucosides, soap bases, sugars and polysaccharides (ヒアルロン酸 by exact name only), vitamin C and E derivatives, plant juices and yeast ferments; ニュウコウジュ油 and オニサルビア油 are essential oils; sensitising preservatives, cationic surfactants and menthol stay unrated until they have a sourced database entry (shop recordings 2026-12-07: lists below the 80% rated share 32 → 6 of 137; moisturising gel replay 0 → 3 shown; docs/plans/moisturising-gel-drop.md §2)', async () => {
+test('293. Ingredient names shops use that had no rating are rated by the rules: アクア (water), minerals and salts, polymers, emollients and plant oils, ethoxylated emulsifiers (ステアレス-2, PPG-13デシルテトラデセス-24), alkyl glucosides, soap bases, sugars and polysaccharides (ヒアルロン酸 by exact name only), vitamin C and E derivatives, plant juices and yeast ferments; ニュウコウジュ油 and オニサルビア油 are essential oils (sensitising preservatives, cationic surfactants and menthol are rated by sourced database entries since test 295) (shop recordings 2026-12-07: lists below the 80% rated share 32 → 6 of 137; moisturising gel replay 0 → 3 shown; docs/plans/moisturising-gel-drop.md §2)', async () => {
   const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
   const { getOrGenerateIngredientExplanation } = await import('../src/lib/services/dynamic-ingredient-service');
   const rate = (name: string) => {
@@ -17900,13 +17900,7 @@ test('293. Ingredient names shops use that had no rating are rated by the rules:
     ['サッカロミセス培養溶解質液', 'low_caution/other'],
     ['ニュウコウジュ油', 'moderate_irritant/essential_oil'],
     ['オニサルビア油', 'moderate_irritant/essential_oil'],
-    // 出典を確かめた成分DBの項目が要るもの（刺激・アレルギーの報告がある防腐剤・陽イオン界面活性剤・メントール）
-    ['メントール', 'unknown/other'],
-    ['ベンザルコニウムクロリド', 'unknown/other'],
-    ['ブチルカルバミン酸ヨウ化プロピニル', 'unknown/other'],
-    ['セトリモニウムブロミド', 'unknown/other'],
-    // ヒト幹細胞の培養液は植物・発酵由来ではない。見本の AI 評価（gallery-fixtures）はルールに無い名前を使う
-    ['ヒト幹細胞順化培養液', 'unknown/other'],
+    // 見本の AI 評価（gallery-fixtures）はルールにも成分DBにも無い名前を使う
     ['セテアリルグルコシド', 'unknown/other'],
   ];
   for (const [name, want] of expected) assert.strictEqual(rate(name), want, name);
@@ -17939,4 +17933,68 @@ test('294. A count of 2 or more right after the size (「30ml 3本」「200mL 2�
   ]) {
     assert.strictEqual(notSingleItem(name, false), false, name);
   }
+});
+
+test('295. Names shops use that the rules left unrated have sourced database entries: benzalkonium chloride (moderate irritant), IPBC, PHMB, hinokitiol, cetrimonium salts, menthol, silver, human stem-cell conditioned media (low caution), arbutin (active), bisabolol and ectoine (safe); short or generic names do not match other ingredients by containment (shop recordings 2026-12-07: lists below the 80% rated share 6 → 5 of 137; docs/plans/moisturising-gel-drop.md §2)', async () => {
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { getOrGenerateIngredientExplanation } = await import('../src/lib/services/dynamic-ingredient-service');
+  const rate = (name: string) => {
+    const r = findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+    return `${r.id}/${r.riskLevel}/${r.category}`;
+  };
+  const expected: [string, string][] = [
+    ['ベンザルコニウムクロリド', 'benzalkonium_chloride/moderate_irritant/preservative'],
+    ['塩化ベンザルコニウム', 'benzalkonium_chloride/moderate_irritant/preservative'],
+    ['ブチルカルバミン酸ヨウ化プロピニル', 'iodopropynyl_butylcarbamate/low_caution/preservative'],
+    ['ポリアミノプロピルビグアニド', 'polyaminopropyl_biguanide/low_caution/preservative'],
+    ['ヒノキチオール', 'hinokitiol/low_caution/preservative'],
+    ['セトリモニウムブロミド', 'cetrimonium/low_caution/other'],
+    ['セトリモニウムクロリド', 'cetrimonium/low_caution/other'],
+    ['ステアルトリモニウムクロリド', 'cetrimonium/low_caution/other'],
+    ['メントール', 'menthol/low_caution/other'],
+    ['l-メントール', 'menthol/low_caution/other'],
+    ['アルブチン', 'arbutin/active_caution/potent_active'],
+    ['α-アルブチン', 'arbutin/active_caution/potent_active'],
+    ['酸化銀', 'silver/low_caution/other'],
+    ['銀', 'silver/low_caution/other'],
+    ['ビサボロール', 'bisabolol/safe/soothing'],
+    ['エクトイン', 'ectoine/safe/moisturizer'],
+    ['ヒト幹細胞順化培養液', 'human_stem_cell_conditioned_media/low_caution/other'],
+    // 以前はルールで植物エキスと読まれていた（人の細胞の培養液は植物ではない）
+    ['ヒト脂肪細胞順化培養液エキス', 'human_stem_cell_conditioned_media/low_caution/other'],
+  ];
+  for (const [name, want] of expected) assert.strictEqual(rate(name), want, name);
+  // 別の書き方・英語名・略語
+  for (const [name, id] of [
+    ['dl-メントール', 'menthol'],
+    ['ベンザルコニウム塩化物', 'benzalkonium_chloride'],
+    ['β-アルブチン', 'arbutin'],
+    ['IPBC', 'iodopropynyl_butylcarbamate'],
+    ['ヨードプロピニルブチルカルバメート', 'iodopropynyl_butylcarbamate'],
+    ['PHMB', 'polyaminopropyl_biguanide'],
+    ['alpha-bisabolol', 'bisabolol'],
+    ['Cetrimonium Chloride', 'cetrimonium'],
+    ['塩化ステアリルトリメチルアンモニウム', 'cetrimonium'],
+    ['Silver', 'silver'],
+  ]) {
+    assert.strictEqual(rate(name).split('/')[0], id, name);
+  }
+  // 名前の一部が同じ別の成分には当たらない（「銀」は完全一致だけ。英語の silver は植物エキスの名前にもある）
+  const newIds = new Set(['silver', 'menthol', 'cetrimonium', 'arbutin', 'ectoine']);
+  for (const name of [
+    '銀－銅ゼオライト',
+    'イチョウ葉エキス',
+    'シルバーバイン',
+    'Silver Birch Bark Extract',
+    'メンチルラクテート',
+    'メントキシプロパンジオール',
+    'ベヘントリモニウムクロリド',
+    'ヒアルロン酸ヒドロキシプロピルトリモニウム',
+    'デオキシアルブチン',
+    'ヒドロキシエクトイン',
+  ]) {
+    assert.ok(!newIds.has(rate(name).split('/')[0]), `${name}: ${rate(name)}`);
+  }
+  // 柑橘・トウガラシの果汁は、まだ成分DBの項目が無いので評価しない
+  for (const name of ['ライム果汁', 'レモン果汁', 'トウガラシ果汁']) assert.strictEqual(rate(name).split('/').slice(1).join('/'), 'unknown/other', name);
 });
