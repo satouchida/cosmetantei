@@ -40,6 +40,18 @@ export const SUB_KIND_CASES = [
   ['sunscreen', 'body'],
   ['lip', 'lip_care'],
   ['mask', 'sheet'],
+  // お店の分類のジャンルにした下位の種類（2026-12-07。docs/plans/shop-genre-mapping.md）
+  ['cream', 'body'],
+  ['cream', 'eye'],
+  ['cream', 'all_in_one'],
+  ['cream', 'gel'],
+  ['cleanser', 'body_wash'],
+  ['lip', 'lip_color'],
+  ['toner', 'body_lotion'],
+  ['toner', 'hand'],
+  ['foundation', 'cushion'],
+  ['foundation', 'powder'],
+  ['foundation', 'bb_cc'],
 ] as const;
 
 export interface EvalRow {

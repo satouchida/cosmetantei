@@ -38,9 +38,10 @@ import { shopLink } from './shops';
  * - 結果は保存しない（共有のキャッシュに入れない）。商品名は API が返したまま。リンクはアフィリエイトのリンク
  */
 
+/** お店のジャンル。そのお店に同じ名前のジャンルが無ければ書かない（そのお店はジャンルで絞らない） */
 interface ShopGenre {
-  rakuten: number;
-  yahoo: number;
+  rakuten?: number;
+  yahoo?: number;
 }
 
 /**
@@ -53,8 +54,13 @@ interface ShopSearch {
   formGenre?: { form: ProductForm; rakuten: number };
 }
 
-/** 種類ごとのお店のジャンル（2026-10-18 に確かめた、結果の多い ID。ファンデーションは 2026-11-03） */
-const GENRES: Record<AlternativeCategory, ShopGenre> = {
+/**
+ * 種類ごとのお店のジャンル（2026-10-18 に確かめた、結果の多い ID。ファンデーションは 2026-11-03）。
+ * 2026-12-07 にお店の分類（楽天のジャンル検索・Yahoo! のカテゴリID取得。scripts/dump-shop-genres.mts、
+ * docs/plans/shop-genre-mapping.md）で、どれもその名前のジャンルにあると確かめた。
+ * 楽天の洗顔料は「洗顔料」(216301) の下の「洗顔フォーム」、リップは「スキンケア」の下の「リップクリーム」
+ */
+const GENRES: Record<AlternativeCategory, Required<ShopGenre>> = {
   sunscreen: { rakuten: 503054, yahoo: 46427 },
   toner: { rakuten: 216307, yahoo: 1764 },
   serum: { rakuten: 216348, yahoo: 1769 },
@@ -66,15 +72,13 @@ const GENRES: Record<AlternativeCategory, ShopGenre> = {
 };
 
 /**
- * 下位の種類ごとの検索語とジャンル（docs/plans/alternative-search-improvements.md「Path 1」）。ジャンルは確かめた ID だけ
- * （乳液は 2026-10-18、クレンジングは 2026-11-22）。確かめた ID の無いものはジャンルで絞らず、名前の語で確かめる（ID を推測しない）。
- * ここに無い下位の種類（洗顔料・顔のクリーム・顔用や下地の日焼け止め・口紅・洗い流すパック）は、
- * 種類の名前と種類のジャンルで探す（その種類のジャンルに入っている）
+ * 下位の種類ごとの検索語とジャンル（docs/plans/alternative-search-improvements.md「Path 1」）。
+ * ジャンルは、お店の分類に同じ名前のジャンルがあるものだけ（2026-12-07 にお店の分類で確かめた。docs/plans/shop-genre-mapping.md）。
+ * そのお店に無ければ、そのお店はジャンルで絞らず、名前の語で確かめる（ID を推測しない）：保湿ジェル（Yahoo! に無い）。
+ * ここに無い下位の種類（洗顔料・顔のクリーム・顔用や下地やハンド用の日焼け止め・洗い流すパック）は、
+ * 種類の名前と種類のジャンルで探す（その種類のジャンルに入っている）。
  * 自分の ID が無くても、種類のジャンルの一部なら種類のジャンルで絞る（ジャンル無しでは別の種類ばかり返る。実測 2026-11-18）：
- * からだ用の日焼け止め（日焼け止めのジャンル）・シートマスク（パックのジャンル）。種類のジャンルに入っているか分からない
- * ものは絞らない：ボディソープ・ボディローション・ハンド・からだ用・目元のクリーム・オールインワン（お店ではボディケア等の
- * 別のジャンル）、保湿ジェル（クリームのジャンルか分からない）、リップクリーム（リップのジャンルが口紅側か分からない。
- * ジャンル無しで見つかっている）、拭き取り化粧水（化粧水のジャンルに入るか確かめていない。名前の語で探し、種類は名前で確かめる）
+ * からだ用の日焼け止め・美容液ファンデーション・拭き取り化粧水（どちらのお店にも、その名前のジャンルが無い）
  */
 const SUB_KIND_SEARCH: Partial<Record<AlternativeCategory, Partial<Record<SubKind, ShopSearch>>>> = {
   cleanser: {
@@ -84,27 +88,43 @@ const SUB_KIND_SEARCH: Partial<Record<AlternativeCategory, Partial<Record<SubKin
     // ただ 210450 の出品は、説明に全成分の無いものが多い（2026-12-07 の再現：30件中 読めたのは2件で、出せたのは0件。
     // 405100 では3件確かめて3件出せた）。ジェルの製品は 405100 で、それ以外は 210450 で探し、足りなければ 405100 でも探す
     makeup_remover: { label: 'クレンジング', genre: { rakuten: 210450, yahoo: 48902 }, formGenre: { form: 'gel', rakuten: 405100 } },
-    body_wash: { label: 'ボディソープ' },
+    // 楽天「石けん・ボディソープ」、Yahoo!「ボディソープ」（どちらもボディケアの下）
+    body_wash: { label: 'ボディソープ', genre: { rakuten: 100962, yahoo: 46393 } },
   },
   cream: {
     milk: { label: '乳液', genre: { rakuten: 216387, yahoo: 1766 } },
-    // 「クリーム」で探すと、ほとんどが顔のクリームで外れるので、それぞれの名前で探す
-    gel: { label: '保湿ジェル' },
-    all_in_one: { label: 'オールインワンジェル' },
-    eye: { label: 'アイクリーム' },
-    hand: { label: 'ハンドクリーム' },
-    body: { label: 'ボディクリーム' },
+    // 「クリーム」で探すと、ほとんどが顔のクリームで外れるので、それぞれの名前で探す。
+    // 楽天「保湿ジェル」（Yahoo! には無い）・「オールインワン化粧品」・「アイクリーム・ジェル」・「ハンドクリーム」・「ボディクリーム」、
+    // Yahoo!「オールインワンスキンケア」・「アイケア」・「ハンドケア」・「ボディクリーム」
+    gel: { label: '保湿ジェル', genre: { rakuten: 567440 } },
+    all_in_one: { label: 'オールインワンジェル', genre: { rakuten: 563728, yahoo: 46343 } },
+    eye: { label: 'アイクリーム', genre: { rakuten: 509843, yahoo: 5004 } },
+    hand: { label: 'ハンドクリーム', genre: { rakuten: 304759, yahoo: 1844 } },
+    body: { label: 'ボディクリーム', genre: { rakuten: 216671, yahoo: 5017 } },
   },
   sunscreen: { body: { label: '日焼け止め ボディ', genre: GENRES.sunscreen } },
-  lip: { lip_care: { label: 'リップクリーム' } },
-  mask: { sheet: { label: 'シートマスク', genre: GENRES.mask } },
-  toner: { body_lotion: { label: 'ボディローション' }, wipe_off: { label: '拭き取り化粧水' } },
-  // ファンデーションのジャンルの中で、形の名前で探す。BB・CC クリームはファンデーションのジャンルに入るか確かめていない
+  // リップの種類のジャンルはリップクリーム（スキンケアの下）。口紅は、ベースメイク・メイクアップの下の「口紅・リップスティック」
+  // （Yahoo!「口紅」）で探す（リップクリームのジャンルで「リップ」と探すと、口紅が出ない）
+  lip: {
+    lip_care: { label: 'リップクリーム', genre: GENRES.lip },
+    lip_color: { label: '口紅', genre: { rakuten: 216600, yahoo: 1798 } },
+  },
+  // 楽天は「シートマスク・フェイスパック」がひとつ。Yahoo! は「シートマスク」が「パック」と別
+  mask: { sheet: { label: 'シートマスク', genre: { rakuten: GENRES.mask.rakuten, yahoo: 46345 } } },
+  // 楽天「ボディローション・ミルク」、Yahoo!「ボディローション」。手のローションは、楽天「ハンドクリーム」・Yahoo!「ハンドケア」
+  // （化粧水のジャンルで「化粧水」と探すと、顔の化粧水ばかりになる）
+  toner: {
+    body_lotion: { label: 'ボディローション', genre: { rakuten: 216670, yahoo: 1846 } },
+    hand: { label: 'ハンドローション', genre: { rakuten: 304759, yahoo: 1844 } },
+    wipe_off: { label: '拭き取り化粧水', genre: GENRES.toner },
+  },
+  // ファンデーションの形のジャンル（楽天・Yahoo! ともファンデーションの下）。美容液ファンデーションは自分のジャンルが無いので、
+  // ファンデーションのジャンルの中で名前で探す。BB・CC クリームはファンデーションの横のジャンル（楽天は BB と CC が別）
   foundation: {
-    cushion: { label: 'クッションファンデーション', genre: GENRES.foundation },
+    cushion: { label: 'クッションファンデーション', genre: { rakuten: 568317, yahoo: 48910 } },
     serum_foundation: { label: '美容液ファンデーション', genre: GENRES.foundation },
-    powder: { label: 'パウダーファンデーション', genre: GENRES.foundation },
-    bb_cc: { label: 'BBクリーム' },
+    powder: { label: 'パウダーファンデーション', genre: { rakuten: 405324, yahoo: 46353 } },
+    bb_cc: { label: 'BBクリーム', genre: { rakuten: 567445, yahoo: 46350 } },
   },
 };
 
