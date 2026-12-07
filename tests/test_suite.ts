@@ -3281,7 +3281,8 @@ test('72. Ingredient explanations: rules classify look-alike names correctly; th
     ['サリチル酸Na', 'active_caution', 'potent_active'],
     ['サリチル酸ヘキシル', 'unknown', 'other'],
     ['サリチル酸イソアミル', 'unknown', 'other'],
-    ['3-O-エチルアスコルビン酸', 'unknown', 'other'],
+    // ビタミンC誘導体は、アスコルビン酸（成分DB・active_caution）ではなく、誘導体のルール
+    ['3-O-エチルアスコルビン酸', 'low_caution', 'other'],
   ];
   for (const [name, riskLevel, category] of expected) {
     const got = classify(name);
@@ -7775,7 +7776,7 @@ test('125. Third live review: the analysis reply states only what the AI rating 
   const { hasProhibitedClaim } = await import('../src/lib/wording');
   const { aiRatedLotion, aiRatings, noIngredientsLotion } = await import('../src/lib/dev/gallery-fixtures');
 
-  // AI の評価の前と後で判定が変わる製品（live: セタフィル。セテアレス-20 が軽度の注意になり「やや注意」へ）
+  // AI の評価の前と後で判定が変わる製品（live: セタフィルのセテアレス-20。ルールが評価するようになったので、見本はルールに無いセテアリルグルコシド。軽度の注意になり「やや注意」へ）
   const before = analyzeProduct(aiRatedLotion);
   const after = analyzeProduct(aiRatedLotion, aiRatings);
   assert.notStrictEqual(before.overallRiskLevel, after.overallRiskLevel, 'The fixture must change verdict after the AI rating');
@@ -7818,7 +7819,7 @@ test('125. Third live review: the analysis reply states only what the AI rating 
   // 「やや注意」の理由が軽度の注意の成分だけのときは、カードに名前を出す（成分の並び順。AI の評価は印付き）
   const { mildCautionNames } = await import('../src/lib/caution-reason');
   const names = mildCautionNames(after);
-  assert.deepStrictEqual(names, ['セテアレス-20（AIの評価）', '安息香酸Na', 'ベンジルアルコール']);
+  assert.deepStrictEqual(names, ['セテアリルグルコシド（AIの評価）', '安息香酸Na', 'ベンジルアルコール']);
   assert.ok(!hasProhibitedClaim(`軽度の注意の成分（${names.length}成分）: ${names.join('、')}`));
   assert.deepStrictEqual(mildCautionNames(before), [], 'Not for a safe verdict');
   // 表示指定成分で引き上げただけの成分は数えない（総合判定と同じ）
@@ -17837,4 +17838,82 @@ test('292. Shop descriptions: without a 全成分 heading, 「原材料・成分
   assert.strictEqual(cutIngredientBlock(`ボディ用成分内容/${list} 未開封:2年間`), list);
   // 「成分内容量」の「内容」は外さない（内容量で一覧が終わる）
   assert.strictEqual(cutIngredientBlock(`。成分内容量30g、${list}`), null);
+});
+
+test('293. Ingredient names shops use that had no rating are rated by the rules: アクア (water), minerals and salts, polymers, emollients and plant oils, ethoxylated emulsifiers (ステアレス-2, PPG-13デシルテトラデセス-24), alkyl glucosides, soap bases, sugars and polysaccharides (ヒアルロン酸 by exact name only), vitamin C and E derivatives, plant juices and yeast ferments; ニュウコウジュ油 and オニサルビア油 are essential oils; sensitising preservatives, cationic surfactants and menthol stay unrated until they have a sourced database entry (shop recordings 2026-12-07: lists below the 80% rated share 32 → 6 of 137; moisturising gel replay 0 → 3 shown; docs/plans/moisturising-gel-drop.md §2)', async () => {
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { getOrGenerateIngredientExplanation } = await import('../src/lib/services/dynamic-ingredient-service');
+  const rate = (name: string) => {
+    const r = findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+    return `${r.riskLevel}/${r.category}`;
+  };
+  const expected: [string, string][] = [
+    ['アクア', 'safe/other'],
+    ['ケイ酸Na', 'safe/other'],
+    ['塩化Ca', 'safe/other'],
+    ['硫酸Ba', 'safe/other'],
+    ['ホウケイ酸(Ca/Na)', 'safe/other'],
+    ['ポリアクリル酸', 'safe/other'],
+    ['ポリアクリル酸Na', 'safe/other'],
+    ['ナイロン-12', 'safe/other'],
+    ['ヒドロキシプロピルキトサン', 'safe/other'],
+    ['2-オクチルドデカノール', 'safe/other'],
+    ['エルカ酸オクチルドデシル', 'safe/barrier_support'],
+    ['月見草油', 'safe/barrier_support'],
+    ['馬油', 'safe/barrier_support'],
+    ['(C13-15)アルカン', 'safe/barrier_support'],
+    ['水添ポリ(C6-20オレフィン)', 'safe/barrier_support'],
+    ['ジメチコノール', 'safe/barrier_support'],
+    ['水添リゾレシチン', 'safe/barrier_support'],
+    ['コメヌカスフィンゴ糖脂質', 'safe/barrier_support'],
+    ['ステアレス-2', 'low_caution/other'],
+    ['PPG−13デシルテトラデセス−24', 'low_caution/other'],
+    ['トリラウレス-4リン酸', 'low_caution/other'],
+    ['デシルグルコシド', 'low_caution/other'],
+    ['(カプリリル/カプリル)グルコシド', 'low_caution/other'],
+    ['ラウリルヒドロキシスルタイン', 'safe/other'],
+    ['カリ石ケン素地', 'low_caution/other'],
+    ['ヤシ脂肪酸K', 'low_caution/other'],
+    ['ハチミツ', 'low_caution/moisturizer'],
+    ['グルコシルトレハロース', 'safe/moisturizer'],
+    ['ヒアルロン酸', 'safe/moisturizer'],
+    ['ヒドロキシプロリン', 'safe/moisturizer'],
+    ['加水分解コンキオリン', 'low_caution/moisturizer'],
+    ['リン酸アスコルビルMg', 'low_caution/other'],
+    ['テトラヘキシルデカン酸アスコルビル', 'low_caution/other'],
+    ['トコフェリルリン酸Na', 'safe/other'],
+    ['(アスコルビル/トコフェリル)リン酸K', 'low_caution/other'],
+    // ビタミンC誘導体は、脂肪酸・シリコーンのルールより先
+    ['パルミチン酸アスコルビル', 'low_caution/other'],
+    ['アスコルビルメチルシラノールペクチン', 'low_caution/other'],
+    ['セテス-15', 'low_caution/other'],
+    ['オレス-10', 'low_caution/other'],
+    ['オキシ塩化ビスマス', 'low_caution/other'],
+    ['AMP', 'safe/other'],
+    ['リンゴ酸', 'low_caution/other'],
+    ['リンゴ酸Na', 'safe/other'],
+    ['アロエベラ液汁', 'low_caution/other'],
+    // 柑橘・トウガラシの果汁は、成分DBの項目ができるまで評価しない
+    ['ライム果汁', 'unknown/other'],
+    ['レモン果汁', 'unknown/other'],
+    ['トウガラシ果汁', 'unknown/other'],
+    ['サッカロミセス培養溶解質液', 'low_caution/other'],
+    ['ニュウコウジュ油', 'moderate_irritant/essential_oil'],
+    ['オニサルビア油', 'moderate_irritant/essential_oil'],
+    // 出典を確かめた成分DBの項目が要るもの（刺激・アレルギーの報告がある防腐剤・陽イオン界面活性剤・メントール）
+    ['メントール', 'unknown/other'],
+    ['ベンザルコニウムクロリド', 'unknown/other'],
+    ['ブチルカルバミン酸ヨウ化プロピニル', 'unknown/other'],
+    ['セトリモニウムブロミド', 'unknown/other'],
+    // ヒト幹細胞の培養液は植物・発酵由来ではない。見本の AI 評価（gallery-fixtures）はルールに無い名前を使う
+    ['ヒト幹細胞順化培養液', 'unknown/other'],
+    ['セテアリルグルコシド', 'unknown/other'],
+  ];
+  for (const [name, want] of expected) assert.strictEqual(rate(name), want, name);
+  // 成分DBにもある名前（ヒアルロン酸）は、ルールでも同じ評価（名前の一部の照合に頼らない）
+  const { generateIngredientExplanation } = await import('../src/lib/analyzer/ingredient-rules');
+  assert.strictEqual(generateIngredientExplanation('ヒアルロン酸').category, 'moisturizer');
+  // ラウレス硫酸Na は硫酸系のまま。ヒアルロン酸を含む別の名前（成分DBの名前の一部での照合）は変えない
+  assert.strictEqual(rate('ラウレス硫酸Na'), 'moderate_irritant/sulfate');
+  assert.strictEqual(rate('アセチルヒアルロン酸Na'), 'safe/moisturizer');
 });

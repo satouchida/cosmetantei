@@ -60,6 +60,8 @@ const PLAIN_WATERS = [
   'water',
   'aqua',
   'eau',
+  // 水の INCI 名（Aqua）のカタカナ
+  'アクア',
 ];
 
 /** 水そのものの名前だけでできているか（「水（精製水）」「Water/Aqua/Eau」も含む） */
@@ -97,6 +99,8 @@ const NMF_NAMES = [
   'ヒスチジンhcl',
   'ヒスチジンhci',
   'アミノ酸',
+  'ヒドロキシプロリン',
+  'グリシルグリシン',
   'pcana',
   '乳酸na',
   'betaine',
@@ -131,6 +135,22 @@ const MINERAL_NAMES = new Set([
   '硫酸マグネシウム',
   '炭酸水素na',
   '炭酸水素ナトリウム',
+  'ケイ酸na',
+  '塩化ca',
+  '塩化カルシウム',
+  '塩化k',
+  '塩化カリウム',
+  '塩化mg',
+  '塩化マグネシウム',
+  '硫酸ba',
+  '炭酸ca',
+  '炭酸カルシウム',
+  '酸化スズ',
+  'アルミナ',
+  '合成フルオロフロゴパイト',
+  'オキシ塩化ビスマス',
+  'ホウケイ酸cana',
+  'ホウケイ酸caal',
   'silica',
   'mica',
   'talc',
@@ -138,15 +158,15 @@ const MINERAL_NAMES = new Set([
 
 /** 高級アルコール（セタノール等。エタノールのような乾燥させるアルコールではない） */
 const FATTY_ALCOHOL =
-  /^(セタノール|セチルアルコール|ステアリルアルコール|セテアリルアルコール|ベヘニルアルコール|バチルアルコール|イソステアリルアルコール|オレイルアルコール|c\d+アルコール|cetylalcohol|stearylalcohol|cetearylalcohol|behenylalcohol)$/;
+  /^(2?オクチルドデカノール|セタノール|セチルアルコール|ステアリルアルコール|セテアリルアルコール|ベヘニルアルコール|バチルアルコール|イソステアリルアルコール|オレイルアルコール|c\d+アルコール|cetylalcohol|stearylalcohol|cetearylalcohol|behenylalcohol)$/;
 
 /** 油性のエステル（エモリエント）。グリセリル・ソルビタン等のエステルは別のルール。酸そのもの（エチルヘキサン酸 等）は除く */
 const EMOLLIENT_ESTER =
-  /^2?エチルヘキサン酸(?=.)|^イソノナン酸(?=.)|^セバシン酸ジ|^コハク酸ジ|^リンゴ酸ジ|^炭酸ジ|^テトラエチルヘキサン酸(?=.)|^ジカプリン酸|^ジカプリル酸|^ジエチルヘキサン酸|^ネオペンタン酸(?=.)|^安息香酸アルキル|ジリノール酸|^カプリル酸カプリン酸/;
+  /^2?エチルヘキサン酸(?=.)|^イソノナン酸(?=.)|^セバシン酸ジ|^コハク酸ジ|^リンゴ酸ジ|^炭酸ジ|^テトラエチルヘキサン酸(?=.)|^ジカプリン酸|^ジカプリル酸|^ジエチルヘキサン酸|^ネオペンタン酸(?=.)|^安息香酸アルキル|ジリノール酸|^カプリル酸カプリン酸|^エルカ酸オクチルドデシル$|^ジカプリリルエーテル$|^トリベヘニン$|^トリオクタン酸トリメチロールプロパン$/;
 
 /** 植物の種や実の油脂（精油ではないもの） */
 const CARRIER_OIL =
-  /^(水添)?(シア脂|シアバター|オリーブ果実油|オリーブ油|オリブ油|アルガニアスピノサ核油|アルガンオイル|ヤシ油|パーム油|パーム核油|コメヌカ油|コメ胚芽油|カニナバラ果実油|ローズヒップ油|ヒマワリ種子油|アーモンド油|スイートアーモンド油|アボカド油|コーン油|トウモロコシ油|ツバキ種子油|ツバキ油|ブドウ種子油|カカオ脂|マンゴー種子脂|ダイズ油|メドウフォーム油|ヒマシ油|ゴマ油|サフラワー油|ナタネ油|アンズ核油|モモ核油|ククイナッツ油)$/;
+  /^(水添)?(シア脂|シアバター|オリーブ果実油|オリーブ油|オリブ油|アルガニアスピノサ核油|アルガンオイル|ヤシ油|パーム油|パーム核油|コメヌカ油|コメ胚芽油|カニナバラ果実油|ローズヒップ油|ヒマワリ種子油|アーモンド油|スイートアーモンド油|アボカド油|コーン油|トウモロコシ油|ツバキ種子油|ツバキ油|ブドウ種子油|カカオ脂|マンゴー種子脂|ダイズ油|メドウフォーム油|ヒマシ油|ゴマ油|サフラワー油|ナタネ油|アンズ核油|モモ核油|ククイナッツ油|月見草油|ツキミソウ種子油|ルリジサ種子油|マカダミア種子油|マカデミア種子油|トウモロコシ胚芽油|ゴマ種子油|アマニ油|プルケネチアボルビリス種子油|スクレロカリアビレア種子油)$/;
 
 /**
  * 精油（葉・花・果皮などから取った香りの油）。成分DBの精油（ラベンダー・ティーツリー・柑橘の果皮油）が先。
@@ -161,7 +181,7 @@ const ESSENTIAL_OIL = new RegExp(
       'ニオイテンジクアオイ', 'ローズマリー', 'レモングラス', 'シトロネラ', 'パルマローザ', 'イランイラン', 'ネロリ',
       'プチグレン', 'ラバンジン', 'クラリセージ', 'セージ', 'タイム', 'マジョラム', 'ローズウッド', 'ビャクダン',
       'サンダルウッド', 'パチュリ', 'ベチバー', 'ニアウリ', 'カユプテ', 'ジュニパー', 'ヒノキ', 'ヒバ', 'ゲットウ',
-      'チョウジ', 'クローブ', 'ケイヒ', 'シナモン', 'ウイキョウ', 'カミツレ', 'ミルラ', 'ニュウコウ', 'フランキンセンス',
+      'チョウジ', 'クローブ', 'ケイヒ', 'シナモン', 'ウイキョウ', 'カミツレ', 'ミルラ', 'ニュウコウ', 'ニュウコウジュ', 'フランキンセンス', 'オニサルビア',
     ].join('|') +
     ')油$|精油|エッセンシャルオイル',
 );
@@ -186,15 +206,25 @@ const SUGAR_NAMES = new Set([
   'αグルカンオリゴサッカリド',
   'コーンスターチ',
   'ヒドロキシプロピルシクロデキストリン',
+  'グルコース',
+  'ブドウ糖',
+  '乳糖',
+  'イヌリン',
+  'フルクトオリゴ糖',
+  'ソルビット液',
+  'グルコシルトレハロース',
+  '加水分解デンプン',
+  // 多糖類（ヒアルロン酸Na などは成分DB。名前の一部での照合にならないよう、ここで完全一致だけ）
+  'ヒアルロン酸',
 ]);
 const SUGAR_PATTERN = /^グリコシルトレハロース|多糖体$|^(ナットウ|ビオサッカリド)ガム\d*$/;
 
 /** タンパク質由来の保湿成分（加水分解コムギは成分DB） */
-const PROTEIN_MOISTURIZER = /^(水溶性|加水分解|可溶性|サクシノイルアテロ|アテロ)?(コラーゲン|エラスチン|シルク|プロテオグリカン)$/;
+const PROTEIN_MOISTURIZER = /^(水溶性|加水分解|可溶性|サクシノイルアテロ|アテロ)?(コラーゲン|エラスチン|シルク|プロテオグリカン|コンキオリン|ダイズタンパク)$|^スキムミルク$/;
 
 /** 肌の脂質に近い成分（ステロール・リン脂質・スフィンゴ脂質） */
 const SKIN_LIPID =
-  /^コレステロール|^(フィト|ダイズ)ステロール|フィトスフィンゴシン$|^スフィンゴ脂質$|^(水添|リゾ)?レシチン$|^(水添)?(大豆)?リン脂質$/;
+  /^コレステロール|^(フィト|ダイズ)ステロール|フィトスフィンゴシン$|^スフィンゴ脂質$|^(水添)?(リゾ)?レシチン$|^水酸化レシチン$|スフィンゴ糖脂質$|^(水添)?(大豆)?リン脂質$/;
 
 /** 防腐剤・防腐を助ける成分（配合上限は化粧品基準が成分のカードに出す） */
 const PRESERVATIVE_NAMES = new Set([
@@ -324,7 +354,11 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
   }
 
   // 7. 乳化剤（PEG・ポリソルベートなど、エチレンオキシドを付加した非イオン界面活性剤）
-  if (/^peg(ppg)?\d|ポリソルベート|polysorbate|^poe|ポリオキシエチレン|グルセス|グリセレス/.test(norm)) {
+  if (
+    /^peg(ppg)?\d|ポリソルベート|polysorbate|^poe|ポリオキシエチレン|グルセス|グリセレス/.test(norm) ||
+    // 「〜レス-n」「〜テス-n」（ステアレス-2、セテス-15、PPG-30ブテス-30、トリラウレス-4リン酸 等）。ラウレス硫酸Na は先の硫酸系
+    /^(ppg\d+)?(ジ|トリ)?(ラウレス|ステアレス|セテス|セテアレス|オレス|ベヘネス|トリデセス|イソステアレス|ブテス|デシルテトラデセス)\d/.test(norm)
+  ) {
     return {
       ...base,
       nameEn: 'Nonionic Emulsifier (PEG / Polysorbate)',
@@ -348,6 +382,31 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
       riskLevel: 'safe',
       reasonJa: '脂肪酸とグリセリン・糖などを結合させた成分で、乳化剤や油性のエモリエント成分として使われます。',
       sensitiveSkinAdviceJa: '肌の脂質に近い成分から作られており、通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+
+  // 8b. 安定型のビタミンC誘導体（アスコルビン酸そのものは成分DB）。脂肪酸（パルミチン酸アスコルビル）・シリコーン（〜シラノールペクチン）・
+  //     トコフェリルのルールより先に見る
+  if (/アスコルビル|エチルアスコルビン酸/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Vitamin C Derivative',
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: '肌の中でビタミンCとして働くように安定させた成分（ビタミンC誘導体）で、くすみや皮脂のケア・酸化を防ぐ目的で使われます。',
+      sensitiveSkinAdviceJa: 'ビタミンCそのものより刺激は少ないですが、濃度の高い製品では、肌荒れ中にピリピリすることがあります。',
+    };
+  }
+
+  // 9a. 石けん（脂肪酸のカリウム・ナトリウム塩）
+  if (/^(カリ)?石ケン素地$|^(カリ)?石けん素地$|^(ヤシ|パーム)(油)?脂肪酸(k|na)$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Soap (Fatty Acid Salt)',
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: '脂肪酸とアルカリから作られる石けんの成分で、汚れや皮脂を落とします。',
+      sensitiveSkinAdviceJa: 'アルカリ性で洗浄力がやや強く、乾燥肌や敏感肌ではつっぱり感の原因になることがあります。',
     };
   }
 
@@ -410,10 +469,10 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
       sensitiveSkinAdviceJa: '濃度や使う頻度によっては、赤み・ヒリつき・乾燥の原因になります。肌荒れ中は使用を控え、使うときは紫外線対策をしてください。',
     };
   }
-  if (norm === '乳酸' || norm === 'lacticacid') {
+  if (norm === '乳酸' || norm === 'lacticacid' || norm === 'リンゴ酸' || norm === 'malicacid') {
     return {
       ...base,
-      nameEn: 'Lactic Acid',
+      nameEn: norm === '乳酸' || norm === 'lacticacid' ? 'Lactic Acid' : 'Malic Acid',
       category: 'other',
       riskLevel: 'low_caution',
       reasonJa: 'pHを整えるために少量配合されることが多い成分です。量が多い製品では、角質をやわらげる酸（AHA）として働きます。',
@@ -479,7 +538,8 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
     norm.includes('ミリストイル') ||
     // ステアロイル〜は洗浄成分のものだけ（ステアロイルフィトスフィンゴシンはセラミド、ステアロイル乳酸Naは乳化剤）
     /ステアロイル(メチル)?タウリン|ステアロイルグルタミン酸/.test(norm) ||
-    (norm.includes('ベタイン') && norm !== 'ベタイン')
+    (norm.includes('ベタイン') && norm !== 'ベタイン') ||
+    /^ラウリルヒドロキシスルタイン$|^ラウラミノプロピオン酸na$/.test(norm)
   ) {
     return {
       ...base,
@@ -488,6 +548,18 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
       riskLevel: 'safe',
       reasonJa: '皮脂を取りすぎにくい、アミノ酸系・両性の比較的穏やかな洗浄成分（界面活性剤）です。キメ細やかな泡立ちを補助します。',
       sensitiveSkinAdviceJa: '硫酸系の洗浄成分よりバリア機能を壊しにくく、乾燥肌や敏感肌の洗顔料・シャンプーに多く使われます。',
+    };
+  }
+
+  // 15b. アルキルグルコシド（糖から作る非イオンの洗浄成分）
+  if (/(デシル|ラウリル|ココ|カプリリル|カプリル|アルキル)グルコシド$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Alkyl Glucoside (Nonionic Surfactant)',
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: '糖と植物由来のアルコールから作られる、穏やかな洗浄成分（非イオン界面活性剤）です。',
+      sensitiveSkinAdviceJa: '刺激は少ない洗浄成分ですが、まれに接触アレルギーの報告があります（デシルグルコシド等）。',
     };
   }
 
@@ -511,6 +583,10 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
     norm.includes('スクワラン') ||
     norm.includes('ホホバ') ||
     norm.includes('マカデミア') ||
+    norm.includes('マカダミア') ||
+    norm.includes('ジメチコノール') ||
+    /^(馬油|エミュー油|モルティエレラ油)$/.test(norm) ||
+    /^c\d+アルカン$/.test(norm) ||
     norm.includes('ミネラルオイル') ||
     norm.includes('ワセリン') ||
     norm.includes('トリエチルヘキサノイン') ||
@@ -528,7 +604,7 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
     norm.includes('マイクロクリスタリンワックス') ||
     norm.includes('合成ワックス') ||
     norm.includes('ポリエチレンワックス') ||
-    /^水添ポリ(イソブテン|デセン|ブテン|オレフィン)|^イソ(ヘキサデカン|ドデカン)$|オレフィンオリゴマー$|^オレフィンc\d+$/.test(norm) ||
+    /^水添ポリ(c\d+)?(イソブテン|デセン|ブテン|オレフィン)|^イソ(ヘキサデカン|ドデカン)$|オレフィンオリゴマー$|^オレフィンc\d+$/.test(norm) ||
     /^(サラシ)?ミツロウ$|^(キャンデリラ|カルナウバ)ロウ$/.test(norm)
   ) {
     return {
@@ -552,7 +628,8 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
     norm.includes('共重合体') ||
     norm.includes('ポリビニルアルコール') ||
     norm.includes('ポリクオタニウム') ||
-    norm === 'pvp'
+    norm === 'pvp' ||
+    /^(ポリアクリル酸(na)?|ポリグルタミン酸(na)?|ポリエチレン|ナイロン\d+|ポリ酢酸ビニル|ポリイソプレン|カラギーナン|タマリンドガム|カンテン|プルラン|ヒドロキシプロピルキトサン)$/.test(norm)
   ) {
     return {
       ...base,
@@ -598,6 +675,13 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
     norm === 'トロメタミン' ||
     norm === 'ampd' ||
     norm === 'コハク酸' ||
+    norm === 'リンゴ酸na' ||
+    // アミノメチルプロパノール（pH 調整剤）
+    norm === 'amp' ||
+    norm.includes('トコフェリル') ||
+    norm === 'トコトリエノール' ||
+    norm === 'ユビキノン' ||
+    norm === 'フェルラ酸' ||
     /^(メタ)?リン酸(水素)?\d?(na|k|ナトリウム|カリウム)$/.test(norm)
   ) {
     return {
@@ -616,9 +700,13 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
       ...base,
       nameEn: 'Mineral Powder / Salt',
       category: 'other',
-      riskLevel: 'safe',
+      // オキシ塩化ビスマス（パール感の粉体）は、敏感な肌でかゆみの報告が多い
+      riskLevel: norm === 'オキシ塩化ビスマス' ? 'low_caution' : 'safe',
       reasonJa: '使用感の調整・皮脂の吸着・色づけ・とろみの調整などに使われる、鉱物由来の粉体や塩です。',
-      sensitiveSkinAdviceJa: '肌に吸収されにくく、通常の配合量では刺激になりにくい成分です。',
+      sensitiveSkinAdviceJa:
+        norm === 'オキシ塩化ビスマス'
+          ? '肌に吸収されにくい粉体ですが、敏感な肌ではかゆみを感じることがあります。'
+          : '肌に吸収されにくく、通常の配合量では刺激になりにくい成分です。',
     };
   }
 
@@ -669,6 +757,18 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
       riskLevel: 'safe',
       reasonJa: '水分を抱え込んで肌のうるおいを保つ、糖や多糖類の保湿成分です。',
       sensitiveSkinAdviceJa: '刺激になりにくい保湿成分です。',
+    };
+  }
+
+  // 20f2. 蜂蜜（花粉や蜂の産物に由来する成分を含む）
+  if (norm === 'ハチミツ' || norm === 'トウミツ') {
+    return {
+      ...base,
+      nameEn: 'Honey',
+      category: 'moisturizer',
+      riskLevel: 'low_caution',
+      reasonJa: '保湿のために配合される蜂蜜です。',
+      sensitiveSkinAdviceJa: '花粉や蜂の産物に由来する成分を含むため、蜂蜜・花粉・プロポリスにアレルギーがある方は避けてください。',
     };
   }
 
@@ -724,6 +824,12 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
   if (
     norm.includes('エキス') ||
     norm.includes('発酵') ||
+    // 酵母・乳酸菌の培養液（ヒト幹細胞の培養液などは植物・発酵由来ではないので含めない）
+    /(サッカロミセス|酵母|乳酸桿菌|ラクトバチルス|ビフィズス菌).*培養/.test(norm) ||
+    // 柑橘・トウガラシの果汁は除く（酸性で、柑橘には日光で炎症を起こす成分（フロクマリン）がある。成分DBの項目が要る）
+    (/(果汁|液汁|葉汁|樹液)\d?$/.test(norm) &&
+      !/レモン|ライム|ユズ|オレンジ|グレープフルーツ|ベルガモット|マンダリン|ミカン|カボス|スダチ|シークワーサー|トウガラシ/.test(norm)) ||
+    norm.includes('タンニン') ||
     norm.includes('extract') ||
     norm.includes('filtrate')
   ) {

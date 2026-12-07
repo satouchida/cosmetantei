@@ -46,14 +46,14 @@ export const noIngredientsLotion: Product = {
   amazonSearchUrl: AMAZON,
 };
 
-/** 成分DBに無い2成分（セテアレス-20・パントラクトン）を AI が評価した製品（aiRatings と合わせて使う） */
+/** 成分DBとルールに無い2成分（セテアリルグルコシド・パントラクトン）を AI が評価した製品（aiRatings と合わせて使う） */
 export const aiRatedLotion: Product = {
   id: 'gallery_ai_rated',
   name: 'モイスチャライジングローション',
   brand: 'テストブランド',
   country: 'US',
   category: 'toner',
-  ingredients: ['水', 'グリセリン', 'パンテノール', 'ナイアシンアミド', 'セテアレス-20', 'パントラクトン', '安息香酸Na', 'ベンジルアルコール'],
+  ingredients: ['水', 'グリセリン', 'パンテノール', 'ナイアシンアミド', 'セテアリルグルコシド', 'パントラクトン', '安息香酸Na', 'ベンジルアルコール'],
   ingredientSource: 'web_page',
   sourceUrl: 'https://example.com/products/moisturizing-lotion',
   amazonSearchUrl: AMAZON,
@@ -73,7 +73,7 @@ const aiRating = (nameJa: string, nameEn: string, riskLevel: KnownIngredient['ri
 
 /** 正規化した成分名 → AI の評価（analyzeProduct の2つ目の引数） */
 export const aiRatings = new Map<string, KnownIngredient>([
-  [normalizeIngredientName('セテアレス-20'), aiRating('セテアレス-20', 'ceteareth-20', 'low_caution')],
+  [normalizeIngredientName('セテアリルグルコシド'), aiRating('セテアリルグルコシド', 'cetearyl glucoside', 'low_caution')],
   [normalizeIngredientName('パントラクトン'), aiRating('パントラクトン', 'pantolactone', 'safe')],
 ]);
 
