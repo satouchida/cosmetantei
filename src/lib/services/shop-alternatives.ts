@@ -45,13 +45,16 @@ interface ShopGenre {
 }
 
 /**
- * お店で探す語とジャンル。formGenre：その形の製品だけを入れた楽天のジャンル（説明に全成分のある出品が多い）。
- * その形の製品はこのジャンルで探し、形の分からない製品は genre で探して、足りなければこのジャンルでも探す
+ * お店で探す語とジャンル。
+ * - formGenres：形ごとの、その形の製品だけを入れた楽天のジャンル（説明に全成分のある出品が多い）。形の分かる製品は、
+ *   その形のジャンルがあればそこだけで探す（Yahoo! は genre のまま）
+ * - fillForm：形の分からない製品を genre で探して足りなかったとき、楽天で足す形のジャンル
  */
 interface ShopSearch {
   label: string;
   genre?: ShopGenre;
-  formGenre?: { form: ProductForm; rakuten: number };
+  formGenres?: Partial<Record<ProductForm, number>>;
+  fillForm?: ProductForm;
 }
 
 /**
@@ -72,6 +75,17 @@ const GENRES: Record<AlternativeCategory, Required<ShopGenre>> = {
 };
 
 /**
+ * 種類のジャンルで探す洗顔料（下位の種類が無い・洗顔料）の、楽天の形のジャンル（「洗顔料」216301 の下。泡は種類のジャンルの
+ * 「洗顔フォーム」のまま）。2026-12-07 の再現で、ジェルの洗顔料は洗顔フォームのジャンルで 0件 → ジェルのジャンルで 3件、
+ * パウダーは洗顔フォームのジャンルに3件しか無かった（docs/plans/shop-genre-mapping.md）。
+ * クレンジングの形（オイル・バーム等）とファンデーションの形は、形のジャンルにしても増えなかったので使わない（検索語の形の語で、
+ * 広いジャンルでもその形が返る。スティックファンデーションは減った）
+ */
+const CATEGORY_FORM_GENRES: Partial<Record<AlternativeCategory, Partial<Record<ProductForm, number>>>> = {
+  cleanser: { gel: 405165, powder: 405183 },
+};
+
+/**
  * 下位の種類ごとの検索語とジャンル（docs/plans/alternative-search-improvements.md「Path 1」）。
  * ジャンルは、お店の分類に同じ名前のジャンルがあるものだけ（2026-12-07 にお店の分類で確かめた。docs/plans/shop-genre-mapping.md）。
  * そのお店に無ければ、そのお店はジャンルで絞らず、名前の語で確かめる（ID を推測しない）：保湿ジェル（Yahoo! に無い）。
@@ -87,7 +101,7 @@ const SUB_KIND_SEARCH: Partial<Record<AlternativeCategory, Partial<Record<SubKin
     // Yahoo! の 48902 は「クレンジング」。
     // ただ 210450 の出品は、説明に全成分の無いものが多い（2026-12-07 の再現：30件中 読めたのは2件で、出せたのは0件。
     // 405100 では3件確かめて3件出せた）。ジェルの製品は 405100 で、それ以外は 210450 で探し、足りなければ 405100 でも探す
-    makeup_remover: { label: 'クレンジング', genre: { rakuten: 210450, yahoo: 48902 }, formGenre: { form: 'gel', rakuten: 405100 } },
+    makeup_remover: { label: 'クレンジング', genre: { rakuten: 210450, yahoo: 48902 }, formGenres: { gel: 405100 }, fillForm: 'gel' },
     // 楽天「石けん・ボディソープ」、Yahoo!「ボディソープ」（どちらもボディケアの下）
     body_wash: { label: 'ボディソープ', genre: { rakuten: 100962, yahoo: 46393 } },
   },
@@ -136,7 +150,7 @@ export function shopSearchLabel(category: AlternativeCategory, subKind: SubKind 
 /** お店で探す語とジャンル。下位の種類の決まった検索語があればそれ、無ければ種類の名前とジャンル */
 function shopSearchFor(category: AlternativeCategory, subKind: SubKind | undefined): ShopSearch {
   const bySubKind = subKind && SUB_KIND_SEARCH[category]?.[subKind];
-  return bySubKind ?? { label: CATEGORY_LABELS_JA[category], genre: GENRES[category] };
+  return bySubKind ?? { label: CATEGORY_LABELS_JA[category], genre: GENRES[category], formGenres: CATEGORY_FORM_GENRES[category] };
 }
 
 /** 出品者が商品名に形を書く種類（docs/plans/alternative-search-improvements.md「Path 2」） */
@@ -300,7 +314,7 @@ export interface ShopSearchCounts {
    * rakutenShown = linked + why の合計（docs/plans/shop-dedupe-and-yahoo-link-log.md「Step 2」）
    */
   yahooLink: { rakutenShown: number; linked: number; why: Record<YahooLinkMiss, number> };
-  /** 形のジャンル（formGenre）の楽天でも探して足した回数（0 か 1）。fetched などの数は、2回の検索の和 */
+  /** 形の分からない製品で、足す形のジャンル（fillForm）の楽天でも探した回数（0 か 1）。fetched などの数は、2回の検索の和 */
   formGenreSearches: number;
 }
 
@@ -747,32 +761,32 @@ function addCounts<T>(a: T, b: T): T {
 }
 
 /**
- * お店の代わりの商品を探す。下位の種類に形のジャンル（formGenre）があれば：
- * - その形の製品は、形のジャンルだけで探す
- * - 形の分からない製品は、ふつうのジャンルで探し、limit 件に足りなければ形のジャンルの楽天でも探して足す（楽天を1回多く呼び、
- *   約1秒待つ。足りたときは呼ばない）。別の形と分かっている製品（バーム・オイル）は、その形の候補を出したいので足さない
+ * お店の代わりの商品を探す。形のジャンル（formGenres）があれば：
+ * - 形の分かる製品は、その形のジャンルがあれば、楽天はそこだけで探す
+ * - 形の分からない製品は、ふつうのジャンルで探し、limit 件に足りなければ fillForm の形のジャンルの楽天でも探して足す（楽天を
+ *   1回多く呼び、約1秒待つ。足りたときは呼ばない）。形の分かっている製品は、その形の候補を出したいので足さない
  */
 export async function findShopAlternatives(input: ShopAlternativeInput): Promise<ShopAlternativeResult> {
   if (!isRakutenApiConfigured() && !isYahooApiConfigured()) return { status: 'unavailable', products: [], credits: [], counts: emptyCounts() };
   const search = input.category ? shopSearchFor(input.category, input.subKind) : undefined;
-  const formGenre = search?.formGenre;
   const form = input.profile?.form;
-  const inFormGenre = !!formGenre && form === formGenre.form;
+  const formGenre = form ? search?.formGenres?.[form] : undefined;
+  const fillGenre = search?.fillForm ? search.formGenres?.[search.fillForm] : undefined;
   const { yahooItems, rakutenFailed, ...first } = await searchShops(input, {
-    rakuten: inFormGenre ? formGenre.rakuten : search?.genre?.rakuten,
+    rakuten: formGenre ?? search?.genre?.rakuten,
     yahoo: search?.genre?.yahoo,
   });
   // 足りたかは、注意を書く成分（香料・精油・アルコール）の無い商品の数で見る（呼び出し側の「足りた」と同じ）
   const clean = first.products.filter((p) => !p.cautionIngredients?.length).length;
   const short = first.status === 'ok' && clean < input.limit;
-  if (!formGenre || form || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
+  if (!fillGenre || form || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
   await wait(input.shopCallIntervalMs ?? API_INTERVAL_MS);
   // Yahoo! は探し直さず、1回目の商品を楽天の出品の Yahoo! のリンクにだけ使う。1回目に出す商品と同じ出品・同じ製品は、
   // 重複として外す（shown）。名前の系列では除かない（「ファンケル クレンジングジェル」はブランド名だけの系列になり、
   // 同じブランドのジェルを全部外してしまう）
   const second = await searchShops(
     { ...input, limit: input.limit - clean, allowPaidLookups: false },
-    { rakuten: formGenre.rakuten, yahooItems, shown: first.products }
+    { rakuten: fillGenre, yahooItems, shown: first.products }
   );
   const counts = addCounts(first.counts, second.counts);
   counts.formGenreSearches = 1;

@@ -10397,12 +10397,12 @@ test('164. Alternatives log line: one [alternatives] line per search, counts and
   }
 });
 
-test('165. Alternatives evaluation script: 24 fixed cases and 6 sub-kind cases with paid lookups off, a table of counts only; without keys it calls nothing (alternative-search-improvements.md Path 0b)', async () => {
+test('165. Alternatives evaluation script: 24 fixed cases and 17 sub-kind cases with paid lookups off, a table of counts only; without keys it calls nothing (alternative-search-improvements.md Path 0b)', async () => {
   // .mts は tsc の対象外なので、パスを変数にして読み込む（main は実行したときだけ動く）
   const scriptPath = '../scripts/eval-alternatives.mts';
   const { evaluate, formatTable } = await import(scriptPath);
   const { resetSpendCap } = await import('../src/lib/server/spend-cap');
-  // 間隔 0 で 30 件を続けて調べ、Yahoo! の JAN コードで楽天も呼ぶので、楽天の1分の上限（50回）を超える。テストでは上げる
+  // 間隔 0 で 41 件を続けて調べ、Yahoo! の JAN コードで楽天も呼ぶので、楽天の1分の上限（50回）を超える。テストでは上げる
   const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID', 'SPEND_PER_MINUTE_RAKUTEN_API'];
   const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
   const originalFetch = globalThis.fetch;
@@ -10434,12 +10434,16 @@ test('165. Alternatives evaluation script: 24 fixed cases and 6 sub-kind cases w
     process.env.SPEND_PER_MINUTE_RAKUTEN_API = '1000';
     resetSpendCap();
     const rows = await evaluate({ intervalMs: 0 });
-    assert.strictEqual(rows.length, 24 + 6);
-    // 下位の種類の 6 件は、その検索語で探す（Path 1）
-    assert.deepStrictEqual(rows.slice(24).map((r: { kind: string; subKind: string }) => `${r.kind}/${r.subKind}`), ['cleanser/makeup_remover', 'cream/milk', 'cream/hand', 'sunscreen/body', 'lip/lip_care', 'mask/sheet']);
+    assert.strictEqual(rows.length, 24 + 17);
+    // 下位の種類の 17 件は、その検索語で探す（Path 1。後ろの 11 件は、お店の分類のジャンルにした下位の種類）
+    assert.deepStrictEqual(rows.slice(24).map((r: { kind: string; subKind: string }) => `${r.kind}/${r.subKind}`), [
+      'cleanser/makeup_remover', 'cream/milk', 'cream/hand', 'sunscreen/body', 'lip/lip_care', 'mask/sheet',
+      'cream/body', 'cream/eye', 'cream/all_in_one', 'cream/gel', 'cleanser/body_wash', 'lip/lip_color',
+      'toner/body_lotion', 'toner/hand', 'foundation/cushion', 'foundation/powder', 'foundation/bb_cc',
+    ]);
     assert.deepStrictEqual([...new Set(rows.map((r: { kind: string }) => r.kind))], ['cleanser', 'toner', 'serum', 'cream', 'sunscreen', 'mask', 'lip', 'foundation']);
     // 検索語は本番と同じ決まった語（フェノキシエタノールには語が無い）
-    const toner = rows.filter((r: { kind: string }) => r.kind === 'toner');
+    const toner = rows.filter((r: { kind: string; subKind: string }) => r.kind === 'toner' && !r.subKind);
     assert.deepStrictEqual(toner.map((r: { avoid: string; terms: string[] }) => [r.avoid, r.terms]), [['香料', ['無香料']], ['エタノール', ['アルコールフリー']], ['フェノキシエタノール', []]]);
     const rakutenRequests = requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp');
     // Yahoo! の JAN コードで楽天を探す回（有料の調べもの無しでも動く）は、種類の検索と分けて見る
@@ -10450,7 +10454,11 @@ test('165. Alternatives evaluation script: 24 fixed cases and 6 sub-kind cases w
     const keywords = rakutenRequests.filter((u) => !janRequests.includes(u)).map((u) => u.searchParams.get('keyword'));
     assert.deepStrictEqual(keywords.slice(3, 6), ['化粧水 無香料', '化粧水 アルコールフリー', '化粧水']);
     // メイク落としは、足りなければクレンジングジェルのジャンルでも同じ語で探す（テスト 289）
-    assert.deepStrictEqual(keywords.slice(24), ['クレンジング 無香料', 'クレンジング 無香料', '乳液 無香料', 'ハンドクリーム 無香料', '日焼け止め ボディ 無香料', 'リップクリーム 無香料', 'シートマスク 無香料']);
+    assert.deepStrictEqual(keywords.slice(24), [
+      'クレンジング 無香料', 'クレンジング 無香料', '乳液 無香料', 'ハンドクリーム 無香料', '日焼け止め ボディ 無香料', 'リップクリーム 無香料', 'シートマスク 無香料',
+      'ボディクリーム 無香料', 'アイクリーム 無香料', 'オールインワンジェル 無香料', '保湿ジェル 無香料', 'ボディソープ 無香料', '口紅 無香料',
+      'ボディローション 無香料', 'ハンドローション 無香料', 'クッションファンデーション 無香料', 'パウダーファンデーション 無香料', 'BBクリーム 無香料',
+    ]);
     // 有料の調べもの（JAN コード）はしない。呼ぶのはお店の検索だけ
     assert.deepStrictEqual([...new Set(requests.map((u) => u.hostname))].sort(), ['openapi.rakuten.co.jp', 'shopping.yahooapis.jp']);
     const tonerFragrance = toner[0];
@@ -10465,7 +10473,7 @@ test('165. Alternatives evaluation script: 24 fixed cases and 6 sub-kind cases w
     // janSameJan と janFound の間に、同じ JAN コードの出品を使わなかった理由（テスト 175。janNameLoose はテスト 176 で外した）
     assert.strictEqual(tableLines[0], '| kind | subKind | avoid | terms | status | rakuten | yahoo | otherKind | notSingle | oldFormula | excluded | noList | noListRakuten | noListYahoo | suspect | irritant | standard | unrated | duplicate | checked | notChecked | notShown | janTried | janSameJan | janSet | janName | janVariant | janNoCaption | janNoList | janFound | paid | shown |');
     assert.strictEqual(tableLines[5], '| toner | - | 香料 | 無香料 | ok | 2 | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |');
-    assert.strictEqual(tableLines.length, 2 + 30 + 1);
+    assert.strictEqual(tableLines.length, 2 + 41 + 1);
     assert.match(tableLines.at(-1)!, /^\| all \|/);
     // 数と決まった語だけ（商品名・ブランド・コード・URL・キーは出さない）
     for (const text of [itemName, 'エバルテスト', 'ev:1', 'yev_1', '4900000001651', 'https://', 'test-rakuten', 'test-yahoo']) {
@@ -17695,6 +17703,67 @@ test('289. Makeup remover: a gel searches 楽天 クレンジングジェル (40
     rakutenFails = true;
     const failed = await search();
     assert.deepStrictEqual(failed.rakutenGenres, ['210450']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetSpendCap();
+  }
+});
+
+test('290. Face wash: a gel searches 楽天 洗顔ジェル (405165) and a powder 洗顔パウダー (405183) instead of 洗顔フォーム (405130); a foam or an unknown form stays in 405130 with no second search; Yahoo! keeps 洗顔 (48903); makeup-remover forms other than gel stay in クレンジング (210450) (replay 2026-12-07: gel face wash 0 → 3 shown; docs/plans/shop-genre-mapping.md)', async () => {
+  const { findShopAlternatives } = await import('../src/lib/services/shop-alternatives');
+  const { resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const requests: URL[] = [];
+  const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID'];
+  const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
+  const originalFetch = globalThis.fetch;
+  // どのジャンルも空：足りなくても、洗顔料は形のジャンルで足さない（fillForm が無い）
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  try {
+    process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+    process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+    process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+    delete process.env.RAKUTEN_AFFILIATE_ID;
+    resetSpendCap();
+    const search = async (subKind: 'face_wash' | 'makeup_remover' | undefined, form?: 'gel' | 'powder' | 'foam' | 'oil' | 'balm') => {
+      requests.length = 0;
+      const result = await findShopAlternatives({
+        category: 'cleanser',
+        ...(subKind && { subKind }),
+        ...(form && { profile: { form } }),
+        avoid: [{ nameJa: '香料' }],
+        terms: ['無香料'],
+        exclude: [],
+        limit: 3,
+        shopCallIntervalMs: 0,
+      });
+      const sent = (host: string, key: string) => requests.filter((u) => u.hostname === host).map((u) => u.searchParams.get(key));
+      return [sent('openapi.rakuten.co.jp', 'genreId'), sent('shopping.yahooapis.jp', 'genre_category_id'), result.counts.formGenreSearches];
+    };
+    const cases: [Parameters<typeof search>[0], Parameters<typeof search>[1], unknown[]][] = [
+      ['face_wash', 'gel', [['405165'], ['48903'], 0]],
+      ['face_wash', 'powder', [['405183'], ['48903'], 0]],
+      ['face_wash', 'foam', [['405130'], ['48903'], 0]],
+      ['face_wash', undefined, [['405130'], ['48903'], 0]],
+      // 下位の種類の分からない洗顔料も、種類のジャンルと同じ形のジャンル
+      [undefined, 'gel', [['405165'], ['48903'], 0]],
+      // クレンジングの形のジャンルはジェルだけ（オイル・バームは形のジャンルにしても増えなかった）
+      ['makeup_remover', 'oil', [['210450'], ['48902'], 0]],
+      ['makeup_remover', 'balm', [['210450'], ['48902'], 0]],
+      ['makeup_remover', 'gel', [['405100'], ['48902'], 0]],
+    ];
+    for (const [subKind, form, expected] of cases) {
+      assert.deepStrictEqual(await search(subKind, form), expected, `${subKind} ${form}`);
+    }
   } finally {
     globalThis.fetch = originalFetch;
     for (const [k, v] of Object.entries(savedEnv)) {
