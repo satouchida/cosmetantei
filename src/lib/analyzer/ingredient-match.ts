@@ -107,6 +107,8 @@ function aliasIsPartOf(item: KnownIngredient, normAlias: string, norm: string): 
 
   // デオキシアルブチン・ヒドロキシエクトインは別の化合物（アルブチン・エクトインの評価や試験の結果は当てはまらない）
   if ((item.id === 'arbutin' && /デオキシ|deoxy/.test(norm)) || (item.id === 'ectoine' && /ヒドロキシ|hydroxy/.test(norm))) return false;
+  // 果汁の発酵液・ろ過物は、果汁そのものの報告（日光での皮膚炎）の対象ではない（ルールの発酵物の評価にする）
+  if (item.id === 'citrus_juice' && /発酵|ferment|filtrate|ろ過|培養/.test(norm)) return false;
 
   // 有効成分（グリチルリチン酸2K, アラントイン, ナイアシンアミド）
   if (norm.includes(normAlias) && normAlias.length >= 4) {

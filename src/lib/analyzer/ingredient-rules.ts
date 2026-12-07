@@ -826,9 +826,9 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
     norm.includes('発酵') ||
     // 酵母・乳酸菌の培養液（ヒト幹細胞の培養液などは植物・発酵由来ではないので含めない）
     /(サッカロミセス|酵母|乳酸桿菌|ラクトバチルス|ビフィズス菌).*培養/.test(norm) ||
-    // 柑橘・トウガラシの果汁は除く（酸性で、柑橘には日光で炎症を起こす成分（フロクマリン）がある。成分DBの項目が要る）
+    // 柑橘・トウガラシの果汁は除く（成分DBの citrus_juice・capsicum が評価する）。ほかの植物の液汁・葉汁・樹液はこのルールで
     (/(果汁|液汁|葉汁|樹液)\d?$/.test(norm) &&
-      !/レモン|ライム|ユズ|オレンジ|グレープフルーツ|ベルガモット|マンダリン|ミカン|カボス|スダチ|シークワーサー|トウガラシ/.test(norm)) ||
+      !/(レモン|ライム|ユズ|オレンジ|グレープフルーツ|ベルガモット|マンダリン|ミカン|カボス|スダチ|シークワーサー|シークヮーサー|トウガラシ)果汁\d?$/.test(norm)) ||
     norm.includes('タンニン') ||
     norm.includes('extract') ||
     norm.includes('filtrate')

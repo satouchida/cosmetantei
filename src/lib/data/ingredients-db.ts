@@ -305,6 +305,18 @@ const REF = {
     title: 'Kauth M, Trusova OV. Topical ectoine application in children and adults to treat inflammatory diseases associated with an impaired skin barrier: a systematic review. Dermatol Ther 2022',
     url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8850511/',
   },
+  limeLemonPhototoxic2015: {
+    title: 'Mioduszewski M, Beecker J. Phytophotodermatitis from making sangria: a phototoxic reaction to lime and lemon juice. CMAJ 2015;187(10):756',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/26078459/',
+  },
+  psoralenPhytophotodermatitis2021: {
+    title: 'Ellis CR, Elston DM. Psoralen-Induced Phytophotodermatitis. Dermatitis 2021;32(3):140-143',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/33273237/',
+  },
+  cirCapsicum2007: {
+    title: 'CIR. Final report on the safety assessment of Capsicum annuum extract, … Capsicum frutescens fruit extract, … and capsaicin. Int J Toxicol 2007;26 Suppl 1:3-106',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/17365137/',
+  },
 } satisfies Record<string, ReferenceLink>;
 
 /** 小麦由来の成分の表示（成分カードの出典）。厚生労働省の2011年の通知と、茶のしずく石鹸の回収のページ */
@@ -410,6 +422,45 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     sensitiveSkinAdviceJa: 'SCCSは顔用クリームでの配合を0.1%までなら安全としています（2025年）。',
     sources: [REF.sccsTeaTree2025],
     reviewedAt: REVIEWED,
+  },
+  {
+    // 柑橘系果皮油より前に置く（果皮油の別名「citrus limon」が「Citrus Limon (Lemon) Fruit Juice」を部分一致で取らないように）
+    id: 'citrus_juice',
+    nameJa: '柑橘の果汁（レモン・ライム・オレンジ・ユズ等）',
+    nameEn: 'Citrus Fruit Juice (Lemon, Lime, Orange, Yuzu)',
+    aliases: [
+      'レモン果汁',
+      'ライム果汁',
+      'オレンジ果汁',
+      'ユズ果汁',
+      'グレープフルーツ果汁',
+      'ベルガモット果汁',
+      'マンダリン果汁',
+      'ミカン果汁',
+      'カボス果汁',
+      'スダチ果汁',
+      'シークワーサー果汁',
+      'シークヮーサー果汁',
+      'lemon fruit juice',
+      'lime fruit juice',
+      'orange fruit juice',
+      'grapefruit fruit juice',
+      'lemon juice',
+      'lime juice',
+      'orange juice',
+      'grapefruit juice',
+      'mandarin juice',
+      'tangerine juice',
+      'bergamot juice',
+      'yuzu juice',
+    ],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa:
+      '柑橘の果汁です。ライムやレモンの果汁が肌に付いたまま日光に当たり、皮膚炎（植物性光皮膚炎）が起きた例が報告されています。原因は植物のフロクマリン（ソラレン）です。報告はライムとレモンの果汁で、ほかの柑橘の果汁での報告は確かめていません。',
+    sensitiveSkinAdviceJa: '報告は、果汁がそのまま肌に付いた例です。化粧品に配合される量での報告は見つかっていません。',
+    sources: [REF.limeLemonPhototoxic2015, REF.psoralenPhytophotodermatitis2021],
+    reviewedAt: REVIEWED_2026_12_07,
   },
   {
     id: 'citrus_oils',
@@ -1091,6 +1142,33 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
       '抗菌の目的で使われる銀の成分です。EUの科学委員会（SCCS）は2026年、粒子状の銀（ナノより大きいもの）は肌から吸収されないとして、洗い流さない製品で0.3%まで安全と評価しました。ナノの銀や酸化銀は、この評価の対象ではありません。',
     sensitiveSkinAdviceJa: '金属でかぶれたことがある場合は、全成分表示で確認できます。',
     sources: [REF.sccsSilver2026],
+    reviewedAt: REVIEWED_2026_12_07,
+  },
+  {
+    id: 'capsicum',
+    nameJa: 'トウガラシ果実エキス / カプサイシン',
+    nameEn: 'Capsicum Fruit Extract / Capsaicin',
+    // 「トウガラシ」だけを別名にしない（トウガラシ種子油などの油脂まで取る）
+    aliases: [
+      'トウガラシ果実エキス',
+      'トウガラシ果実',
+      'トウガラシエキス',
+      'トウガラシチンキ',
+      'トウガラシ果汁',
+      'カプサイシン',
+      'capsicum annuum fruit extract',
+      'capsicum annuum extract',
+      'capsicum frutescens fruit',
+      'capsicum annuum resin',
+      'capsicum frutescens resin',
+      'capsaicin',
+    ],
+    category: 'other',
+    riskLevel: 'moderate_irritant',
+    reasonJa:
+      'トウガラシに由来する成分で、辛み成分のカプサイシンを含みます。カプサイシンは神経の受容体（TRPV1）に働いて刺激を感じさせます。米国の安全性評価（CIR、2007年）は、トウガラシ果実エキスなどは少ない濃度でも刺激になりうるとして、カプサイシンの量を制限することをすすめ、注意して使うよう述べています。',
+    sensitiveSkinAdviceJa: '塗ったあとにほてる・しみる場合は、この成分を含まない製品と比べる手がかりになります。',
+    sources: [REF.cirCapsicum2007],
     reviewedAt: REVIEWED_2026_12_07,
   },
   {

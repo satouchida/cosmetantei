@@ -17893,10 +17893,6 @@ test('293. Ingredient names shops use that had no rating are rated by the rules:
     ['リンゴ酸', 'low_caution/other'],
     ['リンゴ酸Na', 'safe/other'],
     ['アロエベラ液汁', 'low_caution/other'],
-    // 柑橘・トウガラシの果汁は、成分DBの項目ができるまで評価しない
-    ['ライム果汁', 'unknown/other'],
-    ['レモン果汁', 'unknown/other'],
-    ['トウガラシ果汁', 'unknown/other'],
     ['サッカロミセス培養溶解質液', 'low_caution/other'],
     ['ニュウコウジュ油', 'moderate_irritant/essential_oil'],
     ['オニサルビア油', 'moderate_irritant/essential_oil'],
@@ -17995,6 +17991,37 @@ test('295. Names shops use that the rules left unrated have sourced database ent
   ]) {
     assert.ok(!newIds.has(rate(name).split('/')[0]), `${name}: ${rate(name)}`);
   }
-  // 柑橘・トウガラシの果汁は、まだ成分DBの項目が無いので評価しない
-  for (const name of ['ライム果汁', 'レモン果汁', 'トウガラシ果汁']) assert.strictEqual(rate(name).split('/').slice(1).join('/'), 'unknown/other', name);
+});
+
+test('296. Citrus juices are rated low caution with the lime and lemon phototoxicity reports, and capsicum (トウガラシ果実エキス, カプサイシン) is a moderate irritant (CIR 2007); English INCI juice names are not taken by the citrus peel oil entry, and capsicum seed oil and lemon peel oil keep their ratings', async () => {
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { getOrGenerateIngredientExplanation } = await import('../src/lib/services/dynamic-ingredient-service');
+  const rate = (name: string) => {
+    const r = findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+    return `${r.id}/${r.riskLevel}/${r.category}`;
+  };
+  for (const name of ['レモン果汁', 'ライム果汁', 'オレンジ果汁', 'ユズ果汁', 'ウンシュウミカン果汁', 'シークヮーサー果汁', 'Citrus Limon (Lemon) Fruit Juice', 'Citrus Aurantifolia (Lime) Fruit Juice']) {
+    assert.strictEqual(rate(name), 'citrus_juice/low_caution/other', name);
+  }
+  for (const name of ['トウガラシ果実エキス', 'トウガラシエキス', 'トウガラシ果汁', 'カプサイシン', 'Capsicum Annuum Fruit Extract', 'Capsicum Frutescens Fruit Extract']) {
+    assert.strictEqual(rate(name), 'capsicum/moderate_irritant/other', name);
+  }
+  // 果皮油は精油のまま。トウガラシの種子油は油脂で、カプサイシンの項目ではない
+  assert.strictEqual(rate('レモン果皮油'), 'citrus_oils/high_irritant/essential_oil');
+  assert.strictEqual(rate('Citrus Limon Peel Oil'), 'citrus_oils/high_irritant/essential_oil');
+  for (const name of ['トウガラシ種子油', 'Capsicum Annuum Seed Oil']) assert.ok(!rate(name).startsWith('capsicum/'), `${name}: ${rate(name)}`);
+  // 英語の INCI（fruit の無い juice）も、果皮油ではなく果汁
+  for (const name of ['Citrus Aurantium Dulcis (Orange) Juice', 'Citrus Grandis (Grapefruit) Juice']) {
+    assert.strictEqual(rate(name), 'citrus_juice/low_caution/other', name);
+  }
+  // 果汁の発酵液は果汁の項目ではなく、ルールの発酵物の評価
+  for (const name of ['レモン果汁発酵液', 'Lactobacillus/Lemon Juice Ferment Filtrate']) {
+    assert.ok(!rate(name).startsWith('citrus_juice/'), `${name}: ${rate(name)}`);
+  }
+  assert.strictEqual(rate('レモン果汁発酵液').split('/').slice(1).join('/'), 'low_caution/other');
+  // 柑橘ではない植物の液汁・樹液は、成分DBではなくルールの評価（植物エキス）のまま
+  for (const name of ['アロエベラ液汁', 'レモンバーム液汁', 'シラカバ樹液']) {
+    assert.strictEqual(findMatchingKnownIngredient(name), undefined, name);
+    assert.ok(rate(name).endsWith('/low_caution/other'), `${name}: ${rate(name)}`);
+  }
 });
