@@ -37,9 +37,9 @@ const AMAZON_ASSOCIATE_STATEMENT = 'Amazonのアソシエイトとして、コ�
 /**
  * サイトに出すアフィリエイトの表示（サイドバーの下・規約のページの下・利用規約第11条）。
  * Amazon の文言はそのまま先に置き、楽天アフィリエイトとバリューコマース（Yahoo!ショッピングへのリンク）は別の文にする。
- * wrangler.toml でほかの ASP のリンク（@cosme・Yahoo! の別の ASP）を使うときは、こことプライバシーポリシーに足す（test 109）
+ * ほかの ASP のリンクを使うときは、こことプライバシーポリシーに足す（test 109）
  */
-export const AFFILIATE_DISCLOSURE = `${AMAZON_ASSOCIATE_STATEMENT}また、楽天アフィリエイトおよびバリューコマース（Yahoo!ショッピング・Qoo10）のアフィリエイトプログラムを利用しており、紹介した商品の購入により報酬を得ることがあります。`;
+export const AFFILIATE_DISCLOSURE = `${AMAZON_ASSOCIATE_STATEMENT}また、楽天アフィリエイト、バリューコマース（Yahoo!ショッピング・Qoo10）およびリンクシェア（@cosme SHOPPING）のアフィリエイトプログラムを利用しており、紹介した商品の購入により報酬を得ることがあります。`;
 
 /** 利用規約・プライバシーポリシーの制定日（変えない） */
 export const LEGAL_ENACTED = '2026-10-20';
@@ -55,8 +55,11 @@ export const LEGAL_ENACTED = '2026-10-20';
  *  第10条第2項、プライバシーポリシーの第5条・第7条2.、確認画面（ConsentDialog）、AFFILIATE_DISCLOSURE）
  * （2026-10-30-2：プライバシーポリシーの第5条・第7条2.のバリューコマースの行に、遷移先ページのアドレス（検索語を含む）を追加。
  *  同じ日に2回目の改定なので末尾に -2 を付ける。改定日の表示は formatLegalDate が年月日だけを使う）
+ * （2026-12-08-2：@cosme SHOPPING へのリンク（リンクシェア・ジャパンのディープリンク。src/lib/services/cosme-affiliate.ts）。
+ *  利用規約の第2条第4号・第10条・第11条、プライバシーポリシーの第5条・第7条2.、確認画面（ConsentDialog）、AFFILIATE_DISCLOSURE。
+ *  新しい送信先なので、Qoo10 を足したとき（2026-10-30）と同じく同意をもう一度お願いする（オーナー 2026-12-08）。同じ日の2回目の改定なので -2）
  */
-export const LEGAL_VERSION = '2026-10-30-2';
+export const LEGAL_VERSION = '2026-12-08-2';
 
 /**
  * ページに出す「最終改定日」。同意をもう一度お願いしない（重要な変更ではない）改定のときは、これだけを変える
@@ -74,7 +77,7 @@ export const LEGAL_VERSION = '2026-10-30-2';
  *  docs/plans/same-phrase-any-script.md） */
 /* （2026-12-08：プライバシーポリシー第7条2.の Amazon の行に、リンクを置いた場所ごとのトラッキングID（cosmesafe-22・cosmealt-22・cosmeprice-22）。
  *  送信先・送信する情報の種類（アソシエイトの識別タグ）は変わらず、同意の版は据え置き。amazon-affiliate.ts の AMAZON_PLACEMENT_TAGS） */
-export const LEGAL_REVISED = '2026-12-08';
+export const LEGAL_REVISED = '2026-12-08-2';
 
 /** '2026-10-20' → '2026年10月20日'（同じ日の2回目の改定の '2026-10-30-2' も年月日だけ） */
 export function formatLegalDate(version: string): string {

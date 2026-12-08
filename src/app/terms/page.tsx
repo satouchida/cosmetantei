@@ -33,7 +33,7 @@ export default function TermsPage() {
         <li>「本サービス」：当方が運営する化粧品成分照合・情報提供サービス「コスメ探偵（CosmeTantei）」（API、関連機能、付随する一切のコンテンツを含みます。）をいいます。</li>
         <li>「成分データ」：商品パッケージの成分表示、公的機関・製造元・販売元等の公開情報、Open Beauty Facts等の外部オープンデータベース、および外部APIを通じて取得された化粧品・医薬部外品の成分情報をいいます。</li>
         <li>「分析機能」：ユーザーが指定・登録した「肌荒れしたコスメ」と「使えるコスメ」等の全成分文字列をアルゴリズムにより機械的に照合し、重複・差異を計算して原因候補の成分を提示する機能をいいます。</li>
-        <li>「外部サービス」：Cloudflare、Google（Gemini API）、楽天市場、Yahoo!ショッピング、Qoo10、@cosme SHOPPING、Amazon.co.jp、Exa Labs、Linkup、Open Beauty Facts、バリューコマース等の第三者が提供するサービス、API、データベース、アフィリエイトASPおよびネットワークインフラをいいます。</li>
+        <li>「外部サービス」：Cloudflare、Google（Gemini API）、楽天市場、Yahoo!ショッピング、Qoo10、@cosme SHOPPING、Amazon.co.jp、Exa Labs、Linkup、Open Beauty Facts、バリューコマース、リンクシェア等の第三者が提供するサービス、API、データベース、アフィリエイトASPおよびネットワークインフラをいいます。</li>
       </ol>
 
       <h2>第3条（サービスの性質と非医療性の明示）</h2>
@@ -116,7 +116,7 @@ export default function TermsPage() {
           <ol>
             <li>システム、サーバー、外部APIの保守、点検、更新等を定期的にまたは緊急に行う場合</li>
             <li>火災、停電、天災地変、戦争、暴動、感染症の流行、労働争議等の不可抗力により本サービスの提供が困難となった場合</li>
-            <li>外部サービス提供事業者（Cloudflare、Google、楽天、LINEヤフー、Amazon、Exa、Linkup、Open Beauty Facts、バリューコマース等）の障害、仕様変更、規約変更、サービス停止等が生じた場合</li>
+            <li>外部サービス提供事業者（Cloudflare、Google、楽天、LINEヤフー、Amazon、Exa、Linkup、Open Beauty Facts、バリューコマース、リンクシェア等）の障害、仕様変更、規約変更、サービス停止等が生じた場合</li>
             <li>本サービスに設定された外部APIの月間・日次予算（Spend Budget / Spend Cap）の上限に達した場合（このとき引き続き利用できる機能は、第5条第3項のとおりです）</li>
             <li>その他、運用上または技術上、当方が中断または停止を必要と判断した場合</li>
           </ol>
@@ -150,6 +150,7 @@ export default function TermsPage() {
             <li><strong>Yahoo!ショッピング / Yahoo! JAPAN Web Services</strong>：LINEヤフー株式会社</li>
             <li><strong>Amazon.co.jp</strong>：アマゾンジャパン合同会社 / Amazon.com Services LLC</li>
             <li><strong>バリューコマース アフィリエイト</strong>：バリューコマース株式会社</li>
+            <li><strong>リンクシェア アフィリエイト</strong>：リンクシェア・ジャパン株式会社</li>
           </ul>
         </li>
         <li>本サービスから遷移する外部ウェブサイト、リンク先のショッピングモール（楽天市場、Yahoo!ショッピング、Qoo10、@cosme SHOPPING、Amazon.co.jp、ブランド公式ストア等）における商品の注文、購入、代金決済、配送、返品、交換等に関する売買契約は、ユーザーと当該販売事業者との間で直接成立するものであり、当方は当該契約の当事者とはなりません。</li>
@@ -160,7 +161,7 @@ export default function TermsPage() {
       <ol>
         <li>
           <strong>【アフィリエイト広告に関する表示】</strong>
-          本サービスは、アフィリエイト広告プログラム（Amazonアソシエイト・プログラム、楽天アフィリエイト、バリューコマース等）を利用しており、商品候補や販売リンクの掲載・クリックによって紹介料または手数料等の報酬を得る場合があります。
+          本サービスは、アフィリエイト広告プログラム（Amazonアソシエイト・プログラム、楽天アフィリエイト、バリューコマース、リンクシェア等）を利用しており、商品候補や販売リンクの掲載・クリックによって紹介料または手数料等の報酬を得る場合があります。
         </li>
         <li>
           <strong>【Amazonアソシエイト・プログラム等に関する明示】</strong>

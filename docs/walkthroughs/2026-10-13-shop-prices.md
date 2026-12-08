@@ -95,8 +95,9 @@ come back as unavailable for one request.
    `pnpm exec wrangler secret put RAKUTEN_APPLICATION_ID` and `RAKUTEN_ACCESS_KEY`, plus the same in
    `.dev.vars`.
 2. **Yahoo! Developer Network app (free):** `YAHOO_CLIENT_ID`, set the same way.
-3. **Affiliate IDs:** set `RAKUTEN_AFFILIATE_ID`, `YAHOO_AFFILIATE_LINK_TEMPLATE` (ValueCommerce
-   MyLink) and `COSME_AFFILIATE_LINK_TEMPLATE` under `[vars]` in `wrangler.toml`.
+3. **Affiliate IDs:** set `RAKUTEN_AFFILIATE_ID` and `YAHOO_AFFILIATE_LINK_TEMPLATE` (ValueCommerce
+   MyLink) under `[vars]` in `wrangler.toml`. (`COSME_AFFILIATE_LINK_TEMPLATE` was removed on 2026-12-08:
+   @cosme SHOPPING links go through LinkShare, fixed in `src/lib/services/cosme-affiliate.ts`.)
 4. **Check one live response from each API:**
    - the URL form (Yahoo!);
    - `taxable`;

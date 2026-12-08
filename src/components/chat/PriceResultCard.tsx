@@ -6,6 +6,7 @@ import { PriceResult } from '@/lib/types';
 import { ExternalLink, Tag } from 'lucide-react';
 import { badge, buttonPrimary, buttonSecondaryCompact, card, innerCard } from '../ui/design';
 import { variantLabel } from '@/lib/search/listing-name';
+import { buildCosmeAffiliateUrl } from '@/lib/services/cosme-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 
@@ -33,15 +34,26 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
   });
 
   const amazonUrl = safeHref(result.amazonUrl);
-  // 価格が見つからなかったときも、ほかのお店の検索結果から探せるように（Yahoo!ショッピングの価格が並んでいれば出さない）
+  // 価格が見つからなかったときも、ほかのお店の検索結果から探せるように（そのお店の価格が並んでいれば出さない）
   const qoo10Url = buildQoo10AffiliateUrl('', result.productQuery);
+  const cosmeUrl = result.offers.some((o) => o.marketplace === '@cosme SHOPPING')
+    ? null
+    : buildCosmeAffiliateUrl('', result.productQuery);
   const yahooSearchUrl = result.offers.some((o) => o.marketplace === 'Yahoo!ショッピング')
     ? null
     : buildYahooAffiliateUrl('', result.productQuery);
-  const searchLinks = [amazonUrl && '「Amazonで探す」', qoo10Url && '「Qoo10で探す」', yahooSearchUrl && '「Yahoo!ショッピングで探す」']
+  const searchLinks = [
+    amazonUrl && '「Amazonで探す」',
+    qoo10Url && '「Qoo10で探す」',
+    cosmeUrl && '「@cosmeで探す」',
+    yahooSearchUrl && '「Yahoo!ショッピングで探す」',
+  ]
     .filter(Boolean)
     .join('');
-  const sponsored = result.offers.some((o) => o.sponsored) || !!amazonUrl || !!qoo10Url || !!yahooSearchUrl;
+  const sponsored = result.offers.some((o) => o.sponsored) || !!amazonUrl || !!qoo10Url || !!cosmeUrl || !!yahooSearchUrl;
+  // 補助のリンクは2列。数が奇数なら最後のリンクを広い画面で幅いっぱいにする
+  const shopSearches = [qoo10Url, cosmeUrl, yahooSearchUrl].filter(Boolean);
+  const wideIfLast = (url: string) => (shopSearches.length % 2 === 1 && shopSearches.at(-1) === url ? 'sm:col-span-2' : '');
   const credits = result.credits ?? [];
 
   return (
@@ -123,17 +135,29 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
         </a>
       )}
 
-      {(qoo10Url || yahooSearchUrl) && (
-        // 補助のリンクは枠線のボタン。スマホでは縦に1つずつ、広い画面では横に並べる（1つだけなら幅いっぱい）
+      {shopSearches.length > 0 && (
+        // 補助のリンクは枠線のボタン。スマホでは縦に1つずつ、広い画面では2つずつ横に並べる（奇数なら最後は幅いっぱい）
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {qoo10Url && (
             <a
               href={qoo10Url}
               target="_blank"
               rel="noopener noreferrer sponsored nofollow"
-              className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
+              className={`${wideIfLast(qoo10Url)} ${buttonSecondaryCompact}`}
             >
               <span>Qoo10で<wbr />探す</span>
+              <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+              <span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>
+            </a>
+          )}
+          {cosmeUrl && (
+            <a
+              href={cosmeUrl}
+              target="_blank"
+              rel="noopener noreferrer sponsored nofollow"
+              className={`${wideIfLast(cosmeUrl)} ${buttonSecondaryCompact}`}
+            >
+              <span>@cosmeで<wbr />探す</span>
               <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
               <span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>
             </a>
@@ -143,7 +167,7 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
               href={yahooSearchUrl}
               target="_blank"
               rel="noopener noreferrer sponsored nofollow"
-              className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
+              className={`${wideIfLast(yahooSearchUrl)} ${buttonSecondaryCompact}`}
             >
               <span>Yahoo!ショッピングで<wbr />探す</span>
               <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />

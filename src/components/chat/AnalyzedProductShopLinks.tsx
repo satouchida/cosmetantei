@@ -5,6 +5,7 @@ import { Product } from '@/lib/types';
 import { ExternalLink, JapaneseYen } from 'lucide-react';
 import { badge, buttonPrimaryCompact, buttonSecondaryCompact, busyLook, panel } from '../ui/design';
 import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
+import { buildCosmeAffiliateUrl } from '@/lib/services/cosme-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 import { listingCardLabels } from '@/lib/display-brand';
@@ -26,11 +27,12 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
   // いつもその場で作る（保存された製品のリンクには、前のタグが付いていることがある）
   const amazonUrl = buildAmazonAffiliateUrl(product.brand, product.name, amazonTagFor('safe'));
   const qoo10Url = buildQoo10AffiliateUrl(product.brand, product.name);
+  const cosmeUrl = buildCosmeAffiliateUrl(product.brand, product.name);
   const yahooSearchUrl = buildYahooAffiliateUrl(product.brand, product.name);
   const canPrice = !!onPriceLookup;
-  // 広い画面で幅いっぱいにするボタン：1つだけのときはそのボタン、3つのときは下の段の Yahoo!
-  const count = Number(canPrice) + Number(!!qoo10Url) + Number(!!yahooSearchUrl);
-  const wide = (isLast: boolean) => (count === 1 || (count === 3 && isLast) ? 'sm:col-span-2' : '');
+  // ボタンは2つずつ並べる。数が奇数なら、最後のボタンを広い画面で幅いっぱいにする
+  const buttons = [canPrice && 'price', qoo10Url && 'qoo10', cosmeUrl && 'cosme', yahooSearchUrl && 'yahoo'].filter(Boolean);
+  const wide = (button: string) => (buttons.length % 2 === 1 && buttons.at(-1) === button ? 'sm:col-span-2' : '');
   // 読み上げの名前は、見えているブランドの行と名前から（【公式】などの飾りを外す）
   const label = listingCardLabels(product);
   const spokenName = `${label.brand} ${label.name}`.trim();
@@ -52,9 +54,9 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
         <ExternalLink className="w-4 h-4" aria-hidden />
         <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
       </a>
-      {(canPrice || qoo10Url || yahooSearchUrl) && (
+      {buttons.length > 0 && (
         // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では「楽天・Yahoo!の価格を見る」が5行になる）、
-        // 広い画面では横に並べる（3つなら3つ目は下の段に幅いっぱい、1つだけなら幅いっぱい）
+        // 広い画面では2つずつ横に並べる（奇数なら最後は幅いっぱい）
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {canPrice && (
             <button
@@ -62,7 +64,7 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
               onClick={() => onPriceLookup(product)}
               aria-label={`楽天・Yahoo!の価格を見る（${spokenName}）`}
               aria-disabled={busy || undefined}
-              className={`${wide(false)} ${buttonSecondaryCompact} ${busyLook}`}
+              className={`${wide('price')} ${buttonSecondaryCompact} ${busyLook}`}
             >
               <JapaneseYen className="w-4 h-4 shrink-0" aria-hidden />
               <span>楽天・Yahoo!の<wbr />価格を見る</span>
@@ -73,9 +75,21 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
               href={qoo10Url}
               target="_blank"
               rel="noopener noreferrer sponsored nofollow"
-              className={`${wide(false)} ${buttonSecondaryCompact}`}
+              className={`${wide('qoo10')} ${buttonSecondaryCompact}`}
             >
               <span>Qoo10で<wbr />探す</span>
+              <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+              <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+            </a>
+          )}
+          {cosmeUrl && (
+            <a
+              href={cosmeUrl}
+              target="_blank"
+              rel="noopener noreferrer sponsored nofollow"
+              className={`${wide('cosme')} ${buttonSecondaryCompact}`}
+            >
+              <span>@cosmeで<wbr />探す</span>
               <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
               <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
             </a>
@@ -85,7 +99,7 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
               href={yahooSearchUrl}
               target="_blank"
               rel="noopener noreferrer sponsored nofollow"
-              className={`${wide(true)} ${buttonSecondaryCompact}`}
+              className={`${wide('yahoo')} ${buttonSecondaryCompact}`}
             >
               <span>Yahoo!ショッピングで<wbr />探す</span>
               <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
@@ -95,8 +109,8 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
         </div>
       )}
       <p className="text-xs text-ink-muted">
-        PR：「Amazonで詳細・価格を見る」「Qoo10で探す」「Yahoo!ショッピングで探す」のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />
-        ※「Amazonで詳細・価格を見る」「Qoo10で探す」「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
+        PR：「Amazonで詳細・価格を見る」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />
+        ※「Amazonで詳細・価格を見る」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
       </p>
     </section>
   );

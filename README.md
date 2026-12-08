@@ -112,7 +112,8 @@ These are public settings, committed to the repo. For local runs, `.dev.vars` ca
 
 Optional settings read by the code but not set in `wrangler.toml`: `GEMINI_THINKING_LEVEL`,
 `CLEF_MODEL_GATE`, `CLEF_MODEL_FILTER`, `CLEF_MODEL_BRAND`, `SPEND_PER_MINUTE_OPEN_BEAUTY_FACTS`,
-`SPEND_CAP_ALLOW_MEMORY`, `AI_GATEWAY_LOG_PAYLOAD` and `COSME_AFFILIATE_LINK_TEMPLATE`.
+`SPEND_CAP_ALLOW_MEMORY` and `AI_GATEWAY_LOG_PAYLOAD`. @cosme SHOPPING links go through LinkShare;
+its public IDs live in `src/lib/services/cosme-affiliate.ts`.
 `.dev.vars.example` and `.env.local.example` list the ones meant for local use.
 
 ### Secrets

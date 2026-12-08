@@ -195,6 +195,12 @@ export default function PrivacyPage() {
             <td>Yahoo!ショッピング・Qoo10のアフィリエイトリンクの配信および成果計測</td>
           </tr>
           <tr>
+            <td><strong>リンクシェア</strong>（リンクシェア・ジャパン株式会社）</td>
+            <td>日本</td>
+            <td>提携リンク経由のアクセス情報、遷移先ページのアドレス（商品名等の検索語を含みます）</td>
+            <td>@cosme SHOPPINGのアフィリエイトリンクの配信および成果計測</td>
+          </tr>
+          <tr>
             <td><strong>Fastmail</strong>（Fastmail Pty Ltd）</td>
             <td>オーストラリア（サーバーは米国）</td>
             <td>お問い合わせ・不具合の報告のメール（送信元アドレス、本文、添付ファイル等）</td>
@@ -280,6 +286,17 @@ export default function PrivacyPage() {
               <ExternalLink href="https://www.valuecommerce.co.jp/privacy_policy/">バリューコマース プライバシーポリシー</ExternalLink>
             </td>
             <td><ExternalLink href="https://www.valuecommerce.co.jp/privacy_policy/privacy_action/">バリューコマース 行動履歴情報保護方針</ExternalLink>に記載の方法（ブラウザの設定でCookieを無効にする等）で無効化できます。</td>
+          </tr>
+          <tr>
+            <td><strong>リンクシェア・ジャパン株式会社</strong>（@cosme SHOPPINGへのリンク）</td>
+            <td>クリック日時、端末識別用Cookie、アフィリエイトのサイトコード（<code>id=/wOt58ozHfY</code>）、遷移先ページのアドレス（商品名等の検索語を含みます）</td>
+            <td>@cosme SHOPPINGの販売ページおよび検索結果のページの提示、ならびに成果報酬の計測・算定のため</td>
+            <td>
+              広告の成果の計測、閲覧履歴の分析による新しいサービスの開発・既存のサービスの改善、および利用者の興味・関心に合わせた広告の配信のために利用されます。リンクシェア・ジャパンは、これらの情報を米国・シンガポール・インド等に移転することがあるとしています。
+              <br />
+              <ExternalLink href="https://jp.linkshare.com/privacy">リンクシェア・ジャパン プライバシーポリシー</ExternalLink>
+            </td>
+            <td>専用のオプトアウトの手段は案内されていません。ブラウザの設定でCookieを無効にすると、Cookieによる計測を止められます。</td>
           </tr>
           <tr>
             <td><strong>Cloudflare, Inc.</strong>（Cloudflare Web Analytics）</td>

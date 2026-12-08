@@ -7,6 +7,7 @@ import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
 import { badge, buttonPrimaryCompact, buttonSecondaryCompact, busyLook, innerCard, panel } from '../ui/design';
 import { kindLabel, productCategory, productSubKind } from '@/lib/analyzer/product-category';
 import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
+import { buildCosmeAffiliateUrl } from '@/lib/services/cosme-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 import { isPersistable } from '@/lib/usable-products';
@@ -66,7 +67,11 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
           // いつもその場で作る（保存された製品のリンクには、前のタグが付いていることがある）
           const amazonUrl = buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'));
           const qoo10Url = buildQoo10AffiliateUrl(p.brand, p.name);
+          const cosmeUrl = buildCosmeAffiliateUrl(p.brand, p.name);
           const yahooSearchUrl = buildYahooAffiliateUrl(p.brand, p.name);
+          // お店の検索のボタンは2つずつ並べる。数が奇数なら最後のボタンを広い画面で幅いっぱいにする
+          const shopSearches = [qoo10Url, cosmeUrl, yahooSearchUrl].filter(Boolean);
+          const wideIfLast = (url: string) => (shopSearches.length % 2 === 1 && shopSearches.at(-1) === url ? 'sm:col-span-2' : '');
           // サーバーが持っている製品だけ（入力した成分表示・お店の説明から読んだ製品は、サーバーが価格を調べない）
           const canPrice = !!onPriceLookup && isPersistable(p);
           // ブランドの行と名前は、代わりの商品のカードと同じ（会社名の brand 欄なら商品名の中のブランド。名前は【公式】などを外す）
@@ -125,9 +130,9 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                   <ExternalLink className="w-4 h-4" aria-hidden />
                   <span className="sr-only">（{p.name}、新しいタブで開く）</span>
                 </a>
-                {(canPrice || qoo10Url || yahooSearchUrl) && (
+                {(canPrice || shopSearches.length > 0) && (
                   // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では1つのボタンが5行になる）。広い画面では
-                  // 価格のボタンを上の段に幅いっぱい、Qoo10・Yahoo!ショッピングをその下に横に並べる（片方だけなら幅いっぱい）
+                  // 価格のボタンを上の段に幅いっぱい、Qoo10・@cosme・Yahoo!ショッピングをその下に2つずつ並べる
                   <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {canPrice && (
                       <button
@@ -146,9 +151,21 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                         href={qoo10Url}
                         target="_blank"
                         rel="noopener noreferrer sponsored nofollow"
-                        className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
+                        className={`${wideIfLast(qoo10Url)} ${buttonSecondaryCompact}`}
                       >
                         <span>Qoo10で<wbr />探す</span>
+                        <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+                        <span className="sr-only">（{p.name}、新しいタブで開く）</span>
+                      </a>
+                    )}
+                    {cosmeUrl && (
+                      <a
+                        href={cosmeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer sponsored nofollow"
+                        className={`${wideIfLast(cosmeUrl)} ${buttonSecondaryCompact}`}
+                      >
+                        <span>@cosmeで<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
                         <span className="sr-only">（{p.name}、新しいタブで開く）</span>
                       </a>
@@ -158,7 +175,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                         href={yahooSearchUrl}
                         target="_blank"
                         rel="noopener noreferrer sponsored nofollow"
-                        className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}
+                        className={`${wideIfLast(yahooSearchUrl)} ${buttonSecondaryCompact}`}
                       >
                         <span>Yahoo!ショッピングで<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
@@ -173,8 +190,8 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
         })}
       </div>
       <p className="text-xs text-ink-muted">
-        PR：「Amazonで詳細・価格を見る」「Qoo10で探す」「Yahoo!ショッピングで探す」のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />
-        ※「Amazonで詳細・価格を見る」「Qoo10で探す」「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
+        PR：「Amazonで詳細・価格を見る」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />
+        ※「Amazonで詳細・価格を見る」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
       </p>
     </section>
   );

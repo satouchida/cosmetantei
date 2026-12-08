@@ -1,10 +1,12 @@
 import 'server-only';
+import { wrapCosmeAffiliateUrl } from './cosme-affiliate';
 
 /**
  * 価格を調べるお店と、そのアフィリエイトリンク。手順: docs/plans/shop-prices.md
  * - 価格は下のお店のものだけを出す（アフィリエイトの対象にできるお店に限る）
  * - Amazon.co.jp は価格を出さない（Amazon の価格は Amazon の API で取得したものしか表示できない）。検索リンクのみ
- * - アフィリエイト ID は環境変数で設定する。未設定ならリンクはそのまま（広告リンクにしない）
+ * - 楽天・Yahoo! のアフィリエイト ID は環境変数で設定する。未設定ならリンクはそのまま（広告リンクにしない）。
+ *   @cosme SHOPPING はいつもリンクシェアのリンク（cosme-affiliate.ts）
  */
 
 export type ShopId = 'rakuten' | 'yahoo' | 'cosme';
@@ -78,13 +80,11 @@ export function readShopConfig(name: string): string {
 const RAKUTEN_AFFILIATE_ID_PATTERN = /^[0-9a-f]{8}(\.[0-9a-f]{8}){1,3}$/i;
 
 /**
- * ASP のリンクの雛形（バリューコマースの MyLink、A8.net など）。{url} に商品ページの URL（エンコード済み）が入る
+ * Yahoo!ショッピングの ASP のリンクの雛形（バリューコマースの MyLink）。{url} に商品ページの URL（エンコード済み）が入る
  * 例: https://ck.jp.ap.valuecommerce.com/servlet/referral?sid=…&pid=…&vc_url={url}
+ * （@cosme SHOPPING はリンクシェアのリンク。値は公開してよいので cosme-affiliate.ts に書く）
  */
-const LINK_TEMPLATE_ENV: Readonly<Record<Exclude<ShopId, 'rakuten'>, string>> = {
-  yahoo: 'YAHOO_AFFILIATE_LINK_TEMPLATE',
-  cosme: 'COSME_AFFILIATE_LINK_TEMPLATE',
-};
+const YAHOO_LINK_TEMPLATE_ENV = 'YAHOO_AFFILIATE_LINK_TEMPLATE';
 
 function fromTemplate(template: string, url: string): string | null {
   // {url} がちょうど1つある https の雛形だけを使う（設定ミスで壊れたリンクを出さない）
@@ -110,7 +110,8 @@ export function shopLink(shop: ShopId, url: string): { href: string; sponsored: 
     }
     return { href: url, sponsored: false };
   }
-  const template = readShopConfig(LINK_TEMPLATE_ENV[shop]);
+  if (shop === 'cosme') return { href: wrapCosmeAffiliateUrl(url), sponsored: true };
+  const template = readShopConfig(YAHOO_LINK_TEMPLATE_ENV);
   const href = template ? fromTemplate(template, url) : null;
   return href ? { href, sponsored: true } : { href: url, sponsored: false };
 }

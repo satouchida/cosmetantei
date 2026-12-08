@@ -2746,7 +2746,6 @@ test('67. Shop prices: Rakuten and Yahoo! APIs when keys are set, affiliate link
     'RAKUTEN_AFFILIATE_ID',
     'YAHOO_CLIENT_ID',
     'YAHOO_AFFILIATE_LINK_TEMPLATE',
-    'COSME_AFFILIATE_LINK_TEMPLATE',
   ];
 
   // 対象のお店の商品ページだけ
@@ -2832,7 +2831,6 @@ test('67. Shop prices: Rakuten and Yahoo! APIs when keys are set, affiliate link
     // アフィリエイト ID を設定すると、各お店のアフィリエイトリンクになる
     process.env.RAKUTEN_AFFILIATE_ID = '0ea62065.34400275.0ea62066.204f04c0';
     process.env.YAHOO_AFFILIATE_LINK_TEMPLATE = 'https://ck.jp.ap.valuecommerce.com/servlet/referral?sid=1&pid=2&vc_url={url}';
-    process.env.COSME_AFFILIATE_LINK_TEMPLATE = 'https://px.a8.net/svt/ejp?a8mat=TEST&a8ejpredirect={url}';
     const linked = await researchPrices('キュレル 潤浸保湿 化粧水');
     const byShop = Object.fromEntries(linked.offers.map((o) => [o.shop, o]));
     assert.strictEqual(
@@ -2842,7 +2840,11 @@ test('67. Shop prices: Rakuten and Yahoo! APIs when keys are set, affiliate link
     assert.strictEqual(byShop['Yストア'].href, `https://ck.jp.ap.valuecommerce.com/servlet/referral?sid=1&pid=2&vc_url=${encodeURIComponent(yShop)}`);
     assert.ok(linked.offers.every((o) => o.sponsored));
     const cosmePage = 'https://www.cosme.com/products/detail.php?product_id=1';
-    assert.strictEqual(shopLink('cosme', cosmePage).href, `https://px.a8.net/svt/ejp?a8mat=TEST&a8ejpredirect=${encodeURIComponent(cosmePage)}`);
+    // @cosme SHOPPING はいつもリンクシェアのリンク（公開してよい値。cosme-affiliate.ts。test 299）
+    assert.deepStrictEqual(shopLink('cosme', cosmePage), {
+      href: `https://click.linksynergy.com/deeplink?id=/wOt58ozHfY&mid=14050&murl=${encodeURIComponent(cosmePage)}`,
+      sponsored: true,
+    });
 
     // 設定ミス（http、{url} が無い・2つある、形式の違う楽天 ID）はアフィリエイトリンクにしない
     for (const bad of ['http://ck.example/?u={url}', 'https://ck.example/?u=', 'https://ck.example/?a={url}&b={url}']) {
@@ -6764,7 +6766,9 @@ test('109. Terms and privacy pages: required notices, and the facts they state m
   // 表示に書いた ASP と、実際のリンクの設定が合っている（ほかの ASP に変えたら、表示とポリシーも直す）
   const wrangler = read('wrangler.toml');
   assert.match(wrangler, /^YAHOO_AFFILIATE_LINK_TEMPLATE = "https:\/\/ck\.jp\.ap\.valuecommerce\.com\//m, 'Yahoo! links go through ValueCommerce');
-  assert.doesNotMatch(wrangler, /^COSME_AFFILIATE_LINK_TEMPLATE\s*=/m, '@cosme affiliate links are not disclosed yet');
+  // @cosme SHOPPING はリンクシェア（設定ではなくコードの値。test 299）
+  assert.doesNotMatch(wrangler, /COSME_AFFILIATE_LINK_TEMPLATE/);
+  assert.ok(AFFILIATE_DISCLOSURE.includes('リンクシェア（@cosme SHOPPING）'));
   // 損害賠償の定めは第9条の2だけ（2026-10-22 の改定。消費者契約法第8条：全部の免責・重過失の免責・軽過失に限ると書かない一部の免責は無効。
   // 生命・身体の損害には適用しない）。ほかの条で免責しない
   const liability = terms.slice(terms.indexOf('第9条の2（損害賠償の制限）'), terms.indexOf('第10条'));
@@ -8034,7 +8038,8 @@ test('129. Launch readiness: terms and privacy state the β, the limits, bug rep
   const privacy = readFileSync('src/app/privacy/page.tsx', 'utf8');
   const { bugReportMailto, contactEmail, CONTACT_EMAIL_TEXT, LEGAL_VERSION } = await import('../src/lib/site');
   assert.strictEqual(contactEmail(), 'contactme@cosmetantei.app');
-  assert.strictEqual(LEGAL_VERSION, '2026-10-30-2');
+  // この後の改定（2026-12-08-2 の @cosme SHOPPING。test 299）で、版はこれより後になる
+  assert.ok(LEGAL_VERSION >= '2026-10-30-2');
   // 古い連絡先がどこにも残っていない。今の連絡先も、ソースに1つの文字列としては書かない（HTML・スクリプトから拾われない）
   const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.(ts|tsx)$/.test(f));
   for (const f of files) {
@@ -8623,12 +8628,12 @@ test('137. Qoo10 links go through ValueCommerce MyLink, are labelled PR, and are
   // 表示・確認画面・規約・外部送信の公表に載っている（リンクを開いたときだけ送信）
   const { AFFILIATE_DISCLOSURE } = await import('../src/lib/site');
   assert.ok(AFFILIATE_DISCLOSURE.includes('Qoo10'));
-  assert.ok(read('src/components/legal/ConsentDialog.tsx').includes('Yahoo!ショッピング・Qoo10）へのリンク（PR）を開くと'));
+  assert.ok(read('src/components/legal/ConsentDialog.tsx').includes('Yahoo!ショッピング・Qoo10・@cosme SHOPPING）へのリンク（PR）を開くと'));
   assert.ok(read('src/app/privacy/page.tsx').includes('（Yahoo!ショッピング・Qoo10へのリンク）'));
   assert.ok(!read('src/app/privacy/page.tsx').includes('LinkSwitch'));
   assert.ok(read('src/app/terms/page.tsx').includes('Yahoo!ショッピング、Qoo10、@cosme SHOPPING'));
-  // MyLink は移り先のアドレス（検索語）もバリューコマースに送る（第5条・第7条2.）
-  assert.strictEqual(read('src/app/privacy/page.tsx').split('遷移先ページのアドレス（商品名等の検索語を含みます）').length - 1, 2);
+  // MyLink は移り先のアドレス（検索語）もバリューコマースに送る（第5条・第7条2.）。リンクシェアの行も同じ（test 299）
+  assert.strictEqual(read('src/app/privacy/page.tsx').split('遷移先ページのアドレス（商品名等の検索語を含みます）').length - 1, 4);
 });
 
 test('138. Ingredient lists longer than LABEL_LIMITS are rejected, not cut (the tail holds preservatives and fragrance)', async () => {
@@ -8652,8 +8657,8 @@ test('138. Ingredient lists longer than LABEL_LIMITS are rejected, not cut (the 
   // Open Beauty Facts の ingredients 配列の代わりの読み取りも、切らずに使わない
   assert.match(readFileSync('src/lib/services/search-barcode-service.ts', 'utf8'), /if \(ingredients\.length > LABEL_LIMITS\.ingredients\) ingredients = \[\];/);
   // 同じ日の2回目の改定（'2026-10-30-2'）も、改定日は年月日だけ
-  const { formatLegalDate, LEGAL_VERSION } = await import('../src/lib/site');
-  assert.strictEqual(formatLegalDate(LEGAL_VERSION), '2026年10月30日');
+  const { formatLegalDate } = await import('../src/lib/site');
+  assert.strictEqual(formatLegalDate('2026-10-30-2'), '2026年10月30日');
 });
 
 test('139. Each saved product expires 30 days after it entered the index; re-saving does not extend it (audit item 5)', async () => {
@@ -9019,8 +9024,8 @@ test('145. Foundations are their own kind, other makeup has none, and the altern
   const card = readFileSync('src/components/chat/AmazonAlternativeCard.tsx', 'utf8');
   assert.match(card, /onClick=\{\(\) => onPriceLookup\(p\)\}/);
   assert.match(card, /canPrice = !!onPriceLookup && isPersistable\(p\)/);
-  // Qoo10 は Amazon のボタンと同じボタンの形（枠線）。Yahoo!ショッピングで探すがあれば2列に並ぶ（test 215）。価格のボタンは上の段に幅いっぱい（test 280）
-  assert.match(card, /className=\{`\$\{yahooSearchUrl \? '' : 'sm:col-span-2'\} \$\{buttonSecondaryCompact\}`\}/);
+  // Qoo10 は Amazon のボタンと同じボタンの形（枠線）。お店の検索は2つずつ並ぶ（test 215・299）。価格のボタンは上の段に幅いっぱい（test 280）
+  assert.match(card, /className=\{`\$\{wideIfLast\(qoo10Url\)\} \$\{buttonSecondaryCompact\}`\}/);
   assert.doesNotMatch(card, /textLink/);
   const chat = readFileSync('src/components/chat/ChatContainer.tsx', 'utf8');
   assert.match(readFileSync('src/components/chat/MessageBubble.tsx', 'utf8'), /<DifferentialResultCard result=\{msg\.differentialAnalysis\} onPriceLookup=\{onPriceLookup\}/);
@@ -12788,9 +12793,9 @@ test('192. A shop card reads out and searches Amazon with the cleaned name, not 
   const { readFileSync } = await import('node:fs');
   const card = readFileSync('src/components/chat/ProductSuggestionCard.tsx', 'utf8');
   assert.match(card, /const spokenName = isAlternatives \? `\$\{label\.brand\} \$\{label\.name\}`(\.trim\(\))? : p\.name;/);
-  // 販売ページ・Yahoo!ショッピング・Amazon・Qoo10・Yahoo!ショッピングの検索のリンク（docs/plans/alternatives-live-review-2026-11-23.md
-  // 「Step 6」、docs/plans/yahoo-search-link.md）
-  assert.strictEqual((card.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 5);
+  // 販売ページ・Yahoo!ショッピング・Amazon・Qoo10・@cosme・Yahoo!ショッピングの検索のリンク（docs/plans/alternatives-live-review-2026-11-23.md
+  // 「Step 6」、docs/plans/yahoo-search-link.md、test 299）
+  assert.strictEqual((card.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 6);
   assert.strictEqual((card.match(/aria-label=\{`[^`]*（\$\{spokenName\}）`\}/g) ?? []).length, 3);
   assert.doesNotMatch(card, /sr-only">（\{p\.name\}|aria-label=\{`[^`]*\$\{p\.name\}/);
 });
@@ -13865,7 +13870,8 @@ test('215. Alternative cards get a 「Yahoo!ショッピングで探す」 searc
   const site = await import('../src/lib/site');
   // この改定の後の改定（2026-12-03 の SudachiDict のクレジット。test 260）で、日付はこれより後になりうる
   assert.ok(site.LEGAL_REVISED >= '2026-11-23');
-  assert.strictEqual(site.LEGAL_VERSION, '2026-10-30-2');
+  // 同意の版は据え置き（後の 2026-12-08-2 の @cosme SHOPPING の改定で上がった。test 299）
+  assert.ok(site.LEGAL_VERSION >= '2026-10-30-2');
 });
 
 test('216. The paid-lookup check counts only the saved products that can be shown: for 「アルコールフリーのシートマスク」 two saved masks not named as sheet masks don\'t block paid lookups, and three saved sheet masks answer without the shops (live 2026-11-23: 1 card, 3 saved masks with 1 sheet mask, paidLookups 0)', async () => {
@@ -15988,7 +15994,7 @@ test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji
   const site = await import('../src/lib/site');
   // この後の改定（2026-12-08 の Amazon の場所ごとのトラッキングID。test 298）で、日付はこれより後になりうる
   assert.ok(site.LEGAL_REVISED >= '2026-12-03');
-  assert.strictEqual(site.LEGAL_VERSION, '2026-10-30-2');
+  assert.ok(site.LEGAL_VERSION >= '2026-10-30-2');
 });
 
 test('261. Seeding: every seeded product gets its turn at the daily paid lookup (the run starts at a different product each UTC day) and the log names the products still missing by index (live 2026-11-24, day 1 finding 2: ビオレUV アクアリッチ at index 26 was researched at a visitor\'s cost)', async () => {
@@ -17137,9 +17143,10 @@ test('279. A safe single-product analysis gets a PR section to find the product 
   assert.ok(links.includes("buildAmazonAffiliateUrl(product.brand, product.name, amazonTagFor('safe'))"));
   assert.ok(links.includes('buildQoo10AffiliateUrl(product.brand, product.name)'));
   assert.ok(links.includes('buildYahooAffiliateUrl(product.brand, product.name)'));
-  assert.strictEqual((links.match(/rel="noopener noreferrer sponsored nofollow"/g) ?? []).length, 3);
+  assert.ok(links.includes('buildCosmeAffiliateUrl(product.brand, product.name)'));
+  assert.strictEqual((links.match(/rel="noopener noreferrer sponsored nofollow"/g) ?? []).length, 4);
   assert.ok(links.includes('const spokenName = `${label.brand} ${label.name}`.trim();'));
-  assert.strictEqual((links.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 3);
+  assert.strictEqual((links.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 4);
   assert.doesNotMatch(links, /\{product\.name\}/, 'Read-out text uses the cleaned name');
   assert.ok(links.includes('aria-label={`楽天・Yahoo!の価格を見る（${spokenName}）`}'));
   assert.ok(links.includes('aria-disabled={busy || undefined}'));
@@ -17165,7 +17172,7 @@ test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピン
   assert.ok(price.includes("buildQoo10AffiliateUrl('', result.productQuery)"));
   assert.match(price, /result\.offers\.some\(\(o\) => o\.marketplace === 'Yahoo!ショッピング'\)\s*\?\s*null\s*:\s*buildYahooAffiliateUrl\('', result\.productQuery\)/);
   // どれか1つでもアフィリエイトのリンクがあれば PR
-  assert.match(price, /const sponsored = result\.offers\.some\(\(o\) => o\.sponsored\) \|\| !!amazonUrl \|\| !!qoo10Url \|\| !!yahooSearchUrl;/);
+  assert.match(price, /const sponsored = result\.offers\.some\(\(o\) => o\.sponsored\) \|\| !!amazonUrl \|\| !!qoo10Url \|\| !!cosmeUrl \|\| !!yahooSearchUrl;/);
   // 検索のリンクはどれも sponsored で、読み上げに商品名（チャットに価格のカードが何枚あっても区別できる）
   for (const label of ['<span>Amazonで探す</span>', '<span>Qoo10で<wbr />探す</span>', '<span>Yahoo!ショッピングで<wbr />探す</span>']) {
     const at = price.indexOf(label);
@@ -17174,12 +17181,11 @@ test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピン
     assert.ok(link.includes('rel="noopener noreferrer sponsored nofollow"'), `${label}: sponsored link`);
     assert.ok(link.includes('<span className="sr-only">（{result.productQuery}、新しいタブで開く）</span>'), `${label}: product name read out`);
   }
-  // スマホでは縦に1つずつ、広い画面では2列（1つだけなら幅いっぱい）
+  // スマホでは縦に1つずつ、広い画面では2列（奇数なら最後は幅いっぱい。@cosme は test 299）
   assert.ok(price.includes('<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">'));
-  assert.ok(price.includes("className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
-  assert.ok(price.includes("className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
+  for (const url of ['qoo10Url', 'cosmeUrl', 'yahooSearchUrl']) assert.ok(price.includes(`className={\`\${wideIfLast(${url})} \${buttonSecondaryCompact}\`}`), url);
   // 検索結果のページだと書く（出ているリンクの名前だけ）
-  assert.ok(price.includes("[amazonUrl && '「Amazonで探す」', qoo10Url && '「Qoo10で探す」', yahooSearchUrl && '「Yahoo!ショッピングで探す」']"));
+  assert.ok(/amazonUrl && '「Amazonで探す」',\s*qoo10Url && '「Qoo10で探す」',\s*cosmeUrl && '「@cosmeで探す」',\s*yahooSearchUrl && '「Yahoo!ショッピングで探す」',/.test(price));
   assert.ok(price.includes('※{searchLinks}は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。'));
   assert.doesNotMatch(price, /style=\{\{/);
 
@@ -17194,11 +17200,10 @@ test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピン
   assert.ok(alt.includes('<span>楽天・Yahoo!の<wbr />価格を見る</span>'));
   assert.ok(alt.includes('aria-label={`楽天・Yahoo!の価格を見る（${p.name}）`}'));
   assert.doesNotMatch(alt, /価格を(<wbr \/>)?比べる/);
-  // スマホでは縦に1つずつ（半分の幅では5行になる）。広い画面では価格のボタンが上の段に幅いっぱい、Qoo10・Yahoo!ショッピングはその下に2列
+  // スマホでは縦に1つずつ（半分の幅では5行になる）。広い画面では価格のボタンが上の段に幅いっぱい、Qoo10・@cosme・Yahoo!ショッピングはその下に2列
   assert.ok(alt.includes('<div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">'));
   assert.ok(alt.includes('className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}'));
-  assert.ok(alt.includes("className={`${yahooSearchUrl ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
-  assert.ok(alt.includes("className={`${qoo10Url ? '' : 'sm:col-span-2'} ${buttonSecondaryCompact}`}"));
+  for (const url of ['qoo10Url', 'cosmeUrl', 'yahooSearchUrl']) assert.ok(alt.includes(`className={\`\${wideIfLast(${url})} \${buttonSecondaryCompact}\`}`), url);
 });
 
 test('281. The first bubble offers 「💡 サンプル（例）で比較を試す」: the comparison is made on the server page, shown without any request, and every bubble and the card say it is an example; the sample products go into the lists only when the visitor has none of their own (docs/plans/launch-fixes-and-monetization-ui.md, Package 2.3)', async () => {
@@ -17309,7 +17314,8 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   // 規約に共有リンクが書いてある（同意の版は変えない）
   assert.ok(read('src/app/terms/page.tsx').includes('共有リンク（https://cosmetantei.app/#r=…）'));
   assert.ok(read('src/app/privacy/page.tsx').includes('共有リンク（https://cosmetantei.app/#r=…）'));
-  assert.strictEqual(LEGAL_VERSION, '2026-10-30-2');
+  // 後の改定（2026-12-08-2 の @cosme SHOPPING。test 299）で版は上がった
+  assert.ok(LEGAL_VERSION >= '2026-10-30-2');
 
   // 公式の SNS：ただのリンク（新しいタブ、Referer を送らない）。押すまで何も読み込まない
   assert.strictEqual(INSTAGRAM_URL, 'https://www.instagram.com/cosmetantei.app/');
@@ -18093,4 +18099,60 @@ test('298. Amazon links carry a tracking ID for where they sit (safe: the checke
     const count = (readFileSync(file, 'utf8').match(/buildAmazonAffiliateUrl\(/g) ?? []).length;
     assert.strictEqual(count, callers.filter(([f]) => f === file).length, `Amazon link without a placement: ${file}`);
   }
+});
+
+test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, id=/wOt58ozHfY, mid=14050): 「@cosmeで探す」 opens the search results for the product name wherever 「Qoo10で探す」 is, and @cosme product pages in prices are wrapped the same way; terms, privacy, the consent dialog and the disclosure name LinkShare and visitors are asked to agree again (owner 2026-12-08, Package 3)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { buildCosmeAffiliateUrl, buildCosmeSearchUrl, wrapCosmeAffiliateUrl } = await import('../src/lib/services/cosme-affiliate');
+  const { shopSearchQuery } = await import('../src/lib/services/search-link-query');
+  const DEEPLINK = 'https://click.linksynergy.com/deeplink?id=/wOt58ozHfY&mid=14050&murl=';
+
+  // 検索結果のページは、サイトの検索欄と同じ形（name= に検索語）
+  const query = shopSearchQuery('キュレル', '潤浸保湿 化粧水');
+  assert.ok(query);
+  assert.strictEqual(buildCosmeSearchUrl('キュレル', '潤浸保湿 化粧水'), `https://www.cosme.com/products/list.php?name=${encodeURIComponent(query)}`);
+  const link = buildCosmeAffiliateUrl('キュレル', '潤浸保湿 化粧水')!;
+  assert.ok(link.startsWith(DEEPLINK));
+  // リンクシェアが murl を1回戻すと、@cosme の検索結果のページになる。オーナーがリンクビルダーで作ったリンク（「キュレル 化粧水」）と同じ形
+  const builderSample = `${DEEPLINK}https%3A%2F%2Fwww.cosme.com%2Fproducts%2Flist.php%3Fname%3D%E3%82%AD%E3%83%A5%E3%83%AC%E3%83%AB%2520%E5%8C%96%E7%B2%A7%E6%B0%B4`;
+  const landing = (href: string) => new URL(new URL(href).searchParams.get('murl')!);
+  const sample = landing(builderSample);
+  const ours = landing(wrapCosmeAffiliateUrl(`https://www.cosme.com/products/list.php?name=${encodeURIComponent('キュレル 化粧水')}`));
+  assert.strictEqual(ours.origin + ours.pathname, sample.origin + sample.pathname);
+  assert.strictEqual(ours.searchParams.get('name'), 'キュレル 化粧水');
+  assert.strictEqual(sample.searchParams.get('name'), 'キュレル 化粧水');
+  assert.strictEqual(landing(link).searchParams.get('name'), query);
+  // 検索語が作れないときはリンクを出さない（Qoo10 と同じ）
+  assert.strictEqual(buildCosmeAffiliateUrl('ニベア', '【公式】 500ml'), null);
+  assert.strictEqual(buildCosmeAffiliateUrl('', ''), null);
+
+  // Qoo10 の検索リンクがある画面には、@cosme の検索リンクもある（PR の表示・検索結果の注意書きにも名前を書く）
+  for (const file of [
+    'src/components/chat/AnalyzedProductShopLinks.tsx',
+    'src/components/chat/AmazonAlternativeCard.tsx',
+    'src/components/chat/ProductSuggestionCard.tsx',
+    'src/components/chat/PriceResultCard.tsx',
+  ]) {
+    const src = readFileSync(file, 'utf8');
+    assert.ok(src.includes('buildQoo10AffiliateUrl(') && src.includes('buildCosmeAffiliateUrl('), file);
+    assert.match(src, /href=\{cosmeUrl\}\s*target="_blank"\s*rel="[^"]*\bsponsored\b[^"]*"/, `${file}: the @cosme link is rel=sponsored`);
+    assert.ok(src.includes('「@cosmeで探す」'), `${file}: the PR and search-results notes name the link`);
+  }
+  // 価格のカード：@cosme の価格が並んでいれば、検索のリンクは出さない（Yahoo!ショッピングと同じ）
+  assert.match(readFileSync('src/components/chat/PriceResultCard.tsx', 'utf8'), /o\.marketplace === '@cosme SHOPPING'/);
+
+  // 規約・ポリシー・確認画面・アフィリエイトの表示。サイトコードはリンクと同じ値
+  const siteCode = readFileSync('src/lib/services/cosme-affiliate.ts', 'utf8').match(/deeplink\?id=([^&]+)&/)![1];
+  const privacy = readFileSync('src/app/privacy/page.tsx', 'utf8');
+  assert.ok(privacy.includes(`<code>id=${siteCode}</code>`));
+  assert.strictEqual(privacy.split('リンクシェア・ジャパン株式会社').length - 1, 2, 'Section 5 and section 7.2');
+  assert.ok(privacy.includes('https://jp.linkshare.com/privacy'));
+  assert.ok(readFileSync('src/app/terms/page.tsx', 'utf8').includes('<li><strong>リンクシェア アフィリエイト</strong>：リンクシェア・ジャパン株式会社</li>'));
+  assert.ok(readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8').includes('Qoo10・@cosme SHOPPING）へのリンク'));
+  const { AFFILIATE_DISCLOSURE, LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  assert.ok(AFFILIATE_DISCLOSURE.includes('リンクシェア（@cosme SHOPPING）'));
+  // 新しい送信先なので、同意をもう一度お願いする
+  const { CONSENT_VERSION } = await import('../src/lib/consent');
+  assert.ok(LEGAL_VERSION >= '2026-12-08-2' && LEGAL_REVISED >= LEGAL_VERSION);
+  assert.strictEqual(CONSENT_VERSION, LEGAL_VERSION);
 });
