@@ -19,9 +19,9 @@ export type AffiliatePlacement = 'safe' | 'alt' | 'price';
  * そのタグを書く（テスト 298）。docs/plans/post-launch-production-and-growth.md の Package 3
  */
 export const AMAZON_PLACEMENT_TAGS: Readonly<Record<AffiliatePlacement, string>> = {
-  safe: '',
-  alt: '',
-  price: '',
+  safe: 'cosmesafe-22',
+  alt: 'cosmealt-22',
+  price: 'cosmeprice-22',
 };
 
 /** 置いた場所の Amazon のトラッキングID（未設定なら既定のタグ） */

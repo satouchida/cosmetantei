@@ -72,7 +72,9 @@ export const LEGAL_VERSION = '2026-10-30-2';
  */
 /* （2026-12-03：利用規約第10条第1項・第11条に SudachiDict（読みの辞書）のライセンスクレジット。外部への送信は無く、同意の版は据え置き。
  *  docs/plans/same-phrase-any-script.md） */
-export const LEGAL_REVISED = '2026-12-03';
+/* （2026-12-08：プライバシーポリシー第7条2.の Amazon の行に、リンクを置いた場所ごとのトラッキングID（cosmesafe-22・cosmealt-22・cosmeprice-22）。
+ *  送信先・送信する情報の種類（アソシエイトの識別タグ）は変わらず、同意の版は据え置き。amazon-affiliate.ts の AMAZON_PLACEMENT_TAGS） */
+export const LEGAL_REVISED = '2026-12-08';
 
 /** '2026-10-20' → '2026年10月20日'（同じ日の2回目の改定の '2026-10-30-2' も年月日だけ） */
 export function formatLegalDate(version: string): string {

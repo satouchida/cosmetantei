@@ -250,7 +250,7 @@ export default function PrivacyPage() {
         <tbody>
           <tr>
             <td><strong>アマゾンジャパン合同会社 / Amazon.com Services LLC</strong>（Amazonアソシエイト・プログラム）</td>
-            <td>クリック日時、閲覧端末の識別情報（Cookie等）、アソシエイトの識別タグ（<code>tag=cosmetantei22-22</code>）</td>
+            <td>クリック日時、閲覧端末の識別情報（Cookie等）、アソシエイトの識別タグ（リンクを置いた場所ごとのタグ：調べたコスメの販売ページは<code>tag=cosmesafe-22</code>、代わりの商品は<code>tag=cosmealt-22</code>、販売価格は<code>tag=cosmeprice-22</code>、それ以外は<code>tag=cosmetantei22-22</code>。どれも本サイトのタグで、利用者ごとには変わりません）</td>
             <td>適切な商品購入ページへの誘導、および適格販売に伴う紹介料の計測・算定のため</td>
             <td>
               商品の購入実績および広告成果の追跡・認証、不正クリックの検知、自社サービスの改善および広告の配信のために利用されます。

@@ -15986,7 +15986,8 @@ test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji
   const terms = fs.readFileSync('src/app/terms/page.tsx', 'utf-8');
   assert.ok(terms.includes('SudachiDict ライセンスクレジット') && terms.includes('Apache License 2.0') && terms.includes('UniDic'));
   const site = await import('../src/lib/site');
-  assert.strictEqual(site.LEGAL_REVISED, '2026-12-03');
+  // この後の改定（2026-12-08 の Amazon の場所ごとのトラッキングID。test 298）で、日付はこれより後になりうる
+  assert.ok(site.LEGAL_REVISED >= '2026-12-03');
   assert.strictEqual(site.LEGAL_VERSION, '2026-10-30-2');
 });
 
