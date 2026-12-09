@@ -58,12 +58,13 @@ export function withoutShopData(product: Product): Product {
   return copy;
 }
 
-/** 保存してよい製品（入力した成分表示・お店の商品説明から読んだ成分は保存しない） */
+/** 保存・書き出ししてよい製品（入力した成分表示・お店の商品説明から読んだ成分・サンプルの製品は保存しない） */
 export function isPersistable(product: Product): boolean {
   // お店の商品説明から読んだ成分：楽天は規約（第10条 (9)）で保存できない。Yahoo! の分は、サーバーが30日まで
   // 出典とクレジットを付けて出すだけにし、ブラウザ・書き出したファイルには残さない（LINEヤフー共通利用規約 8.1・8.3。
-  // オーナーの判断 2026-10-31）
-  return !isUserLabelProduct(product) && !isSellerTextProduct(product);
+  // オーナーの判断 2026-10-31）。サンプル（sample_）は使い方の例の成分で、実際の製品の全成分ではないので、
+  // 保存・画像・共有のリンクに入れない（実在の商品名で例の成分が広まらないように）
+  return !isUserLabelProduct(product) && !isSellerTextProduct(product) && !isSampleProduct(product);
 }
 
 /**

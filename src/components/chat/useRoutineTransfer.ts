@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { ChatMessage, Product } from '@/lib/types';
 import { getUsableSnapshot, isPersistable, MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
+import { isSampleProduct } from '@/lib/sample-routine';
 import {
   getExportReminderOffServerSnapshot,
   isExportReminderOff,
@@ -111,11 +112,15 @@ export function useRoutineTransfer({
   /** 画像で保存・共有する。気をつけたい成分は、最近の差分分析の結果から */
   const handleExportImage = () => {
     exportedListsRef.current = listsKey;
-    const latest = [...messages].reverse().find((m) => m.differentialAnalysis)?.differentialAnalysis;
+    // サンプルの比較の結果は使わない（例の成分の結果で、利用者の結果ではない）
+    const latest = [...messages].reverse().find((m) => !m.sample && m.differentialAnalysis)?.differentialAnalysis;
     setIsSidebarOpen(false);
     setRoutineExport({
-      // サンプル（sessionOnly）は書き出さない（読み込むと保存されてしまう）
-      snapshot: { badProducts, usable: usable.filter((e) => !e.sessionOnly) },
+      // サンプル（sample_・sessionOnly）は書き出さない（読み込むと保存されてしまう。画像では「保存しない製品」とも数えない）
+      snapshot: {
+        badProducts: badProducts.filter((p) => !isSampleProduct(p)),
+        usable: usable.filter((e) => !e.sessionOnly && !isSampleProduct(e.product)),
+      },
       culprits: latest?.culprits.map((c) => c.nameJa) ?? [],
     });
   };

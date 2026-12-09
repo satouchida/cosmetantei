@@ -77,7 +77,11 @@ export const LEGAL_VERSION = '2026-12-08-2';
  *  docs/plans/same-phrase-any-script.md） */
 /* （2026-12-08：プライバシーポリシー第7条2.の Amazon の行に、リンクを置いた場所ごとのトラッキングID（cosmesafe-22・cosmealt-22・cosmeprice-22）。
  *  送信先・送信する情報の種類（アソシエイトの識別タグ）は変わらず、同意の版は据え置き。amazon-affiliate.ts の AMAZON_PLACEMENT_TAGS） */
-export const LEGAL_REVISED = '2026-12-08-2';
+/* （2026-12-10：プライバシーポリシーを実装に合わせた（docs/plans/privacy-policy-audit-fixes-2026-12-09.md）。第2条第1号（Workers Logs の
+ *  目的・残す項目）、第2条第4号（「どうなった？」のメモは送らず保存しない）、第2条第6号（語・成分・商品種類の判定 30日、一時的な記録 1〜2分）、
+ *  第5条（Gemini に送る情報・目的、リンクシェアの送る情報）、第6条（リンクシェアの海外への移転、シンガポール・インドの制度）。新しい送信先・
+ *  利用目的は無く（リンクシェアは 2026-12-08-2 で同意済み）、同意の版は据え置き） */
+export const LEGAL_REVISED = '2026-12-10';
 
 /** '2026-10-20' → '2026年10月20日'（同じ日の2回目の改定の '2026-10-30-2' も年月日だけ） */
 export function formatLegalDate(version: string): string {

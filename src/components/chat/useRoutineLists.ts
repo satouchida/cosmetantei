@@ -125,7 +125,7 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
     const addedAt = currentTime();
     updateUsable((prev) => [...prev, { product, addedAt, inUse: true }]);
     showToast(
-      isPersistable(product)
+      isPersistable(product) || isSampleProduct(product)
         ? `「${product.name}」を【使えるコスメ】に追加しました`
         : `「${product.name}」を【使えるコスメ】に追加しました（入力した成分表示・お店の商品説明から読んだ成分は保存しません）`
     );

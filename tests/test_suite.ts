@@ -6840,7 +6840,8 @@ test('109. Terms and privacy pages: required notices, and the facts they state m
   assert.match(read('src/lib/services/brand-check.ts'), /BRAND_VERDICT_TTL_SECONDS = 60 \* 60 \* 24 \* 90;/);
   assert.ok(privacy.includes('最長90日') && privacy.includes('最長30日'));
   // 短期の保存（判定・検索結果・AI の応答文）は 5分〜7日（2026-11-09。最短は検索結果が無かったときの5分。上で確かめた）
-  assert.ok(privacy.includes('短期間（5分〜7日。ブランド名の確認結果は最長90日）'));
+  assert.ok(privacy.includes('短期間（5分〜7日。語・成分・商品種類の判定結果は最長30日、ブランド名の確認結果は最長90日。一時的な失敗・処理中の記録は1〜2分）'));
+  assert.match(read('src/lib/services/decision-judge.ts'), /VERDICT_TTL_MS = 30 \* 24 \* 60 \* 60 \* 1000;/);
   assert.match(read('src/lib/services/chat-replies.ts'), /CAUSE_CACHE_TTL_SECONDS = 60 \* 60 \* 24 \* 7;/);
 
   // 外部送信規律：トップ画面から1回の操作で届く（コメントにしたものは数えない）・サイトマップにも載せる
@@ -18145,7 +18146,7 @@ test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, i
   const siteCode = readFileSync('src/lib/services/cosme-affiliate.ts', 'utf8').match(/deeplink\?id=([^&]+)&/)![1];
   const privacy = readFileSync('src/app/privacy/page.tsx', 'utf8');
   assert.ok(privacy.includes(`<code>id=${siteCode}</code>`));
-  assert.strictEqual(privacy.split('リンクシェア・ジャパン株式会社').length - 1, 2, 'Section 5 and section 7.2');
+  assert.strictEqual(privacy.split('リンクシェア・ジャパン株式会社').length - 1, 3, 'Section 5, section 6 and section 7.2');
   assert.ok(privacy.includes('https://jp.linkshare.com/privacy'));
   assert.ok(readFileSync('src/app/terms/page.tsx', 'utf8').includes('<li><strong>リンクシェア アフィリエイト</strong>：リンクシェア・ジャパン株式会社</li>'));
   assert.ok(readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8').includes('Qoo10・@cosme SHOPPING）へのリンク'));
@@ -18187,4 +18188,101 @@ test('300. The consent dialog says in one sentence what the site does, right und
   ]) assert.ok(dialog.includes(text), text);
   assert.strictEqual((dialog.match(/<li>/g) ?? []).length, 3);
   assert.doesNotMatch(dialog, /style=\{\{/);
+});
+
+test('301. Sample products (sample_, example ingredients under a real product name) are never saved, put in the list image or its share link, read back from a file or link, counted by the export reminder, or exported with the sample comparison\'s culprits; the export button stays off while the lists hold only samples (docs/plans/privacy-policy-audit-fixes-2026-12-09.md, Package 1)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { SAMPLE_MELANO, SAMPLE_CUREL, SAMPLE_IHADA } = await import('../src/lib/sample-routine');
+  const { isPersistable, serializeUsable, parseUsable } = await import('../src/lib/usable-products');
+  const share = await import('../src/lib/routine-share');
+  const now = Date.UTC(2026, 11, 10, 12);
+  for (const sample of [SAMPLE_MELANO, SAMPLE_CUREL, SAMPLE_IHADA]) assert.strictEqual(isPersistable(sample), false, sample.id);
+  const real = verifiedProduct({ id: 'obf_real1', brand: 'ブランドB', name: 'やさしい化粧水' });
+  assert.ok(isPersistable(real));
+
+  // 端末に保存しない・保存された分も読まない
+  const entries = [
+    { product: SAMPLE_CUREL, addedAt: now, inUse: true },
+    { product: real, addedAt: now, inUse: true },
+  ];
+  assert.deepStrictEqual(JSON.parse(serializeUsable(entries)).map((e: { product: { id: string } }) => e.product.id), ['obf_real1']);
+  assert.deepStrictEqual(parseUsable(JSON.stringify(entries)).map((e) => e.product.id), ['obf_real1']);
+
+  // 画像のデータと共有のリンクに入れない。書き換えたファイル・リンクの sample_ も読まない
+  const snapshot = { badProducts: [SAMPLE_MELANO], usable: [{ product: SAMPLE_CUREL, addedAt: now, inUse: true }] };
+  const text = share.serializeRoutine(snapshot, now);
+  const data = JSON.parse(text);
+  assert.deepStrictEqual([data.bad, data.usable], [[], []]);
+  assert.ok(!text.includes('sample_') && !text.includes('ロート製薬'), text);
+  // 本物の製品と並べる（読み込みは成功し、サンプルだけ落ちる）
+  const realBad = verifiedProduct({ id: 'web_real2', brand: 'ブランドA', name: '刺激の美容液', ingredients: ['水', '香料'] });
+  const forged = JSON.stringify({
+    ...data,
+    bad: [SAMPLE_MELANO, realBad],
+    usable: [{ product: SAMPLE_CUREL, addedAt: now, inUse: true }, { product: real, addedAt: now, inUse: true }],
+  });
+  const back = share.parseRoutine(forged, now);
+  assert.ok(back, 'The rest of the file is still read');
+  assert.deepStrictEqual(back.badProducts.map((p) => p.id), ['web_real2']);
+  assert.deepStrictEqual(back.usable.map((e) => e.product.id), ['obf_real1']);
+  const mixed = {
+    badProducts: [SAMPLE_MELANO, realBad],
+    usable: [{ product: SAMPLE_CUREL, addedAt: now, inUse: true }, { product: real, addedAt: now, inUse: true }],
+  };
+  const link = await share.encodeShareLink(mixed);
+  assert.ok(link && !link.includes('sample_'));
+  const fragment = share.shareFragment(link);
+  assert.ok(fragment);
+  const fromLink = await share.decodeShareFragment(fragment, now);
+  assert.ok(fromLink);
+  assert.deepStrictEqual([fromLink.badProducts.map((p) => p.id), fromLink.usable.map((e) => e.product.id)], [['web_real2'], ['obf_real1']]);
+
+  // 書き出しの画面：サンプルの比較の結果・サンプルの製品を渡さない（「保存しない製品」とも数えない）
+  const transfer = readFileSync('src/components/chat/useRoutineTransfer.ts', 'utf8');
+  assert.match(transfer, /find\(\(m\) => !m\.sample && m\.differentialAnalysis\)/);
+  assert.match(transfer, /badProducts: badProducts\.filter\(\(p\) => !isSampleProduct\(p\)\)/);
+  assert.match(transfer, /usable: usable\.filter\(\(e\) => !e\.sessionOnly && !isSampleProduct\(e\.product\)\)/);
+  // サンプルだけのときは書き出しのボタンを押せない。読み込みの確認・リストの注記はサンプルを「入力した成分表示」と数えない
+  assert.match(readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8'), /const isEmpty = !hasOwnProducts\(badProducts, usable\);/);
+  assert.match(readFileSync('src/components/chat/ChatDialogs.tsx', 'utf8'), /filter\(\(p\) => !isSampleProduct\(p\) && !isPersistable\(p\)\)/);
+  assert.match(readFileSync('src/components/routine/UsableProductsSection.tsx', 'utf8'), /\{sessionOnly \|\| isSampleProduct\(p\)\s*\? '・サンプルなので保存しません'/);
+});
+
+test('302. The privacy policy matches the code: Workers Logs purposes and fields (第2条第1号), the 「どうなった？」 memo is never sent or saved (第2条第4号), judgement caches up to 30 days and short records 1–2 minutes (第2条第6号), what Gemini receives (第5条), LinkShare\'s data and its transfers abroad with the Singapore and India regimes (第5条・第6条); consent version unchanged (docs/plans/privacy-policy-audit-fixes-2026-12-09.md, Package 2)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (path: string) => readFileSync(path, 'utf8');
+  const privacy = read('src/app/privacy/page.tsx');
+  // 第2条第1号：Workers Logs は改善にも使う。入力文・アドレス・IP は残さない（invocation logs は切ってある）
+  assert.ok(privacy.includes('障害の調査および検索・提案の精度改善のための記録（Cloudflare Workers Logs、最長3日）には、要求のアドレス、利用者の入力文やIPアドレスは残さず、件数・状態コード・参照先サイトのホスト名・一致しなかった公開製品候補の名称等のみを残します。'));
+  assert.match(read('wrangler.toml'), /invocation_logs = false/);
+  assert.match(read('src/lib/services/live-cosmetics-service.ts'), /function logSearchMiss\(researched: Product\[\], valid: Product\[\], closeMatches: number\)/);
+  // 第2条第4号：メモは画面の中だけ（保存・書き出しのコードに出てこない。テスト 284 も確かめる）
+  assert.ok(privacy.includes('「どうなった？」のメモも、ページを開いている間だけブラウザ内で保持され、当方のサーバーへの送信、端末への保存、および保存・共有用の画像やリンクへの記録は行いません。'));
+  assert.match(read('src/components/chat/useRoutineLists.ts'), /useState<SymptomTags>\(NO_SYMPTOMS\)/);
+  // 第2条第6号：判定の帳面 30日、一時的な失敗 1分・処理中 2分（KV の最短は60秒）
+  assert.match(read('src/lib/services/decision-judge.ts'), /VERDICT_TTL_MS = 30 \* 24 \* 60 \* 60 \* 1000;/);
+  assert.match(read('src/lib/services/dynamic-ingredient-service.ts'), /TRANSIENT_FAILURE_TTL_SECONDS = 60;/);
+  assert.match(read('src/lib/services/web-research.ts'), /RUNNING_TTL_SECONDS = 120;/);
+  assert.match(read('src/lib/server/cache.ts'), /MIN_KV_TTL_SECONDS = 60;/);
+  assert.ok(privacy.includes('語・成分・商品種類の判定結果は最長30日') && privacy.includes('一時的な失敗・処理中の記録は1〜2分'));
+  // 第5条：Gemini に送るもの（ブランド名の確認・判定・ページの読み取り）
+  assert.match(read('wrangler.toml'), /BRAND_SECOND_OPINION = "gemini"/);
+  assert.match(read('src/lib/services/page-reader.ts'), /urlContext: true/);
+  for (const text of ['ブランド名候補', '検索・依頼から取り出した語', '公開WebページのURL', '公開Webページからの成分読み取り・翻訳', 'ブランド名・語・成分・商品種類の判定']) {
+    assert.ok(privacy.includes(text), text);
+  }
+  // 第5条・第6条：リンクシェアの送る情報と海外への移転（第7条2.と同じ国）
+  assert.ok(privacy.includes('<td>日本（海外への移転は第6条・第7条2.参照）</td>'));
+  assert.ok(privacy.includes('提携リンク経由のアクセス情報（Cookie等）、アフィリエイトのサイトコード'));
+  assert.ok(privacy.includes('リンクシェア・ジャパン株式会社は、提携リンク経由で取得した情報をアメリカ合衆国・シンガポール共和国・インド等に移転することがあるとしています'));
+  assert.ok(privacy.includes('米国・シンガポール・インド等に移転することがあるとしています'), 'Section 7.2 names the same countries');
+  assert.ok(privacy.includes('<strong>シンガポール共和国</strong>') && privacy.includes('PDPA'));
+  assert.ok(privacy.includes('<strong>インド</strong>') && privacy.includes('DPDP法'));
+  // 言い方の決まり
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  assert.ok(!hasProhibitedClaim(privacy));
+  // 新しい送信先・利用目的は無いので同意の版は据え置き、改定日だけ進める
+  const { LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
+  assert.ok(LEGAL_REVISED >= '2026-12-09' && LEGAL_REVISED >= LEGAL_VERSION);
 });

@@ -2,6 +2,7 @@
 
 import React, { type RefObject } from 'react';
 import { UsableEntry } from '@/lib/usable-products';
+import { hasOwnProducts } from '@/lib/sample-routine';
 import { ClipboardList, X } from 'lucide-react';
 import type { Product } from '@/lib/types';
 import type { SymptomComparison, SymptomTag, SymptomTags } from '@/lib/symptom-tags';
@@ -74,7 +75,8 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
   onClose,
   closeButtonRef,
 }) => {
-  const isEmpty = badProducts.length + usable.length === 0;
+  // サンプルの製品だけなら、画像に入るものが無い（サンプルは書き出さない）
+  const isEmpty = !hasOwnProducts(badProducts, usable);
 
   return (
     <aside

@@ -3,6 +3,7 @@
 import React from 'react';
 import { CalendarClock, Layers, ShieldCheck } from 'lucide-react';
 import { isPersistable, STALE_AFTER_MONTHS, UsableEntry } from '@/lib/usable-products';
+import { isSampleProduct } from '@/lib/sample-routine';
 import { busyLook } from '../ui/design';
 import { SectionHeading } from './SectionHeading';
 import { EmptyState } from './EmptyState';
@@ -83,7 +84,7 @@ export const UsableProductsSection: React.FC<UsableProductsSectionProps> = ({
                   note={
                     <p className={`text-xs ${stale ? 'text-orange-800 font-semibold' : 'text-ink-muted'}`}>
                       {formatAddedDate(addedAt)}に追加{stale && `（${STALE_AFTER_MONTHS}か月以上前）`}
-                      {sessionOnly
+                      {sessionOnly || isSampleProduct(p)
                         ? '・サンプルなので保存しません'
                         : !isPersistable(p) && '・この商品は保存しません（入力した成分表示・お店の商品説明から読んだ成分）'}
                     </p>

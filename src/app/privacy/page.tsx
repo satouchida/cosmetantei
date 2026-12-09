@@ -7,7 +7,8 @@ import { ContactEmail } from '@/components/legal/ContactEmail';
 // 書いてある内容（Cookie の属性・保存するもの・送り先）は実装と合わせる：src/lib/server/session.ts、
 // src/lib/usable-products.ts・src/lib/client/export-reminder.ts、src/lib/routine-share.ts（画像・QR）、next.config.mjs（HSTS）、販売ページへのリンクの rel="noreferrer"、KV に保存するもの（cachePutJSON）、
 // 利用者ごとの1日の利用量（src/lib/server/spend-cap-core.ts の clientKey・cleanOldClients）、
-// Workers Logs（wrangler.toml の [observability]。要求のアドレスを残す invocation logs は切ってある）
+// Workers Logs（wrangler.toml の [observability]。要求のアドレスを残す invocation logs は切ってある）、
+// 「どうなった？」のメモ（src/lib/symptom-tags.ts。画面の中だけ）、判定の帳面（src/lib/services/decision-judge.ts の VERDICT_TTL_MS。30日）
 export const metadata: Metadata = {
   title: 'プライバシーポリシー',
   description: 'コスメ探偵（CosmeTantei）のプライバシーポリシーです。取得する情報、外部のサービスへの送信、電気通信事業法の外部送信規律に基づく公表事項を記載しています。',
@@ -40,7 +41,7 @@ export default function PrivacyPage() {
             <li>リクエストヘッダー（User-Agent、Referer、Sec-Fetch-Site、Origin、Accept-Language等）</li>
             <li>アクセス日時、HTTPステータスコード、レスポンスタイム</li>
             <li>ページの表示に関する計測情報（Cloudflare Web Analytics）：閲覧したページのアドレス、遷移元のアドレス、ブラウザの種類、ページの読み込みにかかった時間等。ページを開いた時点から送信されます。Cloudflare は、この情報で利用者を複数のサイトにわたって追跡しないとしています（第7条2.）。</li>
-            <li>これらは、ボット対策、回数制限、利用量の上限の管理および障害の調査に使用します。当方が保存するのは、利用者ごとのその日（UTC）の利用金額（IPアドレス、IPv4の/24の範囲、ホスティング事業者、セッションごと）のみで、前日までの分は、日が変わった後の利用の際に順に消去します。回数制限のための記録は1分以内に消えます。障害の調査のための記録（Cloudflare Workers Logs、最長3日）には、要求のアドレスやIPアドレスは残さず、件数・状態コード等のみを残します。</li>
+            <li>これらは、ボット対策、回数制限、利用量の上限の管理、障害の調査および本サービスの改善（ページの閲覧数・表示速度の集計を含みます）に使用します。当方が保存するのは、利用者ごとのその日（UTC）の利用金額（IPアドレス、IPv4の/24の範囲、ホスティング事業者、セッションごと）のみで、前日までの分は、日が変わった後の利用の際に順に消去します。回数制限のための記録は1分以内に消えます。障害の調査および検索・提案の精度改善のための記録（Cloudflare Workers Logs、最長3日）には、要求のアドレス、利用者の入力文やIPアドレスは残さず、件数・状態コード・参照先サイトのホスト名・一致しなかった公開製品候補の名称等のみを残します。</li>
           </ul>
         </li>
         <li>
@@ -67,7 +68,7 @@ export default function PrivacyPage() {
             <li>利用規約・本ポリシー（Cookieの使用を含みます。）に同意したこと、および同意した規約の版（キー名：<code>cosmetantei:consent:v1</code>）</li>
             <li>リストを画像で保存するおすすめを今後表示しない設定（キー名：<code>cosmetantei:export-reminder:v1</code>）</li>
             <li>これらのデータはユーザーのブラウザ内にのみ保存され、当方のサーバーに保管されることはありません。分析や組み合わせのチェックを行うときは、そのために必要な製品の情報だけを当方のサーバーへ送ります（応答に使う短期間の保存は第6号のとおりです）。リスト自体を当方のサーバーに保管することはありません。</li>
-            <li>「肌荒れしたコスメ」のリストは、ページを開いている間だけ保持され、端末にもサーバーにも保存されません。ページを閉じたあとも使いたい場合は、「リストを画像で保存・共有」で保存した画像（第5号）から読み込むことができます。</li>
+            <li>「肌荒れしたコスメ」のリストは、ページを開いている間だけ保持され、端末にもサーバーにも保存されません。ページを閉じたあとも使いたい場合は、「リストを画像で保存・共有」で保存した画像（第5号）から読み込むことができます。肌荒れしたコスメに付ける「どうなった？」のメモも、ページを開いている間だけブラウザ内で保持され、当方のサーバーへの送信、端末への保存、および保存・共有用の画像やリンクへの記録は行いません。</li>
             <li>以前の版で保存された「今使っているコスメ」のリスト（キー名：<code>cosmetantei:current-use:v1</code>）は、本サービスを開いたときに「使えるコスメ」のリストへ移し、元のデータは削除します。</li>
           </ul>
         </li>
@@ -91,7 +92,7 @@ export default function PrivacyPage() {
           <strong>公開されている製品情報の一時保存（キャッシュ）</strong>
           <ul>
             <li>検索・バーコード照合・Web調査で見つかった市販製品の公開情報（商品名、ブランド名、全成分表示、出典のページのアドレス等）、および成分の解説文は、応答を速くし外部APIの利用を減らすため、Cloudflare KV に一定期間（最長30日）保存し、ほかの利用者への表示にも使用します。</li>
-            <li>同じ理由で、入力に対する判定結果（入力の種類、検索結果の絞り込み、ブランド名の確認等）、検索結果、およびチャットの質問に対するAIの応答文を、Cloudflare KV に短期間（5分〜7日。ブランド名の確認結果は最長90日）保存し、同じ入力に対する応答に使用します。</li>
+            <li>同じ理由で、入力に対する判定結果（入力の種類、語・成分・商品種類の判定、検索結果の絞り込み、ブランド名の確認等）、検索結果、およびチャットの質問に対するAIの応答文を、Cloudflare KV に短期間（5分〜7日。語・成分・商品種類の判定結果は最長30日、ブランド名の確認結果は最長90日。一時的な失敗・処理中の記録は1〜2分）保存し、同じ入力に対する応答に使用します。</li>
             <li>これらの保存の際、検索語やチャット本文そのものは保存せず、保存の識別には入力内容から計算した復元できない値（SHA-256 ハッシュ値）を使用します。ユーザーが入力・撮影した成分表示やパッケージ画像は、これらの保存の対象になりません。</li>
           </ul>
         </li>
@@ -149,8 +150,8 @@ export default function PrivacyPage() {
           <tr>
             <td><strong>Google Gemini API</strong>（Google LLC）</td>
             <td>米国</td>
-            <td>成分表示画像（OCR用）、商品名、成分文字列、チャットの質問文</td>
-            <td>パッケージ画像の文字起こし、成分解説の生成、チャット応答の生成</td>
+            <td>成分表示画像（OCR用）、商品名、ブランド名候補、成分文字列、検索・依頼から取り出した語、公開WebページのURL、チャットの質問文</td>
+            <td>パッケージ画像の文字起こし、公開Webページからの成分読み取り・翻訳、ブランド名・語・成分・商品種類の判定、成分解説の生成、チャット応答の生成</td>
           </tr>
           <tr>
             <td><strong>Open Beauty Facts</strong>（Open Food Facts）</td>
@@ -196,8 +197,8 @@ export default function PrivacyPage() {
           </tr>
           <tr>
             <td><strong>リンクシェア</strong>（リンクシェア・ジャパン株式会社）</td>
-            <td>日本</td>
-            <td>提携リンク経由のアクセス情報、遷移先ページのアドレス（商品名等の検索語を含みます）</td>
+            <td>日本（海外への移転は第6条・第7条2.参照）</td>
+            <td>提携リンク経由のアクセス情報（Cookie等）、アフィリエイトのサイトコード、遷移先ページのアドレス（商品名等の検索語を含みます）</td>
             <td>@cosme SHOPPINGのアフィリエイトリンクの配信および成果計測</td>
           </tr>
           <tr>
@@ -213,13 +214,15 @@ export default function PrivacyPage() {
       <h2>第6条（外国にある第三者への移転に関する情報提供・法第28条対応）</h2>
       <p>本サービスが利用する外部事業者のうち、一部のサーバーおよび事業者は日本国外に所在しています。</p>
       <ol>
-        <li><strong>提供先の所在国</strong>：アメリカ合衆国（Cloudflare, Inc.、Google LLC、Exa Labs Inc.、Amazon.com Services LLC、Fastmail のサーバー）、フランス共和国（Linkup SAS、Open Food Facts）、オーストラリア連邦（Fastmail Pty Ltd）</li>
+        <li><strong>提供先の所在国</strong>：アメリカ合衆国（Cloudflare, Inc.、Google LLC、Exa Labs Inc.、Amazon.com Services LLC、Fastmail のサーバー）、フランス共和国（Linkup SAS、Open Food Facts）、オーストラリア連邦（Fastmail Pty Ltd）。また、リンクシェア・ジャパン株式会社は、提携リンク経由で取得した情報をアメリカ合衆国・シンガポール共和国・インド等に移転することがあるとしています（第7条2.参照）</li>
         <li>
           <strong>当該国の個人情報の保護に関する制度</strong>
           <ul>
             <li><strong>アメリカ合衆国</strong>：連邦レベルの包括的な個人情報保護法はなく、分野ごとの連邦法および州法（カリフォルニア州消費者プライバシー法等）により規律されています。</li>
             <li><strong>フランス共和国</strong>：欧州連合（EU）の一般データ保護規則（GDPR）が適用されており、個人情報保護委員会により、個人の権利利益を保護する上で日本と同等の水準にあると認められる個人情報の保護に関する制度を有している国として指定されています。</li>
             <li><strong>オーストラリア連邦</strong>：個人情報の保護に関する包括的な法律（1988年プライバシー法）があり、事業者にはオーストラリアプライバシー原則（APPs）が適用されます。</li>
+            <li><strong>シンガポール共和国</strong>：個人情報の保護に関する包括的な法律（2012年個人データ保護法：PDPA）があり、民間事業者による個人データの取得・利用・開示および国外への移転が規律されています。</li>
+            <li><strong>インド</strong>：2023年デジタル個人データ保護法（DPDP法）が制定され、段階的に施行されています。施行までの間は、情報技術法（2000年）およびこれに基づく規則により、機微な個人データ等の取扱いが規律されています。</li>
             <li>各国の制度については、個人情報保護委員会「<ExternalLink href="https://www.ppc.go.jp/personalinfo/legal/kaiseihogohou/#gaikoku">外国における個人情報の保護に関する制度等の調査</ExternalLink>」もご参照ください。</li>
           </ul>
         </li>

@@ -9,6 +9,7 @@ import { RoutineImportDialog } from '../routine/RoutineImportDialog';
 import { ChoiceDialog } from '../routine/ChoiceDialog';
 import { ExportReminderDialog } from '../routine/ExportReminderDialog';
 import { isPersistable } from '@/lib/usable-products';
+import { isSampleProduct } from '@/lib/sample-routine';
 import { turnOffExportReminder } from '@/lib/client/export-reminder';
 import { ROUTINE_QR_READER_ID } from './chat-helpers';
 import type { useRoutineLists } from './useRoutineLists';
@@ -94,7 +95,7 @@ export const ChatDialogs: React.FC<ChatDialogsProps> = ({
           snapshot={routineImport.snapshot}
           namesOnly={routineImport.namesOnly}
           hasCurrentLists={routineCount > 0}
-          typedLabelsLost={[...badProducts, ...usable.map((e) => e.product)].filter((p) => !isPersistable(p)).length}
+          typedLabelsLost={[...badProducts, ...usable.map((e) => e.product)].filter((p) => !isSampleProduct(p) && !isPersistable(p)).length}
           onImport={applyImport}
           onClose={() => setRoutineImport(null)}
           fallbackFocus={() => menuButtonRef.current}
