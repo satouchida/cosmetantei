@@ -18156,3 +18156,35 @@ test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, i
   assert.ok(LEGAL_VERSION >= '2026-12-08-2' && LEGAL_REVISED >= LEGAL_VERSION);
   assert.strictEqual(CONSENT_VERSION, LEGAL_VERSION);
 });
+
+test('300. The consent dialog says in one sentence what the site does, right under its heading, and is spaced to fit a phone screen (375×600, 360×640) without scrolling; the consent text, the links and the button are unchanged (Package 4, Option 4A, owner 2026-12-08)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dialog = readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8');
+  const lead = '肌荒れの原因になりうる成分の候補と、その候補を含まない商品を探せます（登録不要・現在無料）。';
+  // 見出し → 説明の1文 → 注意の箇条書きの順（読み上げもこの順）
+  const order = /<h2 id="consent-title"[^>]*>\s*ご利用の前に\s*<\/h2>\s*<p[^>]*>([^<]+)<\/p>\s*<ul/.exec(dialog);
+  assert.ok(order, 'heading, lead, list in this order');
+  assert.strictEqual(order[1], lead);
+  // 言い方の決まり（安全の保証・診断の言い方をしない）。「現在無料」は利用規約第5条第2項（β版として無料）、「登録不要」は第1項
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  assert.ok(!hasProhibitedClaim(lead));
+  const terms = readFileSync('src/app/terms/page.tsx', 'utf8');
+  assert.ok(terms.includes('現在β版として無料で提供しています') && terms.includes('ユーザー登録、アカウント開設、ログイン等を必要とせず'));
+  // 余白を詰めた（収まることは Playwright で測った：375×600 で「同意して利用を始める」の下端が 584px、360×640 で 624px。
+  // この検査では測れないので、クラスが元に戻っていないことだけを見る）
+  assert.match(dialog, /className="px-5 py-4 space-y-2\.5[^"]*\bleading-normal\b[^"]*"/);
+  assert.doesNotMatch(dialog, /className="[^"]*\bp-5\b|leading-relaxed/);
+  // 同意の中身は変えない：3つの注意、規約・ポリシーへのリンク、ボタン
+  for (const text of [
+    '医療上の診断ではありません。皮膚に異常があるときは皮膚科専門医にご相談ください。',
+    'ボット対策と利用回数の上限の管理のため、このサイトの Cookie（<code>__Host-session</code>、有効期間24時間）を使用します。広告のための追跡には使用しません。',
+    'へのリンク（PR）を開くと、リンク先の事業者が Cookie 等で成果を計測します。',
+    '<a href="/terms" target="_blank" rel="noopener"',
+    '<a href="/privacy" target="_blank" rel="noopener"',
+    'をご確認のうえ、同意して利用を始めてください。',
+    'onClick={giveConsent}',
+    '同意して利用を始める',
+  ]) assert.ok(dialog.includes(text), text);
+  assert.strictEqual((dialog.match(/<li>/g) ?? []).length, 3);
+  assert.doesNotMatch(dialog, /style=\{\{/);
+});
