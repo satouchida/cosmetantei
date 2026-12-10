@@ -19,19 +19,30 @@ interface DifferentialResultCardProps {
   sample?: boolean;
 }
 
+// 見出しの大きさはカードの幅に合わせる（@container/diff の cqi。カードの中身の幅で測る）。
+// 入る幅があれば1行に収め、入らないときは語の切れ目（<wbr />・空白）でだけ折り返す（「原因候 / 補」のように語の途中で切れないように）。
+// 下限は rem なので、OS で文字を大きくした人の文字は小さくしない。そのときは語も1行に入らないので、
+// 中身の幅が rem で狭いとき（ふつうの文字の 320px はカード 11.5rem・枠 9.75rem。200% ではその約半分）は、ふつうの折り返し（「）」を行頭に置かない）に戻す。
+// 戻す幅は、いちばん長い語が下限の大きさでも入らなくなる幅：カードは「成分の比較結果」7字×1rem＋アイコンと間 2.5rem＝9.5rem、
+// 枠は「見直しのヒント」7字×0.8125rem＋1.25rem≒6.95rem（余裕をみて 8rem）
+/** 「成分の比較結果（原因候補）」（全角13字）。左のアイコンと間（2.5rem）を除いた幅に13字＋余裕が入る大きさ。16〜18px */
+const TITLE_SIZE = 'text-[length:clamp(1rem,calc((100cqi_-_2.5rem)/13.25),1.125rem)]';
+/** 「肌荒れしたコスメ (1品)」（全角約10.5字。「スキンケア見直しのヒント」は入らなければ <wbr /> で折る）。枠の中身の幅（@container）からアイコンと間（1.25rem）を除いて測る。13〜14px */
+const LIST_TITLE_SIZE = 'text-[length:clamp(0.8125rem,calc((100cqi_-_1.25rem)/10.75),0.875rem)]';
+
 export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ result, onPriceLookup, busy = false, sample = false }) => {
   const { badProducts, safeProducts, culprits, summaryJa, adviceJa, safeAlternatives, pairFindings } = result;
 
   return (
-    <div className={`my-3 p-4 sm:p-5 space-y-4 text-ink ${card}`}>
+    <div className={`@container/diff my-3 p-4 sm:p-5 space-y-4 text-ink ${card}`}>
       {/* Header Badge */}
       <div className="flex items-center gap-2 pb-3 border-b border-sand-200">
         <div className="w-8 h-8 shrink-0 rounded-full bg-tint-warning text-rose-700 flex items-center justify-center">
           <Flame className="w-[18px] h-[18px]" aria-hidden />
         </div>
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-ink leading-snug">
-            成分の比較結果（原因候補）
+          <h2 className={`${TITLE_SIZE} font-semibold text-ink leading-snug break-keep [overflow-wrap:anywhere] @max-[9.5rem]/diff:break-normal`}>
+            <span>成分の比較結果<wbr />（原因候補）</span>
             {sample && <span className={`ml-1.5 align-middle ${badge('neutral')}`}>サンプル</span>}
           </h2>
           <p className="text-xs text-ink-muted">問題なく使えるコスメに含まれる成分を除外し、原因になりうる成分の候補を絞り込みます</p>
@@ -42,10 +53,10 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
 
       {/* Comparison Overview */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div className={panel('warning')}>
-          <h3 className="font-semibold text-rose-800 flex items-center gap-1 mb-1">
-            <AlertCircle className="w-4 h-4" aria-hidden />
-            <span>肌荒れしたコスメ ({badProducts.length}品)</span>
+        <div className={`@container ${panel('warning')}`}>
+          <h3 className={`${LIST_TITLE_SIZE} font-semibold text-rose-800 flex items-center gap-1 mb-1`}>
+            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+            <span className="min-w-0 break-keep [overflow-wrap:anywhere] @max-[8rem]:break-normal">肌荒れしたコスメ ({badProducts.length}品)</span>
           </h3>
           <ul className="list-disc pl-5 text-ink space-y-0.5">
             {badProducts.map((p) => (
@@ -56,10 +67,10 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
           </ul>
         </div>
 
-        <div className={panel('safe')}>
-          <h3 className="font-semibold text-emerald-800 flex items-center gap-1 mb-1">
-            <CheckCircle2 className="w-4 h-4" aria-hidden />
-            <span>使えるコスメ ({safeProducts.length}品)</span>
+        <div className={`@container ${panel('safe')}`}>
+          <h3 className={`${LIST_TITLE_SIZE} font-semibold text-emerald-800 flex items-center gap-1 mb-1`}>
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+            <span className="min-w-0 break-keep [overflow-wrap:anywhere] @max-[8rem]:break-normal">使えるコスメ ({safeProducts.length}品)</span>
           </h3>
           {safeProducts.length > 0 ? (
             <ul className="list-disc pl-5 text-ink space-y-0.5">
@@ -146,10 +157,10 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
 
       {/* Dermatological Advice */}
       {adviceJa.length > 0 && (
-        <section className={`${panel('safe')} space-y-1.5`}>
-          <h3 className="flex items-center gap-1.5 font-semibold text-emerald-900">
-            <Sparkles className="w-4 h-4" aria-hidden />
-            <span>スキンケア見直しのヒント</span>
+        <section className={`@container ${panel('safe')} space-y-1.5`}>
+          <h3 className={`${LIST_TITLE_SIZE} flex items-center gap-1.5 font-semibold text-emerald-900`}>
+            <Sparkles className="w-4 h-4 shrink-0" aria-hidden />
+            <span className="min-w-0 break-keep [overflow-wrap:anywhere] @max-[8rem]:break-normal">スキンケア<wbr />見直しのヒント</span>
           </h3>
           <ul className="space-y-1 list-disc pl-5">
             {adviceJa.map((adv, idx) => (

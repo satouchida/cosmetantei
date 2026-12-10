@@ -18369,7 +18369,8 @@ test('304. First-visit and result-card copy: the welcome bubble names the two wa
     DEFAULT_LOADING_TEXT,
     LONG_WAIT_NOTE,
   ];
-  assert.ok(diff.includes(copy[0]) && diff.includes(copy[1]) && diff.includes(`<MedicalNotice subject="${copy[2]}" />`));
+  // 見出しは語の切れ目で折り返すので <wbr /> が入る（test 308）
+  assert.ok(diff.includes(`<span>${copy[0].replace('（', '<wbr />（')}</span>`) && diff.includes(copy[1]) && diff.includes(`<MedicalNotice subject="${copy[2]}" />`));
   assert.ok(!/差分分析の結果|明確な特有刺激成分/.test(diff));
   // サンプルの印は残す（test 281）
   assert.ok(diff.includes('サンプル'));
@@ -18468,4 +18469,29 @@ test('307. the search box placeholder fits a 320px phone: 「商品名・ブラ�
   assert.ok([...placeholder].length <= 10, placeholder);
   // 見えている言葉を、読み上げの名前が含む（WCAG 2.5.3）
   assert.ok(label.includes(placeholder), label);
+});
+
+test('308. The comparison card headings break only between phrases on a 320px phone and scale with the card: the title is sized by the card width (container units, 1rem–1.125rem) and breaks only as 「成分の比較結果 / （原因候補）」; 「肌荒れしたコスメ (n品)」, 「使えるコスメ (n品)」 and 「スキンケア / 見直しのヒント」 are sized by their panel (0.8125rem–0.875rem); rem floors keep enlarged text from shrinking, and narrow containers fall back to normal Japanese line breaking', async () => {
+  const { readFileSync } = await import('node:fs');
+  const diff = readFileSync('src/components/chat/DifferentialResultCard.tsx', 'utf8');
+  // カードが入れ物（@container/diff）。見出しの大きさは cqi で、下限・上限は rem
+  assert.ok(diff.includes('<div className={`@container/diff my-3 p-4'));
+  assert.ok(diff.includes("const TITLE_SIZE = 'text-[length:clamp(1rem,calc((100cqi_-_2.5rem)/13.25),1.125rem)]';"));
+  assert.ok(diff.includes("const LIST_TITLE_SIZE = 'text-[length:clamp(0.8125rem,calc((100cqi_-_1.25rem)/10.75),0.875rem)]';"));
+  // 見出し：語の途中では切らない（break-keep）。切れ目は <wbr />。狭い入れ物では、ふつうの折り返しに戻す
+  assert.ok(diff.includes('<h2 className={`${TITLE_SIZE} font-semibold text-ink leading-snug break-keep [overflow-wrap:anywhere] @max-[9.5rem]/diff:break-normal`}>'));
+  assert.ok(diff.includes('<span>成分の比較結果<wbr />（原因候補）</span>'));
+  assert.ok(!/<h2 className="text-lg/.test(diff));
+  // ふつうの折り返しに戻す幅は、いちばん長い語（7字）が下限の大きさで入らなくなる幅以上（下限や見出しを変えたら、ここも見直す）
+  const rem = (re: RegExp) => Number(re.exec(diff)?.[1]);
+  assert.ok(rem(/@max-\[(\d+(?:\.\d+)?)rem\]\/diff:break-normal/) >= 7 * 1 + 2.5);
+  assert.ok(rem(/@max-\[(\d+(?:\.\d+)?)rem\]:break-normal/) >= 7 * 0.8125 + 1.25);
+  // 一覧の見出し3つ：枠が入れ物、大きさは LIST_TITLE_SIZE、語の途中では切らない
+  const keep = '<span className="min-w-0 break-keep [overflow-wrap:anywhere] @max-[8rem]:break-normal">';
+  for (const text of ['肌荒れしたコスメ ({badProducts.length}品)', '使えるコスメ ({safeProducts.length}品)', 'スキンケア<wbr />見直しのヒント']) {
+    assert.ok(diff.includes(`${keep}${text}</span>`), text);
+  }
+  assert.strictEqual(diff.split('<h3 className={`${LIST_TITLE_SIZE} ').length - 1, 3);
+  for (const tone of ["panel('warning')", "panel('safe')"]) assert.ok(diff.includes(`<div className={\`@container \${${tone}}\`}>`), tone);
+  assert.ok(diff.includes("<section className={`@container ${panel('safe')} space-y-1.5`}>"));
 });
