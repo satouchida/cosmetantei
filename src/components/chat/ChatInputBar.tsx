@@ -110,7 +110,8 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
               if (!value.trim()) clearCandidates();
             }}
             aria-label="商品名・ブランド名で検索"
-            placeholder="商品名・ブランド名で検索（例：キュレル、アヌア）"
+            // 320px の画面でも切れない長さ（例は最初の吹き出しのボタンが見せる）。読み上げの名前は aria-label
+            placeholder="商品名・ブランド名"
             className="flex-1 min-w-0 h-12 px-2 text-sm bg-transparent focus:outline-hidden text-ink placeholder:text-gray-500 truncate"
           />
 

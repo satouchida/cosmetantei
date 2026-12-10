@@ -18364,7 +18364,7 @@ test('304. First-visit and result-card copy: the welcome bubble names the two wa
     'この比較結果',
     'Web上の販売ページ等から取得した成分表示のご注意',
     'Web取得データ',
-    '商品名・ブランド名で検索（例：キュレル、アヌア）',
+    '商品名・ブランド名',
     content,
     DEFAULT_LOADING_TEXT,
     LONG_WAIT_NOTE,
@@ -18446,7 +18446,7 @@ test('306. the search box is read aloud with the words it shows, and the header 
   // 入力欄：読み上げの名前は見えている案内の言葉と同じ（前の「コスメ名を入力」ではない）
   const bar = readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8');
   assert.ok(bar.includes('aria-label="商品名・ブランド名で検索"'));
-  assert.ok(bar.includes('placeholder="商品名・ブランド名で検索（例：キュレル、アヌア）"'));
+  assert.ok(bar.includes('placeholder="商品名・ブランド名"'));
   assert.ok(!bar.includes('コスメ名を入力'));
   // ヘッダーのボタン：比較リストの帯・引き出しと同じアイコン。☰（Menu）は使わない
   const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
@@ -18456,4 +18456,16 @@ test('306. the search box is read aloud with the words it shows, and the header 
   for (const f of ['src/components/chat/RoutineSummaryBar.tsx', 'src/components/routine/RoutineSidebar.tsx']) {
     assert.ok(readFileSync(f, 'utf8').includes('<ClipboardList'), f);
   }
+});
+
+test('307. the search box placeholder fits a 320px phone: 「商品名・ブランド名」 (9 full-width characters, 126px at 14px; the box has 154px for text in Chromium at 320px), and the read-aloud name still contains the visible words', async () => {
+  const { readFileSync } = await import('node:fs');
+  const bar = readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8');
+  const placeholder = /placeholder="([^"]+)"/.exec(bar)?.[1] ?? '';
+  const label = /aria-label="([^"]+)"[\s\S]{0,200}placeholder=/.exec(bar)?.[1] ?? '';
+  assert.strictEqual(placeholder, '商品名・ブランド名');
+  // 全角1文字 14px（text-sm）。320px の画面で文字に使える幅は 154px なので、11文字（154px）より短く
+  assert.ok([...placeholder].length <= 10, placeholder);
+  // 見えている言葉を、読み上げの名前が含む（WCAG 2.5.3）
+  assert.ok(label.includes(placeholder), label);
 });
