@@ -15,7 +15,7 @@ export const DataSourceDisclaimer: React.FC<DataSourceDisclaimerProps> = ({ data
     <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden />
     <div className="space-y-0.5">
       <span className="font-semibold block">
-        <span aria-hidden>🌐 </span>オンラインマーケットプレイス収集情報に関するご注意
+        <span aria-hidden>🌐 </span>Web上の販売ページ等から取得した成分表示のご注意
       </span>
       <p>{dataSourceDisclaimer}</p>
     </div>

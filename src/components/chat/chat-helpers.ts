@@ -30,7 +30,7 @@ export function messageMeta(prefix: string): { id: string; timestamp: number } {
 
 /** 応答待ちの間に、ほかのサーバーへの操作が押されたときの案内 */
 export const WAIT_MESSAGE = '前の返答を待っています。届いてから、もう一度お試しください。';
-export const DEFAULT_LOADING_TEXT = '成分データベースを解析中...';
+export const DEFAULT_LOADING_TEXT = '全成分データを照合しています…';
 /** 検索候補のトレイの id（入力欄の aria-controls） */
 export const SEARCH_TRAY_ID = 'search-tray';
 /** 画像から QR コードを読むときに html5-qrcode が使う要素（画面には出さない） */
@@ -39,20 +39,20 @@ export const ROUTINE_QR_READER_ID = 'routine-qr-reader';
 const MAX_ROUTINE_IMAGE_BYTES = 8_000_000;
 /** 画素数の上限。小さなファイルで巨大な大きさを書いた画像を、QR コードを探すために描かない */
 const MAX_ROUTINE_IMAGE_PIXELS = 16_000_000;
-export const IMPORT_FAILED = 'この画像からマイルーティンを読み込めませんでした。コスメ探偵で作った画像を選んでください。';
+export const IMPORT_FAILED = 'この画像から比較リストを読み込めませんでした。コスメ探偵で作った画像を選んでください。';
 
 /** 画像を読めなかった理由ごとの案内 */
 export const IMPORT_FAILURES = {
   too_large: 'ファイルが大きすぎます（8MBまで）。コスメ探偵で保存した画像を選んでください。',
   not_image: '画像として開けませんでした。PNG・JPEG の画像を選んでください。',
-  unreadable: 'この画像の中に、マイルーティンのデータとQRコードが見つかりませんでした。コスメ探偵で作った画像を、切り抜かずに選んでください。',
+  unreadable: 'この画像の中に、比較リストのデータとQRコードが見つかりませんでした。コスメ探偵で作った画像を、切り抜かずに選んでください。',
   failed: '画像を読み込めませんでした。もう一度お試しください。',
 } as const;
 type ImportFailure = keyof typeof IMPORT_FAILURES;
 
 export type ImportRead = { snapshot: RoutineSnapshot; namesOnly: boolean } | { failure: ImportFailure };
 
-/** 画像から、マイルーティンを読む。ファイルの中のデータを先に、無ければ QR コードを読む。読めなければ理由 */
+/** 画像から、比較リストを読む。ファイルの中のデータを先に、無ければ QR コードを読む。読めなければ理由 */
 export async function readRoutineImage(file: File): Promise<ImportRead> {
   if (file.size > MAX_ROUTINE_IMAGE_BYTES) return { failure: 'too_large' };
   const now = currentTime();
@@ -102,13 +102,14 @@ export function appendStats(list: Product[], incoming: Product[], taken: Set<str
 }
 
 /** 長く待つ操作の案内に足す文（Web を調べるときは1分ほどかかる） */
-export const LONG_WAIT_NOTE = '（Webで調べるときは1分ほどかかることがあります）';
+export const LONG_WAIT_NOTE = '（公式ページ等の全成分表示を確認するときは、30秒〜1分ほどかかることがあります）';
 /** この時間を過ぎても返事が無ければ、まだ調べていることを伝える */
 export const STILL_WORKING_AFTER_MS = 15_000;
 /** 失敗の吹き出しに付ける、同じ頼みごとをもう一度送るボタン */
 export const RETRY_LABEL = '🔁 もう一度送る';
 /** 一度押したら、同じ吹き出しでは調べ直さないボタン（有料の調べもの） */
-export const ONCE_PER_MESSAGE_LABELS = new Set(['🔎 Webで成分を調べ直す', '💴 この商品の価格を調べる', RETRY_LABEL, SEARCH_AGAIN_LABEL]);
+// 価格のボタンは前の文言も（開いたままのページで、前のサーバーが返したボタン。quick-replies.ts の LEGACY_ACTIONS）
+export const ONCE_PER_MESSAGE_LABELS = new Set(['🔎 Webで成分を調べ直す', '💴 楽天・Yahoo!の価格一覧を見る', '💴 この商品の価格を調べる', RETRY_LABEL, SEARCH_AGAIN_LABEL]);
 
 /** 頼み直して結果が変わりうる失敗か（通信・時間切れ・中止は null、408、サーバーの問題） */
 export const retryable = (status: number | null): boolean => status === null || status === 408 || status >= 500;

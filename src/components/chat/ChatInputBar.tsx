@@ -110,7 +110,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
               if (!value.trim()) clearCandidates();
             }}
             aria-label="コスメ名を入力"
-            placeholder="コスメ名を入力 (例: ちふれ リップ, キュレル泡洗顔, アヌア, メラノCC...)"
+            placeholder="商品名・ブランド名で検索（例：キュレル、アヌア）"
             className="flex-1 min-w-0 h-12 px-2 text-sm bg-transparent focus:outline-hidden text-ink placeholder:text-gray-500 truncate"
           />
 

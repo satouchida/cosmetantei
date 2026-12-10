@@ -12,7 +12,7 @@ import { listingCardLabels } from '@/lib/display-brand';
 
 interface AnalyzedProductShopLinksProps {
   product: Product;
-  /** 楽天・Yahoo! などの価格を調べる（チャットの「この商品の価格を調べる」と同じ） */
+  /** 楽天・Yahoo! などの価格を調べる（チャットの「楽天・Yahoo!の価格一覧を見る」と同じ） */
   onPriceLookup?: (product: Product) => void;
   /** 応答を待っている（押しても受け付けず、案内が出る） */
   busy?: boolean;
@@ -55,19 +55,19 @@ export const AnalyzedProductShopLinks: React.FC<AnalyzedProductShopLinksProps> =
         <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
       </a>
       {buttons.length > 0 && (
-        // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では「楽天・Yahoo!の価格を見る」が5行になる）、
+        // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では「楽天・Yahoo!の価格一覧を見る」が5行になる）、
         // 広い画面では2つずつ横に並べる（奇数なら最後は幅いっぱい）
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {canPrice && (
             <button
               type="button"
               onClick={() => onPriceLookup(product)}
-              aria-label={`楽天・Yahoo!の価格を見る（${spokenName}）`}
+              aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}
               aria-disabled={busy || undefined}
               className={`${wide('price')} ${buttonSecondaryCompact} ${busyLook}`}
             >
               <JapaneseYen className="w-4 h-4 shrink-0" aria-hidden />
-              <span>楽天・Yahoo!の<wbr />価格を見る</span>
+              <span>楽天・Yahoo!の<wbr />価格一覧を見る</span>
             </button>
           )}
           {qoo10Url && (

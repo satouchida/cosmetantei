@@ -19,7 +19,7 @@ interface RoutineSummaryBarProps {
   staleEntries: UsableEntry[];
 }
 
-/** スマホの登録状況のバー（マイルーティンを開く・差分分析のボタン）と、3か月以上前に追加したコスメの確認 */
+/** スマホの登録状況のバー（比較リストを開く・差分分析のボタン）と、3か月以上前に追加したコスメの確認 */
 export const RoutineSummaryBar: React.FC<RoutineSummaryBarProps> = ({
   badCount,
   usableCount,
@@ -30,7 +30,7 @@ export const RoutineSummaryBar: React.FC<RoutineSummaryBarProps> = ({
   staleEntries,
 }) => (
   <>
-    {/* スマホ：登録状況とマイルーティン（引き出し）を開くボタン。肌荒れしたコスメがあれば、ここから差分分析も始められる */}
+    {/* スマホ：登録状況と比較リスト（引き出し）を開くボタン。肌荒れしたコスメがあれば、ここから差分分析も始められる */}
     <div className="lg:hidden px-3 pt-3">
       <div className="max-w-[720px] mx-auto bg-white rounded-xl border border-sand-200 shadow-xs">
       <div className="pl-3 pr-1 py-1 flex items-center justify-between gap-2">
@@ -49,7 +49,7 @@ export const RoutineSummaryBar: React.FC<RoutineSummaryBarProps> = ({
           aria-expanded={isSidebarOpen}
           className="min-h-12 pl-3 pr-2 rounded-lg text-sage-700 hover:bg-surface-container active:bg-surface-container-high text-sm font-semibold flex items-center gap-0.5 shrink-0"
         >
-          マイルーティン
+          比較リスト
           <ChevronRight className="w-4 h-4" aria-hidden />
         </button>
       </div>

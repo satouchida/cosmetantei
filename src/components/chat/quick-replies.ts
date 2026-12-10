@@ -50,14 +50,14 @@ const PROMPT_SAFE_PRODUCT =
 
 const ACTIONS: Readonly<Record<string, QuickReplyAction>> = {
   // 例として表示している商品は、商品名だけを送る（検索に余計な文言を含めない）
-  '⚡️ メラノCCで赤みが出た': { kind: 'send', text: 'メラノCC' },
+  '⚡️ メラノCCの成分を調べる': { kind: 'send', text: 'メラノCC' },
   '🔍 キュレルの泡洗顔を調べる': { kind: 'send', text: 'キュレル 泡洗顔料' },
   '🧴 キュレルの泡洗顔を調べる': { kind: 'send', text: 'キュレル 泡洗顔料' },
   '💧 トリデンのセラムを調べる': { kind: 'send', text: 'トリデン セラム' },
 
   '🚨 このアイテムで肌荒れした（原因をさがす）': { kind: 'add_analyzed', list: 'bad' },
   '✅ 使えている（リストに追加）': { kind: 'add_analyzed', list: 'safe' },
-  '💴 この商品の価格を調べる': { kind: 'price_analyzed' },
+  '💴 楽天・Yahoo!の価格一覧を見る': { kind: 'price_analyzed' },
   '🔎 Webで成分を調べ直す': { kind: 'research_analyzed' },
   '🔁 もう一度送る': { kind: 'retry' },
   [SEARCH_AGAIN_LABEL]: { kind: 'search_again' },
@@ -91,6 +91,10 @@ const LEGACY_ACTIONS: Readonly<Record<string, QuickReplyAction>> = {
   '✅ 普段使えているコスメを入力する': ACTIONS['✅ 使えるコスメを入力する'],
   // 2026-11-09 の文言（「使えるコスメ」に短くする前）
   '✅ 使えているコスメを入力する': ACTIONS['✅ 使えるコスメを入力する'],
+  // 2026-12-10 の文言（商品を調べるだけなのに、赤みを記録するように読めた）
+  '⚡️ メラノCCで赤みが出た': ACTIONS['⚡️ メラノCCの成分を調べる'],
+  // 2026-12-10 の文言（カードの価格のボタンと名前を合わせる前）
+  '💴 この商品の価格を調べる': ACTIONS['💴 楽天・Yahoo!の価格一覧を見る'],
 };
 
 export function getQuickReplyAction(label: string): QuickReplyAction {

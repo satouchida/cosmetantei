@@ -131,7 +131,7 @@ export function useRoutineTransfer({
       return;
     }
     if (isEmptySnapshot(found.snapshot)) {
-      showToast('この画像のマイルーティンは空でした（読み込めるコスメがありません）。', 'error');
+      showToast('この画像の比較リストは空でした（読み込めるコスメがありません）。', 'error');
       return;
     }
     setToastMessage(null);
@@ -190,8 +190,8 @@ export function useRoutineTransfer({
     setRoutineImport(null);
     showToast(
       skipped > 0
-        ? `マイルーティンを読み込みました（${skipped}点は、すでに登録済みか上限のため追加しませんでした）`
-        : 'マイルーティンを読み込みました'
+        ? `比較リストを読み込みました（${skipped}点は、すでに登録済みか上限のため追加しませんでした）`
+        : '比較リストを読み込みました'
     );
   };
 

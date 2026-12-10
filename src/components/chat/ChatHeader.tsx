@@ -20,7 +20,7 @@ interface ChatHeaderProps {
   onToggleSidebar: () => void;
 }
 
-/** 上のバー：ロゴ、バーコード読取・成分表示の入力のボタン、スマホのマイルーティンのボタン（数のバッジつき） */
+/** 上のバー：ロゴ、バーコード読取・成分表示の入力のボタン、スマホの比較リストのボタン（数のバッジつき） */
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
   scanButtonRef,
   labelButtonRef,
@@ -76,7 +76,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           aria-expanded={isSidebarOpen}
           aria-controls="routine-drawer"
           // 開閉は aria-expanded で伝え、名前は変えない。数のバッジは見た目だけなので、名前に数を入れる
-          aria-label={`マイルーティン（${routineCount}点${
+          aria-label={`比較リスト（${routineCount}点${
             staleCount > 0 ? `、${STALE_AFTER_MONTHS}か月以上前に追加したコスメが${staleCount}点` : ''
           }）`}
           className="lg:hidden min-h-12 min-w-12 flex items-center justify-center text-ink rounded-full hover:bg-surface-container active:bg-surface-container-high relative"

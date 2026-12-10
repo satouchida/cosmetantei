@@ -26,7 +26,7 @@ import { ChatContext, IntentContext, priceReply, RESEARCH_BUCKETS } from './shar
 const SINGLE_ANALYSIS_REPLIES = [
   '🚨 このアイテムで肌荒れした（原因をさがす）',
   '✅ 使えている（リストに追加）',
-  '💴 この商品の価格を調べる',
+  '💴 楽天・Yahoo!の価格一覧を見る',
 ];
 
 /** 成分が分からなかった製品の分析のあと。比べるリストに入れても使えないので、成分を調べ直す方法を出す */

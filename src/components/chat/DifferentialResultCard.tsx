@@ -31,7 +31,7 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
         </div>
         <div className="min-w-0">
           <h2 className="text-lg font-semibold text-ink leading-snug">
-            差分分析の結果（原因候補の成分）
+            成分の比較結果（原因候補）
             {sample && <span className={`ml-1.5 align-middle ${badge('neutral')}`}>サンプル</span>}
           </h2>
           <p className="text-xs text-ink-muted">問題なく使えるコスメに含まれる成分を除外し、原因になりうる成分の候補を絞り込みます</p>
@@ -86,7 +86,7 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
         </h3>
 
         {culprits.length === 0 ? (
-          <p className={panel('neutral')}>明確な特有刺激成分は検出されませんでした。</p>
+          <p className={panel('neutral')}>肌荒れしたコスメだけに共通する、目立った刺激成分の候補は見つかりませんでした。（配合量や体調・摩擦などが影響することもあります）</p>
         ) : (
           <ol role="list" className="space-y-2">
             {culprits.map((c, i) => {
@@ -160,7 +160,7 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
       )}
 
       {/* 結果だけが共有されても伝わるよう、カードの中にいつも出す */}
-      <MedicalNotice subject="この差分分析" />
+      <MedicalNotice subject="この比較結果" />
     </div>
   );
 };

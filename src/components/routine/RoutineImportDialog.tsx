@@ -39,7 +39,7 @@ export function RoutineImportDialog({
           <div className="flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-primary" aria-hidden />
             <h2 id="routine-import-title" className="font-semibold text-ink text-lg">
-              マイルーティンを読み込む
+              比較リストを読み込む
             </h2>
           </div>
           <button type="button" onClick={onClose} className={`-mr-2 ${iconButton}`} aria-label="閉じる">

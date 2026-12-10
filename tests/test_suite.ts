@@ -10149,7 +10149,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
   }
 
   // 有料の調べもの・もう一度送るボタンは、同じ吹き出しでは1回だけ
-  assert.strictEqual(ONCE_PER_MESSAGE_LABELS.size, 4);
+  assert.strictEqual(ONCE_PER_MESSAGE_LABELS.size, 5);
   for (const label of ONCE_PER_MESSAGE_LABELS) {
     const calls = press(label, analyzed, { ...used, takeRetry: () => async () => undefined });
     assert.strictEqual(calls.length, 1, label);
@@ -10197,7 +10197,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
   assert.strictEqual(press('✅ 普段問題なく使えている（リストに追加）', analyzed)[0], 'addToUsable:t162');
 
   // 価格・Web の調べ直し：使った印を付けてから頼む。分析した製品が無ければ案内だけで、印は付けない
-  const price = '💴 この商品の価格を調べる';
+  const price = '💴 楽天・Yahoo!の価格一覧を見る';
   const research = '🔎 Webで成分を調べ直す';
   assert.deepStrictEqual(press(price, analyzed), [`used:m2|${price}`, `price:${price}:t162`]);
   assert.deepStrictEqual(press(research, analyzed), [`used:m2|${research}`, `research:${research}:t162`]);
@@ -17149,7 +17149,7 @@ test('279. A safe single-product analysis gets a PR section to find the product 
   assert.ok(links.includes('const spokenName = `${label.brand} ${label.name}`.trim();'));
   assert.strictEqual((links.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 4);
   assert.doesNotMatch(links, /\{product\.name\}/, 'Read-out text uses the cleaned name');
-  assert.ok(links.includes('aria-label={`楽天・Yahoo!の価格を見る（${spokenName}）`}'));
+  assert.ok(links.includes('aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}'));
   assert.ok(links.includes('aria-disabled={busy || undefined}'));
   // 表示しただけで送信する画像は使わない。PR と検索結果の注意書き（代わりの商品のカードと同じ文）
   assert.ok(!/valuecommerce|<img/.test(links));
@@ -17198,8 +17198,8 @@ test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピン
 
   // 代わりの商品のカード：何が起きるボタンかわかる名前（押すと楽天・Yahoo! などの価格を調べる）
   const alt = readFileSync('src/components/chat/AmazonAlternativeCard.tsx', 'utf8');
-  assert.ok(alt.includes('<span>楽天・Yahoo!の<wbr />価格を見る</span>'));
-  assert.ok(alt.includes('aria-label={`楽天・Yahoo!の価格を見る（${p.name}）`}'));
+  assert.ok(alt.includes('<span>楽天・Yahoo!の<wbr />価格一覧を見る</span>'));
+  assert.ok(alt.includes('aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}'));
   assert.doesNotMatch(alt, /価格を(<wbr \/>)?比べる/);
   // スマホでは縦に1つずつ（半分の幅では5行になる）。広い画面では価格のボタンが上の段に幅いっぱい、Qoo10・@cosme・Yahoo!ショッピングはその下に2列
   assert.ok(alt.includes('<div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">'));
@@ -18290,4 +18290,153 @@ test('302. The privacy policy matches the code: Workers Logs purposes and fields
   const { LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
   assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
   assert.ok(LEGAL_REVISED >= '2026-12-09' && LEGAL_REVISED >= LEGAL_VERSION);
+});
+
+test('303. Shop cards read a clean product name aloud and name the price button for what it shows: the alternatives card speaks the brand + cleaned name (no seller tags) in all four new-tab notes and the price button, both cards read 「楽天・Yahoo!の価格一覧を見る」, and the price card still names only Rakuten and Yahoo! (prices come only from their APIs) (docs/plans/japanese-ui-copy-and-a11y-polish.md, Part 1)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const alt = readFileSync('src/components/chat/AmazonAlternativeCard.tsx', 'utf8');
+  const links = readFileSync('src/components/chat/AnalyzedProductShopLinks.tsx', 'utf8');
+
+  // 読み上げは listingCardLabels のブランドと名前（【送料無料】などの飾りは読まない）
+  assert.ok(alt.includes('const spokenName = `${label.brand} ${label.name}`.trim();'));
+  assert.ok(alt.indexOf('const label = listingCardLabels(p);') < alt.indexOf('const spokenName'));
+  // 読み上げ（新しいタブの4つの注記と価格のボタンの名前）はすべて spokenName
+  const spoken = [...alt.matchAll(/（\{([\w.]+)\}、新しいタブで開く）|aria-label=\{`[^`]*\$\{([\w.]+)\}[^`]*`\}/g)].map((m) => m[1] ?? m[2]);
+  assert.strictEqual(spoken.length, 5);
+  assert.ok(spoken.every((v) => v === 'spokenName'), 'Read-out text uses the cleaned name');
+  // リンクの検索語は商品名のまま（読み上げだけを替える）
+  assert.ok(alt.includes("buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'))"));
+
+  // チャットの中に価格の一覧を出すボタン（外のお店を開くリンクと区別する）。見える名前は読み上げの名前の先頭（WCAG 2.5.3）
+  for (const src of [alt, links]) {
+    assert.ok(src.includes('<span>楽天・Yahoo!の<wbr />価格一覧を見る</span>'));
+    assert.ok(src.includes('aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}'));
+    assert.doesNotMatch(src, /価格を見る（|<wbr \/>価格を見る</);
+  }
+
+  // 価格は楽天・Yahoo! の API だけから調べる（@cosme SHOPPING の価格は調べない）ので、価格のカードの説明は2つのお店のまま
+  const priceService = readFileSync('src/lib/services/price-service.ts', 'utf8');
+  assert.ok(priceService.includes('const [rakuten, yahoo] = await Promise.all([rakutenOffers(productQuery), yahooOffers(productQuery)]);'));
+  const priceCard = readFileSync('src/components/chat/PriceResultCard.tsx', 'utf8');
+  assert.ok(priceCard.includes("'楽天市場・Yahoo!ショッピングの商品検索で調べた価格です。購入前に販売ページでご確認ください。'"));
+  assert.ok(!priceCard.includes('@cosme SHOPPINGで調べた'));
+});
+
+test('304. First-visit and result-card copy: the welcome bubble names the two ways to use the site, the sample chip comes first, the Melano CC chip says it looks the product up (the old 「赤みが出た」 label still works), the mobile list button reads 「比較リスト」, and the result cards, input and waiting text use plain Japanese, with no prohibited claims (docs/plans/japanese-ui-copy-and-a11y-polish.md, Part 2)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { getQuickReplyAction, splitQuickReplyIcon, CLIENT_HANDLED_LABELS, RUN_SAMPLE_LABEL } = await import('../src/components/chat/quick-replies');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  const { DEFAULT_LOADING_TEXT, LONG_WAIT_NOTE } = await import('../src/components/chat/chat-helpers');
+
+  // 最初の吹き出し：2つの使い方。サンプルのボタンが最初
+  const container = readFileSync('src/components/chat/ChatContainer.tsx', 'utf8');
+  const welcome = container.match(/id: 'welcome-1',[\s\S]*?quickReplies: \[([\s\S]*?)\],/);
+  assert.ok(welcome);
+  // サンプルのボタンが、ほかのどのボタンの文言よりも前
+  const iSample = welcome[1].indexOf('RUN_SAMPLE_LABEL');
+  assert.ok(iSample >= 0 && iSample < welcome[1].indexOf("'"), 'Sample chip comes first');
+  assert.ok(welcome[1].includes("'⚡️ メラノCCの成分を調べる'") && !welcome[0].includes('赤みが出た'));
+  const content = welcome[0].match(/content: `([^`]*)`/)?.[1] ?? '';
+  assert.ok(content.includes('・1品ずつ調べる：商品名・ブランド名を入力、またはバーコードを読み取る'));
+  assert.ok(content.includes('・比べて絞り込む：「肌荒れしたコスメ」と「使えるコスメ」のリストに追加して、原因候補とそれを含まない商品（PR）を探す'));
+  assert.ok(content.includes('医療上の診断ではありません。肌に異常があるときは皮膚科専門医にご相談ください。'));
+  // 同意の画面の「登録不要」と紛れる「登録」は使わない
+  assert.ok(!content.includes('登録'));
+
+  // メラノCC のボタンは商品名だけを送る。前の文言も同じ動き（開いたままのページ）。前の文言はもう出さない
+  assert.deepStrictEqual(getQuickReplyAction('⚡️ メラノCCの成分を調べる'), { kind: 'send', text: 'メラノCC' });
+  assert.deepStrictEqual(getQuickReplyAction('⚡️ メラノCCで赤みが出た'), { kind: 'send', text: 'メラノCC' });
+  assert.ok(CLIENT_HANDLED_LABELS.includes('⚡️ メラノCCの成分を調べる') && !CLIENT_HANDLED_LABELS.includes('⚡️ メラノCCで赤みが出た'));
+  assert.strictEqual(splitQuickReplyIcon('⚡️ メラノCCの成分を調べる').icon, 'flare');
+  assert.deepStrictEqual(getQuickReplyAction(RUN_SAMPLE_LABEL), { kind: 'run_sample' });
+
+  // スマホの引き出しのボタンは「比較リスト」（引き出しの名前は test 305）。2つのリストの名前は変えない
+  const bar = readFileSync('src/components/chat/RoutineSummaryBar.tsx', 'utf8');
+  assert.match(bar, />\s*比較リスト\s*<ChevronRight/);
+  assert.doesNotMatch(bar, />\s*マイルーティン\s*</);
+  assert.ok(bar.includes('肌荒れ {badCount}点 / 使えている {usableCount}点'));
+
+  // 結果のカード・入力欄・待っている間の文
+  const diff = readFileSync('src/components/chat/DifferentialResultCard.tsx', 'utf8');
+  const copy = [
+    '成分の比較結果（原因候補）',
+    '肌荒れしたコスメだけに共通する、目立った刺激成分の候補は見つかりませんでした。（配合量や体調・摩擦などが影響することもあります）',
+    'この比較結果',
+    'Web上の販売ページ等から取得した成分表示のご注意',
+    'Web取得データ',
+    '商品名・ブランド名で検索（例：キュレル、アヌア）',
+    content,
+    DEFAULT_LOADING_TEXT,
+    LONG_WAIT_NOTE,
+  ];
+  assert.ok(diff.includes(copy[0]) && diff.includes(copy[1]) && diff.includes(`<MedicalNotice subject="${copy[2]}" />`));
+  assert.ok(!/差分分析の結果|明確な特有刺激成分/.test(diff));
+  // サンプルの印は残す（test 281）
+  assert.ok(diff.includes('サンプル'));
+  assert.ok(readFileSync('src/components/chat/DataSourceDisclaimer.tsx', 'utf8').includes(copy[3]));
+  assert.ok(readFileSync('src/components/chat/AnalysisCardHeader.tsx', 'utf8').includes(`<span>${copy[4]}</span>`));
+  assert.ok(readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8').includes(`placeholder="${copy[5]}"`));
+  assert.strictEqual(DEFAULT_LOADING_TEXT, '全成分データを照合しています…');
+  assert.strictEqual(LONG_WAIT_NOTE, '（公式ページ等の全成分表示を確認するときは、30秒〜1分ほどかかることがあります）');
+  for (const text of copy) assert.ok(!hasProhibitedClaim(text), text);
+});
+
+test('305. One name for the comparison drawer, one name for the price lookup, and a plain greeting reply: the drawer, its buttons, the import dialog and toasts all say 「比較リスト」 (never 「マイルーティン」); the chat price chip reads 「💴 楽天・Yahoo!の価格一覧を見る」 like the card buttons (the old label still works once per bubble); the greeting/help reply explains the site without 「差分分析」 and with the medical notice (docs/plans/japanese-ui-copy-and-a11y-polish.md, follow-up)', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { getQuickReplyAction, CLIENT_HANDLED_LABELS } = await import('../src/components/chat/quick-replies');
+  const { ONCE_PER_MESSAGE_LABELS, IMPORT_FAILED, IMPORT_FAILURES } = await import('../src/components/chat/chat-helpers');
+  const { getServicePurposeExplanation } = await import('../src/lib/services/query-check');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+
+  // 「マイルーティン」は朝晩のお手入れの順番と読まれやすい。画面に出る文・読み上げの名前には使わない（コメントは除く）
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(tsx?|mts)$/.test(e.name)) files.push(p);
+    }
+  };
+  walk('src');
+  for (const f of files) {
+    // ブロックのコメント（JSX の {/* */} も）と、行全体の // コメントだけを外す（文字列の中の // は残す）
+    const code = readFileSync(f, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    assert.ok(!code.includes('マイルーティン'), f);
+  }
+  const sidebar = readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8');
+  assert.match(sidebar, /id="routine-drawer-title"[^>]*>\s*比較リスト\s*<\/h2>/);
+  assert.ok(sidebar.includes('aria-label="比較リストを閉じる"'));
+  assert.ok(readFileSync('src/components/chat/ChatHeader.tsx', 'utf8').includes('aria-label={`比較リスト（${routineCount}点${'));
+  assert.match(readFileSync('src/components/routine/RoutineImportDialog.tsx', 'utf8'), />\s*比較リストを読み込む\s*</);
+  assert.ok(IMPORT_FAILED.includes('比較リスト') && IMPORT_FAILURES.unreadable.includes('比較リスト'));
+  assert.ok(readFileSync('src/components/chat/useRoutineTransfer.ts', 'utf8').includes("'比較リストを読み込みました'"));
+  // 画像の名前は「マイ成分比較メモ」のまま（test 285）
+  assert.ok(readFileSync('src/lib/client/routine-image.ts', 'utf8').includes("ctx.fillText('マイ成分比較メモ'"));
+
+  // 価格のボタン：カードのボタンと同じ名前。前の文言も同じ動きで、同じ吹き出しでは1回だけ
+  const price = '💴 楽天・Yahoo!の価格一覧を見る';
+  const old = '💴 この商品の価格を調べる';
+  assert.ok(readFileSync('src/app/api/chat/action-handlers.ts', 'utf8').includes(`  '${price}',\n];`));
+  assert.deepStrictEqual(getQuickReplyAction(price), { kind: 'price_analyzed' });
+  assert.deepStrictEqual(getQuickReplyAction(old), { kind: 'price_analyzed' });
+  assert.ok(CLIENT_HANDLED_LABELS.includes(price) && !CLIENT_HANDLED_LABELS.includes(old));
+  assert.ok(ONCE_PER_MESSAGE_LABELS.has(price) && ONCE_PER_MESSAGE_LABELS.has(old));
+
+  // 挨拶・使い方の質問への返事：最初の吹き出しと同じ説明、手順は今のボタンの名前、医療の注意
+  const reply = getServicePurposeExplanation();
+  for (const word of ['差分分析', '実在コスメ候補', 'CosmeTantei', 'マイルーティン']) assert.ok(!reply.includes(word), word);
+  assert.ok(reply.includes('化粧品の全成分から、肌荒れの原因になりうる成分の候補を調べるツールです。'));
+  assert.ok(reply.includes('「肌荒れした」か「使えている」を選んで、比較リストに追加します。'));
+  const { DIFFERENTIAL_LABEL } = await import('../src/components/routine/routine-labels');
+  assert.ok(reply.includes(`「${DIFFERENTIAL_LABEL}」を押すと`));
+  assert.ok(reply.includes('その成分を含まない商品（PR）'));
+  assert.ok(reply.includes('医療上の診断ではありません。肌に異常があるときは皮膚科専門医にご相談ください。'));
+  assert.ok(!hasProhibitedClaim(reply));
+  // 手順に出すボタンの名前は、候補のカードに本当にあるボタンの名前
+  const card = readFileSync('src/components/chat/ProductSuggestionCard.tsx', 'utf8');
+  assert.ok(card.includes('aria-label={`肌荒れした（${spokenName}）`}') && card.includes('<span>肌荒れ<wbr />した</span>'));
+  assert.ok(card.includes('aria-label={`使えている（${spokenName}）`}') && card.includes('<span>使えて<wbr />いる</span>'));
 });

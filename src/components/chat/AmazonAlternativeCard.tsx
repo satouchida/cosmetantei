@@ -18,7 +18,7 @@ import { CautionIngredientsNote } from './CautionIngredientsNote';
 interface AmazonAlternativeCardProps {
   products: Product[];
   avoidedIngredients?: string[];
-  /** 楽天・Yahoo! などの価格を調べる（チャットの「この商品の価格を調べる」と同じ） */
+  /** 楽天・Yahoo! などの価格を調べる（チャットの「楽天・Yahoo!の価格一覧を見る」と同じ） */
   onPriceLookup?: (product: Product) => void;
   busy?: boolean;
 }
@@ -76,6 +76,8 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
           const canPrice = !!onPriceLookup && isPersistable(p);
           // ブランドの行と名前は、代わりの商品のカードと同じ（会社名の brand 欄なら商品名の中のブランド。名前は【公式】などを外す）
           const label = listingCardLabels(p);
+          // 読み上げはブランドの行と飾り（【送料無料】など）を外した名前（AnalyzedProductShopLinks と同じ）
+          const spokenName = `${label.brand} ${label.name}`.trim();
 
           return (
             <div
@@ -128,7 +130,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                 >
                   <span>Amazonで<wbr />詳細・価格を<wbr />見る</span>
                   <ExternalLink className="w-4 h-4" aria-hidden />
-                  <span className="sr-only">（{p.name}、新しいタブで開く）</span>
+                  <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
                 </a>
                 {(canPrice || shopSearches.length > 0) && (
                   // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では1つのボタンが5行になる）。広い画面では
@@ -138,12 +140,12 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                       <button
                         type="button"
                         onClick={() => onPriceLookup(p)}
-                        aria-label={`楽天・Yahoo!の価格を見る（${p.name}）`}
+                        aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}
                         aria-disabled={busy || undefined}
                         className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}
                       >
                         <JapaneseYen className="w-4 h-4 shrink-0" aria-hidden />
-                        <span>楽天・Yahoo!の<wbr />価格を見る</span>
+                        <span>楽天・Yahoo!の<wbr />価格一覧を見る</span>
                       </button>
                     )}
                     {qoo10Url && (
@@ -155,7 +157,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                       >
                         <span>Qoo10で<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
-                        <span className="sr-only">（{p.name}、新しいタブで開く）</span>
+                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
                       </a>
                     )}
                     {cosmeUrl && (
@@ -167,7 +169,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                       >
                         <span>@cosmeで<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
-                        <span className="sr-only">（{p.name}、新しいタブで開く）</span>
+                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
                       </a>
                     )}
                     {yahooSearchUrl && (
@@ -179,7 +181,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                       >
                         <span>Yahoo!ショッピングで<wbr />探す</span>
                         <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
-                        <span className="sr-only">（{p.name}、新しいタブで開く）</span>
+                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
                       </a>
                     )}
                   </div>

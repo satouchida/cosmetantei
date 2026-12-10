@@ -309,7 +309,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'differential',
-      title: '差分分析の結果',
+      title: '成分の比較結果',
       layout: 'chat',
       render: () => (
         <div className="space-y-4">
@@ -385,7 +385,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'sidebar-empty',
-      title: 'マイルーティン（空）',
+      title: '比較リスト（空）',
       layout: 'full',
       render: () => (
         <div className="h-dvh w-full max-w-[420px] lg:w-80 border-r border-sand-200">
@@ -401,7 +401,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'sidebar-full',
-      title: 'マイルーティン（長い名前・古い追加・どうなった？のメモ）',
+      title: '比較リスト（長い名前・古い追加・どうなった？のメモ）',
       layout: 'full',
       render: () => (
         <div className="h-dvh w-full max-w-[420px] lg:w-80 border-r border-sand-200">
@@ -430,7 +430,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'dialog-import',
-      title: 'マイルーティンを読み込む',
+      title: '比較リストを読み込む',
       layout: 'full',
       render: () => (
         <RoutineImportDialog snapshot={snapshot} namesOnly={false} hasCurrentLists typedLabelsLost={2} onImport={noop} onClose={noop} />

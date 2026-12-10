@@ -49,7 +49,7 @@ export const AnalysisCardHeader: React.FC<AnalysisCardHeaderProps> = ({
           {isEstimatedFromMarketplaces && (
             <span className={badgeClass('brand')}>
               <Globe className="w-3 h-3" aria-hidden />
-              <span>Web探索成分データ</span>
+              <span>Web取得データ</span>
             </span>
           )}
         </div>

@@ -44,9 +44,9 @@ interface RoutineSidebarProps {
   onLoadSample: () => void;
   /** 応答を待っている（調べる操作は押しても受け付けず、案内が出る） */
   busy?: boolean;
-  /** マイルーティンを画像で保存・共有する */
+  /** 比較リストを画像で保存・共有する */
   onExportImage: () => void;
-  /** 保存した・共有された画像からマイルーティンを読み込む */
+  /** 保存した・共有された画像から比較リストを読み込む */
   onImportImage: (file: File) => void;
   /** スマホの引き出しを閉じる（デスクトップでは閉じるボタンを出さない） */
   onClose: () => void;
@@ -88,8 +88,9 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <ClipboardList className="w-[22px] h-[22px] shrink-0 text-primary" aria-hidden />
           <div className="min-w-0">
+            {/* 「マイルーティン」は朝晩のお手入れの順番と読まれやすいので「比較リスト」（開くボタン・画面の上のボタンと同じ名前） */}
             <h2 id="routine-drawer-title" className="font-semibold text-ink text-lg leading-tight truncate">
-              マイルーティン
+              比較リスト
             </h2>
             <p className="text-xs text-ink-muted truncate">比べて原因候補を絞り込みます</p>
           </div>
@@ -98,7 +99,7 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
           ref={closeButtonRef}
           type="button"
           onClick={onClose}
-          aria-label="マイルーティンを閉じる"
+          aria-label="比較リストを閉じる"
           className="lg:hidden w-12 h-12 shrink-0 flex items-center justify-center rounded-full text-ink hover:bg-surface-container active:bg-surface-container-high transition-colors"
         >
           <X className="w-6 h-6" aria-hidden />
