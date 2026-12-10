@@ -18246,6 +18246,11 @@ test('301. Sample products (sample_, example ingredients under a real product na
   assert.match(readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8'), /const isEmpty = !hasOwnProducts\(badProducts, usable\);/);
   assert.match(readFileSync('src/components/chat/ChatDialogs.tsx', 'utf8'), /filter\(\(p\) => !isSampleProduct\(p\) && !isPersistable\(p\)\)/);
   assert.match(readFileSync('src/components/routine/UsableProductsSection.tsx', 'utf8'), /\{sessionOnly \|\| isSampleProduct\(p\)\s*\? '・サンプルなので保存しません'/);
+  // サンプルだけの使えるコスメのリストに「保存されます」と書かない
+  const usableSection = readFileSync('src/components/routine/UsableProductsSection.tsx', 'utf8');
+  assert.match(usableSection, /sampleCount === usable\.length\s*\? 'サンプルの製品は保存しません。ページを閉じると消えます。'/);
+  assert.match(usableSection, /'このリストはこの端末のブラウザにだけ保存されます（サンプルの製品は保存しません）。'/);
+  assert.doesNotMatch(usableSection, /^\s*このリストはこの端末のブラウザにだけ保存されます。\s*$/m);
 });
 
 test('302. The privacy policy matches the code: Workers Logs purposes and fields (第2条第1号), the 「どうなった？」 memo is never sent or saved (第2条第4号), judgement caches up to 30 days and short records 1–2 minutes (第2条第6号), what Gemini receives (第5条), LinkShare\'s data and its transfers abroad with the Singapore and India regimes (第5条・第6条); consent version unchanged (docs/plans/privacy-policy-audit-fixes-2026-12-09.md, Package 2)', async () => {

@@ -43,6 +43,14 @@ export const UsableProductsSection: React.FC<UsableProductsSectionProps> = ({
   busy,
 }) => {
   const inUseCount = usable.filter((e) => e.inUse).length;
+  // サンプルの製品は保存しない（isPersistable）。サンプルだけのときに「保存されます」と書かない
+  const sampleCount = usable.filter((e) => isSampleProduct(e.product)).length;
+  const savedNote =
+    sampleCount === 0
+      ? 'このリストはこの端末のブラウザにだけ保存されます。'
+      : sampleCount === usable.length
+        ? 'サンプルの製品は保存しません。ページを閉じると消えます。'
+        : 'このリストはこの端末のブラウザにだけ保存されます（サンプルの製品は保存しません）。';
 
   return (
     <section id={id} className="space-y-2 scroll-mt-4">
@@ -132,7 +140,7 @@ export const UsableProductsSection: React.FC<UsableProductsSectionProps> = ({
           </button>
           <p id="usable-hint" className="text-xs text-ink-muted">
             {inUseCount < 2 && '今も使っているコスメが2点以上あると調べられます。'}
-            このリストはこの端末のブラウザにだけ保存されます。
+            {savedNote}
           </p>
           <ClearButton onClick={onClearUsable}>使えるコスメのリストをクリア</ClearButton>
         </>
