@@ -1,7 +1,7 @@
 'use client';
 
 import React, { type RefObject } from 'react';
-import { FileText, Menu, ScanBarcode } from 'lucide-react';
+import { ClipboardList, FileText, ScanBarcode } from 'lucide-react';
 import { STALE_AFTER_MONTHS } from '@/lib/usable-products';
 
 interface ChatHeaderProps {
@@ -81,7 +81,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           }）`}
           className="lg:hidden min-h-12 min-w-12 flex items-center justify-center text-ink rounded-full hover:bg-surface-container active:bg-surface-container-high relative"
         >
-          <Menu className="w-6 h-6" aria-hidden />
+          {/* 帯・引き出しと同じアイコン（☰ だと「メニュー」と思われるため） */}
+          <ClipboardList className="w-6 h-6" aria-hidden />
           {routineCount > 0 && (
             <span
               aria-hidden

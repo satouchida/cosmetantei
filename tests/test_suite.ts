@@ -18440,3 +18440,20 @@ test('305. One name for the comparison drawer, one name for the price lookup, an
   assert.ok(card.includes('aria-label={`肌荒れした（${spokenName}）`}') && card.includes('<span>肌荒れ<wbr />した</span>'));
   assert.ok(card.includes('aria-label={`使えている（${spokenName}）`}') && card.includes('<span>使えて<wbr />いる</span>'));
 });
+
+test('306. the search box is read aloud with the words it shows, and the header drawer button shows the list icon, not ☰', async () => {
+  const { readFileSync } = await import('node:fs');
+  // 入力欄：読み上げの名前は見えている案内の言葉と同じ（前の「コスメ名を入力」ではない）
+  const bar = readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8');
+  assert.ok(bar.includes('aria-label="商品名・ブランド名で検索"'));
+  assert.ok(bar.includes('placeholder="商品名・ブランド名で検索（例：キュレル、アヌア）"'));
+  assert.ok(!bar.includes('コスメ名を入力'));
+  // ヘッダーのボタン：比較リストの帯・引き出しと同じアイコン。☰（Menu）は使わない
+  const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
+  assert.ok(header.includes("import { ClipboardList, FileText, ScanBarcode } from 'lucide-react';"));
+  assert.ok(header.includes('<ClipboardList className="w-6 h-6" aria-hidden />'));
+  assert.ok(!/\bMenu\b/.test(header.replace(/\/\*[\s\S]*?\*\//g, '')));
+  for (const f of ['src/components/chat/RoutineSummaryBar.tsx', 'src/components/routine/RoutineSidebar.tsx']) {
+    assert.ok(readFileSync(f, 'utf8').includes('<ClipboardList'), f);
+  }
+});

@@ -109,7 +109,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
               // 入力を消したら前の検索候補を破棄する（次の入力で古い候補が一瞬表示されないように）
               if (!value.trim()) clearCandidates();
             }}
-            aria-label="コスメ名を入力"
+            aria-label="商品名・ブランド名で検索"
             placeholder="商品名・ブランド名で検索（例：キュレル、アヌア）"
             className="flex-1 min-w-0 h-12 px-2 text-sm bg-transparent focus:outline-hidden text-ink placeholder:text-gray-500 truncate"
           />
