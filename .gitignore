@@ -8,6 +8,9 @@
 /coverage
 # pnpm check:responsive のスクリーンショットと結果
 /responsive-report/
+# pnpm gate の結果とログ
+/gate-report.json
+/gate-report/
 
 # next.js
 /.next/
