@@ -18495,3 +18495,21 @@ test('308. The comparison card headings break only between phrases on a 320px ph
   for (const tone of ["panel('warning')", "panel('safe')"]) assert.ok(diff.includes(`<div className={\`@container \${${tone}}\`}>`), tone);
   assert.ok(diff.includes("<section className={`@container ${panel('safe')} space-y-1.5`}>"));
 });
+
+test('309. searchKey joins a separate 「゛」「゜」 to the kana before it (「カ゛ラス」 finds 「ガラス」, 「ウ゛ィ」 is 「ビ」), drops a mark with no kana to join, and gives the same key when run again', async () => {
+  const { searchKey } = await import('../src/lib/search/product-match');
+  assert.strictEqual(searchKey('カ゛ラス'), searchKey('ガラス'));
+  assert.strictEqual(searchKey('ハ゜ック'), searchKey('パック'));
+  assert.strictEqual(searchKey('は゛'), searchKey('バ'));
+  assert.strictEqual(searchKey('ウ゛ィ'), searchKey('ビ'));
+  assert.strictEqual(searchKey('ウﾞ'), searchKey('ヴ'));
+  // 付ける文字が無い（区切りの後ろ・濁れない文字の後ろ・単独）
+  assert.strictEqual(searchKey('ウ/ﾞ'), 'ウ');
+  assert.strictEqual(searchKey('ア゛'), 'ア');
+  assert.strictEqual(searchKey('゛゜ﾞﾟ'), '');
+  // 2回とっても同じ（区切りを外した後に濁点が前の文字と結合しない）
+  for (const text of ['ウ/ﾞ', 'ウ・゛ィ', 'カ ゛ラス', 'ハ（゜）ック', 'ア゛', 'ｶﾞ', 'ゔ', 'Curél']) {
+    const once = searchKey(text);
+    assert.strictEqual(searchKey(once), once, text);
+  }
+});
