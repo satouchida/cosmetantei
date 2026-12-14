@@ -158,6 +158,8 @@ pnpm dev
 | --- | --- |
 | `pnpm dev` | Next dev server on http://localhost:3001; loads `.dev.vars` |
 | `pnpm test` | Test suite, offline: `fetch` and Cloudflare bindings are stubbed (`tsx --conditions=react-server --test tests/test_suite.ts`) |
+| `pnpm gate` | Quality gate: one pass/fail verdict for the app (see [Quality gate](#quality-gate)) |
+| `pnpm gate:update` | Rewrite the gate's saved outputs (`tests/gate/golden.jsonl`) after an intended change, then run the gate |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm lint` | ESLint |
 | `pnpm check:responsive` | Layout check at 7 screen sizes, with `pnpm dev` running (see [Responsive check](#responsive-check)) |
@@ -165,6 +167,41 @@ pnpm dev
 | `pnpm build:cloudflare` | Build the Worker into `.open-next/` |
 | `pnpm preview` | Build output run locally in `workerd` |
 | `pnpm deploy` | Deploy the existing `.open-next/` build to Cloudflare (`opennextjs-cloudflare deploy`). It doesn't build: run `pnpm build:cloudflare` first, or the previous build goes live |
+
+### Quality gate
+
+`pnpm gate` (`tests/gate/gate.ts`) runs six checks, offline and without secrets, and writes
+`gate-report.json` (gitignored; logs in `gate-report/`). Each check reports one number, and it
+passes only at 0:
+
+| Check | Number |
+| --- | --- |
+| `integrity` | Ways the gate was weakened since `origin/main`: fewer tests, an invariant removed, fewer cases, a lower exercised share, a new seed, a saved case removed. In CI, having no `origin/main` to compare with also counts |
+| `typecheck` | `tsc` errors |
+| `lint` | ESLint errors (warnings are not counted) |
+| `tests` | Tests in `tests/test_suite.ts` that didn't pass (failed, cancelled, skipped or todo), plus 1 if fewer tests ran than `test(` lines at `origin/main` |
+| `invariants` | Broken rules in `tests/gate/invariants.ts`, each tried on hundreds of seeded inputs (comparison, alternatives, single-product analysis, label parsing, the routine file and link, search keys). A rule that its inputs rarely exercise also counts as broken |
+| `golden` | Cases in `tests/gate/golden-cases.ts` whose output differs from `tests/gate/golden.jsonl`, or differs between two runs (analyses, comparisons, labels, search, sharing, every ingredient-database name, chat API requests) |
+
+Exit codes:
+
+- **0** pass.
+- **1** fail.
+- **2** the gate couldn't run (including a command that ran over 10 minutes).
+- **3** pass, but files that decide how strict the gate is changed since `origin/main`. They are
+  `tests/gate/`, `tests/search-cases.ts`, `tsconfig.json`, `eslint.config.mjs`, `package.json` and
+  `ci.yml`; fewer `assert` calls in `tests/test_suite.ts` also count. A person should review that
+  diff: CI fails until the PR has the `gate-reviewed` label.
+- **4** what ran passed, but not the whole gate: `-- --only=invariants,golden` runs some checks,
+  `-- --base=<ref>` compares with another commit, and outside CI there may be no `origin/main`.
+
+- **Seeds, case counts and the rule list** are in `tests/gate/manifest.json`. Time is fixed at
+  2026-12-01 UTC and `Math.random` is seeded, so the same commit always gives the same result.
+- **When a behaviour change is intended,** run `pnpm gate:update`, read the `golden.jsonl` diff
+  (each line keeps a shortened `view` of the output) and commit it with the change.
+  `node_modules/.bin/tsx --conditions=react-server tests/gate/golden.ts --dump=<dir>` writes
+  every full output to compare.
+- **A broken rule** is listed in `gate-report/invariants.json` with its first 5 failing inputs.
 
 ### Responsive check
 

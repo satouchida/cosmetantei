@@ -1,0 +1,25 @@
+{
+  "seed": 20261213,
+  "casesPerProperty": 500,
+  "minExercisedShare": 0.25,
+  "properties": [
+    "differential.culprits_are_bad_minus_safe",
+    "differential.culprits_ranked_by_risk",
+    "differential.order_independent",
+    "differential.adding_usable_product_only_removes",
+    "differential.summary_and_medical_notice",
+    "differential.alternatives_are_safe",
+    "differential.alternatives_independent_of_pool_order",
+    "single.counts_and_safety",
+    "single.order_and_duplicate_independent",
+    "single.alternatives_are_safe",
+    "current_use.duplicate_and_order_independent",
+    "label.round_trip_and_separators",
+    "label.quasi_drug_groups",
+    "label.robust_on_noise",
+    "share.file_round_trip_excludes_private",
+    "share.link_round_trip",
+    "share.png_text_round_trip",
+    "search.key_idempotent"
+  ]
+}

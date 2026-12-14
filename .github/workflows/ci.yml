@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # labeled・unlabeled：gate-reviewed のラベルを付けたら、ゲートを動かし直す
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -18,6 +20,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          # pnpm gate の integrity は main と比べる（テストの数・決まりの一覧・保存した出力が減っていないか）
+          fetch-depth: 0
       # pnpm のバージョンは package.json の packageManager から読む
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v5
@@ -25,9 +30,28 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      # テストは fetch と Cloudflare バインディングをスタブに置き換えて実行するため、秘密情報は不要
-      - run: pnpm test
+      # 品質ゲート：型・lint・テスト・決まり（invariants）・保存した出力（golden）と、ゲートが弱められていないか。
+      # fetch と Cloudflare バインディングはスタブなので、秘密情報は不要。
+      # 終了コード 3 は「合格。ただしゲートのファイルか保存した出力が main から変わった」：
+      # 人が PR の差分を確かめて gate-reviewed のラベルを付けるまで、この job は失敗のまま
+      - id: gate
+        run: |
+          set +e
+          pnpm gate
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ $code -eq 0 ] || [ $code -eq 3 ]
+      - if: steps.gate.outputs.code == '3' && !contains(github.event.pull_request.labels.*.name, 'gate-reviewed')
+        run: |
+          echo "::error::The gate passed, but its own files or saved outputs changed (see review_required in gate-report.json). Review the diff, then add the gate-reviewed label."
+          exit 1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-report
+          path: |
+            gate-report.json
+            gate-report/
+          if-no-files-found: ignore
       # ビルドでだけ見つかる失敗（App Router の決まり・サーバー専用のモジュールの読み込みなど）を、deploy の前に見つける
       - run: pnpm build

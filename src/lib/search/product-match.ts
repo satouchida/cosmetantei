@@ -26,6 +26,11 @@ export const CATEGORY_SYNONYMS: Record<string, string[]> = {
 
 const VU_ROW: Record<string, string> = { ァ: 'バ', ィ: 'ビ', ェ: 'ベ', ォ: 'ボ' };
 
+/** 文字の後に書く濁点・半濁点「゛」「゜」→ 前の文字と結合する濁点・半濁点（NFKC では空白＋結合文字になり、前の文字とつながらない） */
+const SPACING_VOICING = /[゛゜]/g;
+/** NFKC の後に残った濁点・半濁点：前に付けられる文字が無い（「ア゛」、区切りの後ろの「ﾞ」） */
+const LOOSE_VOICING = /[゙゚]/g;
+
 /** 照合で無視する文字（空白・区切り・括弧）。長音「ー」は意味を変えるので残す */
 const IGNORED = /[\s\-−·‐‑–—―_・･/\\,，.．、。'"`「」『』【】()（）[\]［］{}｛｝<>〈〉《》!！?？~〜～&＆:：;；]+/g;
 
@@ -34,11 +39,15 @@ export function searchKey(text: string): string {
   if (!text) return '';
   return (
     text
+      // 「カ゛」→「ガ」（「ｶﾞ」と同じ）
+      .replace(SPACING_VOICING, (c) => (c === '゛' ? '゙' : '゚'))
       // アクセント記号を外す（é → e）。カタカナの濁点（結合文字 U+3099）は残り、NFKC で元に戻る
       .normalize('NFKD')
       .replace(/[\u0300-\u036f]/g, '')
       // 全角英数・半角カナ → 半角英数・全角カナ
       .normalize('NFKC')
+      // 付ける文字の無い濁点は外す（残すと、区切りを外した後で前の文字と結合し、キーを取り直すと変わる）
+      .replace(LOOSE_VOICING, '')
       .toLowerCase()
       // ひらがな → カタカナ（ゔ・ゕ・ゖ を含む）
       .replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
