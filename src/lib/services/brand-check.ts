@@ -23,7 +23,7 @@ const MAX_QUESTION_BRAND_LENGTH = 40;
  * 4. 製品生成時の Gemini 自己申告（isOfficialBrand）：false なら追加呼び出しなしで除外
  * 5. 未判定のブランドを Cloudflare Workers AI の Clef に聞く。質問は1ブランドにつき「はい・いいえ」1問
  *    （「ブランド名・メーカー名・発売元の名前か」）。確率が ACCEPT 以上なら採用、REJECT 以下なら除外
- * 6. Clef が決められなかった・使えなかったブランドだけを、Gemini Decision 1 に同じ質問で聞く
+ * 6. Clef が決められなかった・使えなかったブランドだけを、Gemini Decision 2 に同じ質問で聞く
  *    （BRAND_SECOND_OPINION=gemini のときだけ）
  * 7. どちらも決められなければ undecided（キャッシュしない）。自己申告が true なら unverified として採用
  *
@@ -31,6 +31,10 @@ const MAX_QUESTION_BRAND_LENGTH = 40;
  * （scripts/eval-brand-decisions.mts、tests/evals/brand-check.jsonl。336 語）：
  * 以前の3択の質問は一覧に無い実在ブランド 69 のうち 33 を決められなかった。1問にすると Clef は 67 を採用し、
  * 一般的な語・ブランドでない語 99 のうち 97 を除外、誤りは「ハトムギ」を採用した1件（語彙に足した）
+ * Decision 2 に変えたとき（2026-12-16）に、同じ評価を今の 340 語（一覧が増えた分を含む）でし直した：Gemini の「ブランド名である」の確率は、
+ * 実在ブランドが 0.785 以上（最小は「Fresh」）、ブランドでない語が 0.322 以下（最大は「xxxxx」）。
+ * 0.5〜0.95 のどのしきい値でも誤りは 0。0.7 / 0.3 は両側に余裕があるので変えない（保留は「xxxxx」の1件だけ）。
+ * Clef が決められなかった 13 語は、Gemini がすべて正しく決めた
  */
 
 export type BrandVerdict = 'brand' | 'generic_term' | 'not_brand';
@@ -269,7 +273,7 @@ async function askClef(items: PendingItem[]): Promise<Map<string, number>> {
   return probabilities;
 }
 
-/** 6. Clef が決められなかったブランドを Gemini Decision 1 に聞くか（既定は聞かない） */
+/** 6. Clef が決められなかったブランドを Gemini Decision 2 に聞くか（既定は聞かない） */
 function secondOpinionEnabled(): boolean {
   return (process.env.BRAND_SECOND_OPINION || '').trim() === 'gemini';
 }

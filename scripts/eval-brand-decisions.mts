@@ -1,11 +1,11 @@
 /**
- * Brand-name evaluation for the two decision models (Cloudflare Clef, Gemini Decision 1).
+ * Brand-name evaluation for the two decision models (Cloudflare Clef, Gemini Decision 2).
  *
  *   npx tsx --conditions=react-server scripts/eval-brand-decisions.mts run <out.json> [--limit N] [--only clef|gemini] [--fresh]
  *   npx tsx --conditions=react-server scripts/eval-brand-decisions.mts report <out.json>
  *
  * - `run` makes PAID calls: Clef through the Workers AI binding of the logged-in wrangler account,
- *   Gemini Decision 1 through the AI Gateway in .dev.vars. Answers are saved to <out.json>, so
+ *   Gemini Decision 2 through the AI Gateway in .dev.vars. Answers are saved to <out.json>, so
  *   `report` can be re-run without paying again, and a second `run` on the same file asks only the
  *   items that have no saved answer yet (--fresh starts over).
  * - The set is tests/evals/brand-check.jsonl plus the brands of src/lib/data/brands-jp.ts ("listed").
@@ -13,7 +13,7 @@
  * - Three askers are compared on the same items:
  *     clef_current : today's production question (one 3-way choice, every candidate in `state`)
  *     clef_atomic  : two yes/no questions per brand, the brand inside its own question
- *     gemini_atomic: the same two yes/no questions on Gemini Decision 1
+ *     gemini_atomic: the same two yes/no questions on Gemini Decision 2
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLEF_MODEL = 'clef';
-const GEMINI_MODEL = 'gemini-decision-1';
+const GEMINI_MODEL = 'gemini-decision-2';
 /** Clef allows 64 questions per request */
 const CLEF_CURRENT_BATCH = 64;
 const CLEF_ATOMIC_BATCH = 32;

@@ -409,7 +409,7 @@ export async function callGemini(req: GeminiRequest): Promise<GeminiResult | nul
 // ---------- Decisions API ----------
 
 /** Decisions API のモデル（はい・いいえ等の判定を確率で返す。文章は生成しない） */
-export const GEMINI_DECISION_MODEL = 'gemini-decision-1';
+export const GEMINI_DECISION_MODEL = 'gemini-decision-2';
 /** 判定は検索の途中で待つので、短く切る */
 const DECISIONS_TIMEOUT_MS = 5_000;
 
@@ -423,7 +423,7 @@ export interface GeminiDecisionsRequest {
 }
 
 /**
- * Gemini の Decisions API に、はい・いいえの質問をまとめて1回で聞く。戻り値は id →「はい」の確率（0.01〜0.99）。
+ * Gemini の Decisions API に、はい・いいえの質問をまとめて1回で聞く。戻り値は id →「はい」の確率（0〜1。Decision 1 は 0.01〜0.99 だった）。
  * 設定が無い・上限・エラー・安全フィルターで止められたときは null（呼び出し側は、判定できなかったものとして扱う）
  * - 質問の本文はゲートウェイのログに残さない（検索で見つけたページの文字列が入るため。開発用の設定でも残さない）
  */

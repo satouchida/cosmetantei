@@ -10078,7 +10078,7 @@ test('161. Brand check: exact list match, one key per brand, 64 per Clef call, G
       assert.strictEqual(requests.length, 1);
       const request = requests[0];
       assert.ok(request.url.endsWith('/test-account/test-gateway/google-ai-studio/v1beta/decisions'));
-      assert.strictEqual(request.body.model, 'gemini-decision-1');
+      assert.strictEqual(request.body.model, 'gemini-decision-2');
       assert.strictEqual(request.headers['cf-aig-collect-log-payload'], 'false', 'Brand strings are never logged by the gateway');
       const questions = Object.values<any>(request.body.questions);
       assert.strictEqual(questions.length, 2, 'Only the brands Clef left undecided');
@@ -14207,7 +14207,7 @@ test('224. Avoiding 鉱物油, hydrocarbons the name doesn\'t settle (イソパ�
       const asked = Object.values<any>(requests[0].body.questions).map((q) => q.instructions as string);
       assert.strictEqual(asked.length, 3, 'Only the unclear hydrocarbons');
       assert.ok(asked.every((q) => q.startsWith('`ingredientName` の化粧品成分は「鉱物油」')));
-      assert.strictEqual(requests[0].body.model, 'gemini-decision-1');
+      assert.strictEqual(requests[0].body.model, 'gemini-decision-2');
 
       assert.strictEqual(avoidMineralOil(cream([iso]), { category: 'cream' }), 'ok');
       assert.strictEqual(avoidMineralOil(cream([pib]), { category: 'cream' }), 'suspect');
@@ -14432,7 +14432,7 @@ test('227. Avoiding a word the app doesn\'t know (「シリコン」), Gemini ju
         ['水', plain, dimethicone, cyclo, 'ヒドロキシエチルセルロース', '加水分解シルク']
       );
       assert.ok(asked.every((q) => q.includes('avoidedWord: "シリコン"\ningredientName: ')));
-      assert.strictEqual(requests[0].body.model, 'gemini-decision-1');
+      assert.strictEqual(requests[0].body.model, 'gemini-decision-2');
 
       assert.strictEqual(gate(toner([plain]), { category: 'toner' }), 'ok');
       assert.strictEqual(gate(toner(['ヒドロキシエチルセルロース、加水分解シルク']), { category: 'toner' }), 'ok');
