@@ -14220,7 +14220,7 @@ test('224. Avoiding 鉱物油, hydrocarbons the name doesn\'t settle (イソパ�
       // KV は判定の帳面1つ（名前ごとに書かない。Free プランの書き込みは1日1,000回）：決まった判定は30日、「分からない」は1日
       const { cachePutJSON } = await import('../src/lib/server/cache');
       const DAY = 24 * 60 * 60 * 1000;
-      const bookKey = await hashedCacheKey('mineral-oil:v2', 'all');
+      const bookKey = await hashedCacheKey('mineral-oil:v3', 'all');
       const book = () => JSON.parse(kv.get(bookKey)!) as Record<string, [string, number]>;
       const near = (actual: number, expected: number) => Math.abs(actual - expected) < 60_000;
       assert.strictEqual(book()[iso.toLowerCase()][0], 'not_mineral_oil');
@@ -14443,7 +14443,7 @@ test('227. Avoiding a word the app doesn\'t know (「シリコン」), Gemini ju
 
       // KV は語ごとに判定の帳面1つ（キーは語のハッシュ）。書くのは聞いた回数だけ。決まった判定は30日、「分からない」は1日
       const DAY = 24 * 60 * 60 * 1000;
-      const bookKey = await hashedCacheKey('avoided-word:v1', 'シリコン');
+      const bookKey = await hashedCacheKey('avoided-word:v2', 'シリコン');
       const book = () => JSON.parse(kv.get(bookKey)!) as Record<string, [string, number]>;
       const near = (actual: number, expected: number) => Math.abs(actual - expected) < 60_000;
       const norm = normalizeIngredientName;
@@ -14640,7 +14640,7 @@ test('230. Words the app doesn\'t know are classified by the Decision model befo
       assert.match(ingredientQuestion, /成分の種類・系統をまとめて呼ぶ言葉（例：シリコン/);
       assert.match(asked.find((q) => q.includes('word: "下地"'))!, /製品の種類を表す言葉/);
       // KV には語を残さない（帳面の名前も中身の名前もハッシュ）
-      const book = kv.get(await hashedCacheKey('word-class:v1', 'all'))!;
+      const book = kv.get(await hashedCacheKey('word-class:v2', 'all'))!;
       assert.ok(book);
       assert.doesNotMatch(book, /シリコン|下地/);
       // 帳面にある語は聞き直さない
@@ -18511,5 +18511,82 @@ test('309. searchKey joins a separate 「゛」「゜」 to the kana before it (
   for (const text of ['ウ/ﾞ', 'ウ・゛ィ', 'カ ゛ラス', 'ハ（゜）ック', 'ア゛', 'ｶﾞ', 'ゔ', 'Curél']) {
     const once = searchKey(text);
     assert.strictEqual(searchKey(once), once, text);
+  }
+});
+
+test('310. Decision cutoffs per judge, from the Decision 2 evaluation (scripts/eval-decision-judges.mts, 2026-12-16): an avoided-word name passes only at 0.2 or less (0.25 is unsure and keeps the product out), an avoided word is dropped as "not an ingredient" only at 0.1 or less (0.2 is unsure, so the word is still avoided), and the mineral-oil and kind-word judges keep the default 0.7 / 0.3', async () => {
+  const { avoidedWordJudge } = await import('../src/lib/services/avoided-word-judge');
+  const { avoidedWordVerdict } = await import('../src/lib/analyzer/avoided-word');
+  const { mineralOilJudge } = await import('../src/lib/services/mineral-oil-judge');
+  const { mineralOilVerdict } = await import('../src/lib/analyzer/mineral-oil');
+  const { alternativeRequestFromText, resolveUnknownWords } = await import('../src/lib/services/alternatives-service');
+  const { normalizeIngredientName } = await import('../src/lib/utils/ingredient-name');
+  const { kindWordJudge } = await import('../src/lib/services/kind-word-judge');
+  const { kindWordVerdict, kindWordName } = await import('../src/lib/analyzer/kind-word');
+  const u = `${process.pid}${Date.now()}`.slice(-8);
+  // 質問の中の名前（ingredientName / word）→ 「はい」の確率
+  const probability: Record<string, number> = {
+    [`ベタインA${u}`]: 0.25,
+    [`ベタインB${u}`]: 0.15,
+    [`ベタインC${u}`]: 0.21,
+    [`ベタインD${u}`]: 0.2,
+    [`テスト語境界${u}`]: 0.1,
+    [`テスト品A${u}`]: 0.69,
+    [`テスト品B${u}`]: 0.7,
+    [`ナゾ成分${u}`]: 0.2,
+    [`テスト語${u}`]: 0.09,
+    [`水添ポリイソブテンA${u}`]: 0.25,
+    [`水添ポリイソブテンB${u}`]: 0.31,
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!String(url).endsWith('/decisions')) return new Response('offline in tests', { status: 503 });
+    const answers: Record<string, unknown> = {};
+    for (const [id, q] of Object.entries<any>(JSON.parse(String(init?.body)).questions)) {
+      const text: string = q.instructions;
+      const name = JSON.parse(text.split(/ingredientName: |productName: |word: /).at(-1)!);
+      answers[id] = { type: 'noul', noul: probability[name] ?? 0.5 };
+    }
+    return Response.json({ answers, usage: { total_input_tokens: 100 } });
+  }) as typeof fetch;
+  const kv = new Map<string, string>();
+  const APP_CACHE = {
+    async get(key: string, type?: string) {
+      const v = kv.get(key);
+      return v === undefined ? null : type === 'json' ? JSON.parse(v) : v;
+    },
+    async put(key: string, value: string) {
+      kv.set(key, value);
+    },
+  };
+  setGatewayEnv();
+  try {
+    await withCloudflareEnv({ APP_CACHE }, async () => {
+      const word = 'シリコン';
+      await avoidedWordJudge([word])([`ベタインA${u}`, `ベタインB${u}`, `ベタインC${u}`, `ベタインD${u}`]);
+      const verdict = (name: string) => avoidedWordVerdict(normalizeIngredientName(word), normalizeIngredientName(name));
+      assert.strictEqual(verdict(`ベタインA${u}`), 'unsure', '0.25 was "absent" under the shared 0.3');
+      assert.strictEqual(verdict(`ベタインC${u}`), 'unsure', 'Just above 0.2');
+      assert.strictEqual(verdict(`ベタインB${u}`), 'absent');
+      assert.strictEqual(verdict(`ベタインD${u}`), 'absent', 'Exactly 0.2 is "absent"');
+
+      // 成分か分からない語（0.2）は、避ける語として残す。0.1 以下だけ「成分ではない」として使わない
+      assert.deepStrictEqual((await resolveUnknownWords(alternativeRequestFromText(`ナゾ成分${u}フリーの化粧水`)!))!.unknownAvoid, [`ナゾ成分${u}`]);
+      assert.strictEqual((await resolveUnknownWords(alternativeRequestFromText(`テスト語${u}フリーの化粧水`)!))!.unknownAvoid, undefined);
+      assert.strictEqual((await resolveUnknownWords(alternativeRequestFromText(`テスト語境界${u}フリーの化粧水`)!))!.unknownAvoid, undefined, 'Exactly 0.1 is "not an ingredient"');
+
+      // 種類の語の判定は既定の 0.7 のまま（0.69 は分からない＝出さない）
+      await kindWordJudge('下地')([{ name: `テスト品A${u}` } as Product, { name: `テスト品B${u}` } as Product]);
+      assert.strictEqual(kindWordVerdict('下地', kindWordName(`テスト品A${u}`)), 'unsure');
+      assert.strictEqual(kindWordVerdict('下地', kindWordName(`テスト品B${u}`)), 'fits');
+
+      // 鉱物油の判定は既定の 0.3 のまま
+      await mineralOilJudge()([`水添ポリイソブテンA${u}`, `水添ポリイソブテンB${u}`]);
+      assert.strictEqual(mineralOilVerdict(normalizeIngredientName(`水添ポリイソブテンA${u}`)), 'not_mineral_oil');
+      assert.strictEqual(mineralOilVerdict(normalizeIngredientName(`水添ポリイソブテンB${u}`)), 'unsure');
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
   }
 });

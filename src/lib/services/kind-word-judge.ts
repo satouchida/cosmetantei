@@ -14,6 +14,13 @@ const MAX_NAME_LENGTH = 120;
 
 export type KindWordJudge = (products: readonly Product[]) => Promise<void>;
 
+/** 質問の形（評価の scripts/eval-decision-judges.mts も同じものを使う）。productName は先頭 MAX_NAME_LENGTH 文字 */
+export const KIND_WORD_PROMPT = {
+  input: SHARED_INPUT,
+  question: (word: string, productName: string) =>
+    `${FITS_KIND_QUESTION}\nkindWord: ${JSON.stringify(word)}\nproductName: ${JSON.stringify(productName.normalize('NFKC').trim().slice(0, MAX_NAME_LENGTH))}`,
+};
+
 /**
  * 1回の依頼の分の判定（既定は3回まで、1回で100件まで。残りは判定が無いまま＝出さない）。判定は語ごとの帳面に残るので、
  * 保存済みの製品は、依頼を重ねるうちにすべて判定される
@@ -33,11 +40,8 @@ export function kindWordJudge(word: string, { maxCalls = 3 }: { maxCalls?: numbe
     judge(
       word,
       products
-        .map((p) => ({ display: p.name.normalize('NFKC').trim().slice(0, MAX_NAME_LENGTH), name: kindWordName(p.name) }))
+        .map((p) => ({ productName: p.name, name: kindWordName(p.name) }))
         .filter(({ name }) => name && !kindWordVerdict(word, name))
-        .map(({ display, name }) => ({
-          key: name,
-          text: `${FITS_KIND_QUESTION}\nkindWord: ${JSON.stringify(word)}\nproductName: ${JSON.stringify(display)}`,
-        }))
+        .map(({ productName, name }) => ({ key: name, text: KIND_WORD_PROMPT.question(word, productName) }))
     );
 }

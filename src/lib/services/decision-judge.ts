@@ -17,7 +17,10 @@ const VERDICT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const UNSURE_TTL_MS = 24 * 60 * 60 * 1000;
 /** 帳面に残す判定の数の上限（読むたびに JSON を読むので、大きくしすぎない。超えたら期限の近いものから捨てる） */
 const MAX_BOOK_ENTRIES = 3000;
-/** 「はい」の確率がこれ以上なら「はい」、NO 以下なら「いいえ」。その間は「分からない」（ブランドの判定と同じ） */
+/**
+ * 既定のしきい値：「はい」の確率がこれ以上なら「はい」、NO 以下なら「いいえ」。その間は「分からない」（ブランドの判定と同じ）。
+ * 判定ごとに変えられる（spec.thresholds）。値の根拠は scripts/eval-decision-judges.mts（tests/evals/decision-judges.jsonl）
+ */
 const YES_PROBABILITY = 0.7;
 const NO_PROBABILITY = 0.3;
 /** 1回の依頼で、最初に聞いてからこれを過ぎたら聞かない（遅い応答が続いても、返事を待たせすぎない） */
@@ -37,6 +40,11 @@ export interface DecisionJudgeSpec<V extends string> {
   maxQuestionsPerCall: number;
   /** 判定を覚える（帳面から読んだ判定も、聞いた判定も） */
   remember: (group: string, key: string, verdict: V) => void;
+  /**
+   * しきい値（無ければ既定の 0.7 / 0.3）。通すのが「いいえ」の判定は no を、「はい」の判定は yes を、誤って通さない側に決める。
+   * 変えたら keyPrefix も上げる（前のしきい値で決めた判定を使わない）
+   */
+  thresholds?: { yes?: number; no?: number };
 }
 
 /** key: 判定を覚える名前（まとまりの中で一意。正規化済み）。text: 質問の本文（データも含めて書き切る） */
@@ -67,8 +75,10 @@ export function decisionJudge<V extends string>(
   spec: DecisionJudgeSpec<V>
 ): (group: string, questions: readonly DecisionQuestion[]) => Promise<void> {
   const known = new Set<string>(Object.values(spec.verdicts));
+  const yesAt = spec.thresholds?.yes ?? YES_PROBABILITY;
+  const noAt = spec.thresholds?.no ?? NO_PROBABILITY;
   const verdictOf = (probability: number): V =>
-    probability >= YES_PROBABILITY ? spec.verdicts.yes : probability <= NO_PROBABILITY ? spec.verdicts.no : spec.verdicts.unsure;
+    probability >= yesAt ? spec.verdicts.yes : probability <= noAt ? spec.verdicts.no : spec.verdicts.unsure;
   let calls = 0;
   let failed = false;
   let firstAskAt: number | undefined;
