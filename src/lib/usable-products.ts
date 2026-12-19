@@ -2,6 +2,7 @@ import { Product, UserRoutineState } from './types';
 import { isSellerTextProduct, isUserLabelProduct } from './product-source';
 import { isValidProduct, MAX_ROUTINE_PRODUCTS } from './product-validation';
 import { createBrowserStore } from './client/browser-store';
+import { hasConsented } from './consent';
 import { isSampleProduct } from './sample-routine';
 
 /**
@@ -128,6 +129,8 @@ const EMPTY: UsableEntry[] = [];
 const store = createBrowserStore<UsableEntry[]>({
   key: USABLE_STORAGE_KEY,
   legacyKey: LEGACY_CURRENT_USE_KEY,
+  // 同意の前（サンプルの比較など）は保存しない。同意したときに保存する
+  canPersist: hasConsented,
   parse: parseUsable,
   serialize: serializeUsable,
   // ほかのタブで変えたときは保存された値を読み直す（このタブで追加した、保存しない製品は後ろに残す）

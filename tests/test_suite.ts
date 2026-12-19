@@ -6921,6 +6921,10 @@ test('110. Usable products: the browser store (lazy read, other tabs, failed sav
   const browser = fakeBrowser();
   browser.install();
   resetUsableForTests();
+  // 同意した後の保存（同意の前に保存しないことは test 316）
+  const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+  resetConsentForTests();
+  giveConsent();
   try {
     // 最初に読むときだけ保存先を読み、同じ配列を返し続ける（useSyncExternalStore が再描画を繰り返さない）
     browser.data.set(KEY, JSON.stringify([entry(p('E'))]));
@@ -7011,6 +7015,7 @@ test('110. Usable products: the browser store (lazy read, other tabs, failed sav
   } finally {
     browser.uninstall();
     resetUsableForTests();
+    resetConsentForTests();
   }
 });
 
@@ -7220,6 +7225,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'search/ScrollWithFade': 'inside LiveSearchCandidateTray (scroll area, no layout of its own)',
     'legal/LegalPage': 'checked at /terms and /privacy',
     'legal/ContactEmail': 'inside LegalLinks and the contact sections of /terms and /privacy',
+    'legal/useConsentGate': 'hook that opens ConsentDialog (shown in /dev/gallery) when a server action or a PR link needs consent',
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
@@ -9819,10 +9825,13 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   assert.strictEqual(shouldOfferExport({ ...base, changedSinceExport: false }), false, 'Not again after an export of the same lists');
   assert.strictEqual(shouldOfferExport({ ...base, off: true }), false, '「今後表示しない」');
   assert.strictEqual(shouldOfferExport({ ...base, otherDialogOpen: true }), false, 'Never over another dialog');
-  // 「今後このお知らせを表示しない」は製品の情報を入れずに保存する
+  // 「今後このお知らせを表示しない」は製品の情報を入れずに保存する（同意した後。同意の前は保存しない：test 316）
   const browser = fakeBrowser();
   browser.install();
   resetExportReminderForTests();
+  const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+  resetConsentForTests();
+  giveConsent();
   try {
     assert.strictEqual(isExportReminderOff(), false);
     turnOffExportReminder();
@@ -9831,6 +9840,7 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   } finally {
     browser.uninstall();
     resetExportReminderForTests();
+    resetConsentForTests();
   }
 
   // 画面：登録は2つ（「今使っている」のボタンは無い）。1つの製品は1つのリストだけ。クリアはリストの名前つきで確かめる。
@@ -9858,9 +9868,9 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   const exportDialog = readFileSync('src/components/routine/RoutineExportDialog.tsx', 'utf8');
   assert.match(exportDialog, /usableProducts: snapshot\.usable\s*\.filter\(\(e\) => isPersistable\(e\.product\)\)/);
   assert.match(exportDialog, /badCount: snapshot\.badProducts\.filter\(isPersistable\)\.length/);
-  // おすすめは、画像に入る肌荒れしたコスメがあるときだけ。同意の前は出さない
+  // おすすめは、画像に入る肌荒れしたコスメがあるときだけ。同意の確認画面の上には出さない
   assert.match(chat, /badCount: badProducts\.filter\(isPersistable\)\.length/);
-  assert.match(chat, /consented !== true,\s*\};/);
+  assert.match(chat, /isDrawerModal \|\|\s*isConsentOpen,\s*\};/);
   // 移す先が上限なら、何も消さない（移すことも勧めない）。肌荒れしたコスメは最新の値（badRef）で数える
   assert.ok(!/setBadState\(\(prev\)/.test(chat) && !chat.includes('setBadProducts'), 'The bad list changes only through updateBad');
   assert.match(chat, /const moveToList = [\s\S]*?badRef\.current\.length >= MAX_ROUTINE_PRODUCTS[\s\S]*?return;[\s\S]*?latest\.length >= MAX_USABLE[\s\S]*?return;/);
@@ -18162,13 +18172,20 @@ test('300. The consent dialog says in one sentence what the site does, right und
   const { readFileSync } = await import('node:fs');
   const dialog = readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8');
   const lead = '肌荒れの原因になりうる成分の候補と、その候補を含まない商品を探せます（登録不要・現在無料）。';
-  // 見出し → 説明の1文 → 注意の箇条書きの順（読み上げもこの順）
-  const order = /<h2 id="consent-title"[^>]*>\s*ご利用の前に\s*<\/h2>\s*<p[^>]*>([^<]+)<\/p>\s*<ul/.exec(dialog);
-  assert.ok(order, 'heading, lead, list in this order');
+  // 見出し（と、同じ行の閉じるボタン）→ 説明の1文 → 注意の箇条書きの順（読み上げもこの順）。
+  // 使うときに開く確認画面（useConsentGate.tsx）は、説明の1文の代わりに、なぜ今同意が要るかを出す
+  const order = /<h2 id="consent-title"[^>]*>\s*ご利用の前に\s*<\/h2>[\s\S]*?<\/div>\s*<p[^>]*>\s*\{reason \?\? '([^']+)'\}\s*<\/p>\s*<ul/.exec(dialog);
+  assert.ok(order, 'heading, lead (or the reason), list in this order');
   assert.strictEqual(order[1], lead);
+  const { CONSENT_REASONS } = await import('../src/components/legal/consent-reasons');
+  for (const reason of Object.values(CONSENT_REASONS)) {
+    // 説明の1文（50字）より短い（スマホの小さい画面で、ボタンが下に押し出されない）
+    assert.ok([...reason].length <= [...lead].length, reason);
+  }
   // 言い方の決まり（安全の保証・診断の言い方をしない）。「現在無料」は利用規約第5条第2項（β版として無料）、「登録不要」は第1項
   const { hasProhibitedClaim } = await import('../src/lib/wording');
   assert.ok(!hasProhibitedClaim(lead));
+  for (const reason of Object.values(CONSENT_REASONS)) assert.ok(!hasProhibitedClaim(reason), reason);
   const terms = readFileSync('src/app/terms/page.tsx', 'utf8');
   assert.ok(terms.includes('現在β版として無料で提供しています') && terms.includes('ユーザー登録、アカウント開設、ログイン等を必要とせず'));
   // 余白を詰めた（収まることは Playwright で測った：375×600 で「同意して利用を始める」の下端が 584px、360×640 で 624px。
@@ -18183,9 +18200,11 @@ test('300. The consent dialog says in one sentence what the site does, right und
     '<a href="/terms" target="_blank" rel="noopener"',
     '<a href="/privacy" target="_blank" rel="noopener"',
     'をご確認のうえ、同意して利用を始めてください。',
-    'onClick={giveConsent}',
+    'onClick={agree}',
     '同意して利用を始める',
   ]) assert.ok(dialog.includes(text), text);
+  assert.match(dialog, /const agree = \(\) => \{\s*giveConsent\(\);\s*onConsent\?\.\(\);\s*\};/);
+  assert.match(dialog, /className=\{`-my-3 -mr-3 \$\{iconButton\}`\} aria-label="同意せずに閉じる"/);
   assert.strictEqual((dialog.match(/<li>/g) ?? []).length, 3);
   assert.doesNotMatch(dialog, /style=\{\{/);
 });
@@ -19015,4 +19034,185 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetConsentForTests();
     resetSessionCookieStateForTests();
   }
+});
+
+test('316. Just-in-time consent: the top page and the offline sample work before consent; server actions, typeahead, PR links, label photos and list imports ask first and resume on consent; nothing is written to localStorage before consent; ?sample=1 and ?q= campaign links (privacy policy Art. 8, 2026-12-19)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (path: string) => readFileSync(path, 'utf8');
+
+  // (1) SNS のリンク：sample は "1" だけ、q は制御文字を除いて上限まで。送らない（入力欄に入れるだけ）
+  const { readCampaignLink, withoutCampaignParams, MAX_CAMPAIGN_QUERY_LENGTH } = await import('../src/lib/campaign-link');
+  assert.deepStrictEqual(readCampaignLink('?sample=1'), { sample: true, query: null });
+  for (const search of ['', '?sample=true', '?sample=0', '?sample=', '?q=', '?q=%20%20']) {
+    assert.deepStrictEqual(readCampaignLink(search), { sample: false, query: null }, search);
+  }
+  assert.deepStrictEqual(readCampaignLink('?q=%E9%A6%99%E6%96%99%20%E7%B2%BE%E6%B2%B9'), { sample: false, query: '香料 精油' });
+  assert.strictEqual(readCampaignLink('?q=a%0A%0Db%E2%80%8Bc%00d').query, 'a b c d', 'Control and format characters become spaces');
+  const long = readCampaignLink(`?q=${encodeURIComponent('成'.repeat(500))}`).query!;
+  assert.strictEqual([...long].length, MAX_CAMPAIGN_QUERY_LENGTH);
+  assert.strictEqual([...readCampaignLink(`?q=${encodeURIComponent('😀'.repeat(150))}`).query!].length, MAX_CAMPAIGN_QUERY_LENGTH, 'Counted in characters');
+  assert.deepStrictEqual(readCampaignLink('?sample=1&q=%E3%82%AD%E3%83%A5%E3%83%AC%E3%83%AB'), { sample: true, query: 'キュレル' });
+  // 読んだら消す（ほかのパラメーター・共有のリンク #r=… は残す）。消すものが無ければ書き換えない
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?sample=1', hash: '' }), '/');
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?utm_source=ig&q=x&sample=1', hash: '#r=abc' }), '/?utm_source=ig#r=abc');
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?utm_source=a%20b', hash: '#r=abc' }), null);
+  // トップページは静的なまま（searchParams を読むと、開くたびにサーバーで描いて比較を作り直す）。アドレスはブラウザで読む
+  const page = read('src/app/page.tsx');
+  assert.ok(!page.includes('searchParams'));
+  const chat = read('src/components/chat/ChatContainer.tsx');
+  assert.match(chat, /const link = readCampaignLink\(search\);/);
+  assert.match(chat, /if \(cleaned !== null\) window\.history\.replaceState\(window\.history\.state, '', cleaned\);/);
+  assert.match(chat, /if \(link\.sample\) handleRunSample\(RUN_SAMPLE_LABEL\);/);
+  assert.match(chat, /skipSearchFor\(link\.query\);[\s\S]*?setInput\(link\.query\);/);
+  assert.ok(!/handleSendMessage\(link/.test(chat), 'q is never sent on load');
+  // サンプルは、開いた直後でも保存された「使えるコスメ」を見て、利用者のリストを変えない
+  assert.match(chat, /const keepLists = hasOwnProducts\(badRef\.current, getUsableSnapshot\(\)\);/);
+
+  // (2) 同意の前も画面は使える（画面全体を inert にしない・閉じない確認画面を最初から出さない）
+  assert.ok(!chat.includes('inert={consented') && !chat.includes('createPortal'), 'The app is not locked before consent');
+  assert.match(chat, /\{consentDialog\}/);
+  const chrome = read('src/components/chat/usePageChrome.ts');
+  assert.ok(!chrome.includes('consented'), 'No focus jump after consent (the dialog returns focus to the button that opened it)');
+
+  // (3) サーバーに頼む操作は、送る前に同意を確かめ、同意したらそのまま続ける（閉じたら何もしない）
+  const requests = read('src/components/chat/useChatRequests.ts');
+  assert.match(
+    requests,
+    /if \(!hasConsented\(\)\) \{\s*if \(!\(await ensureConsent\('server'\)\)\) return null;\s*if \(busyRef\.current\) \{[\s\S]*?\}\s*\}\s*busyRef\.current = true;/,
+    'runChatAction asks before the user bubble and the request'
+  );
+  assert.match(requests, /if \(!\(await consentToSend\(\)\)\) return;\s*setInput\(''\);/, 'The typed text stays when the dialog is closed');
+  assert.match(requests, /if \(!\(await consentToSend\(\)\)\) return NOT_CONSENTED_MESSAGE;\s*if \(busyRef\.current\) return WAIT_MESSAGE;\s*setIsLabelInputOpen\(false\);/);
+  assert.strictEqual((requests.match(/await postChat\(/g) ?? []).length, 1, 'Every chat request goes through runChatAction');
+  // 入力途中の候補は、同意の前は探さない
+  assert.match(read('src/components/chat/useTypeahead.ts'), /if \(!trimmed \|\| consented !== true\) return;[\s\S]*?\}, \[input, consented\]\);/);
+  // 成分表示の写真の読み取りも、送る前に確かめる
+  assert.match(read('src/components/label/useLabelReader.ts'), /if \(!file \|\| isReading\) return;\s*\/\/[^\n]*\n\s*if \(!hasConsented\(\) && !\(await ensureConsent\('server'\)\)\) return;/);
+  // 販売ページ（PR）のリンクは、画面のどこにあっても1か所で確かめる（中ボタンも）。同意したら、同じ操作のうちに開く
+  assert.match(chat, /onClickCapture=\{gateShopLink\} onAuxClickCapture=\{gateShopLink\}/);
+  assert.match(chat, /closest\('a\[rel~="sponsored"\]'\)/);
+  assert.match(chat, /e\.preventDefault\(\);\s*requestConsent\('shop', \(\) => \{\s*if \(link\.isConnected\) link\.click\(\);/);
+  // PR のリンクはすべて rel に sponsored を付ける（確かめる目印）
+  const { readdirSync } = await import('node:fs');
+  let affiliateAnchors = 0;
+  {
+    const dir = 'src/components';
+    for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))) {
+      const source = read(`${dir}/${file}`);
+      for (const [anchor] of source.matchAll(/<a\b[\s\S]*?>/g)) {
+        if (/amazonUrl|affiliate|AmazonSearch|qoo10Url|cosmeUrl|yahooSearchUrl/i.test(anchor)) {
+          affiliateAnchors += 1;
+          assert.match(anchor, /sponsored/, `${dir}/${file}: ${anchor.slice(0, 80)}`);
+        }
+      }
+    }
+  }
+  assert.ok(affiliateAnchors >= 5, `found ${affiliateAnchors} affiliate links`);
+  // リストの読み込み（#r=…・画像）は同意の前でも確かめる画面を出し、「読み込む」で同意を確かめる（保存するため）
+  const transfer = read('src/components/chat/useRoutineTransfer.ts');
+  assert.match(transfer, /if \(!routineImport\) return;\s*if \(!hasConsented\(\) && !\(await ensureConsent\('save'\)\)\) return;/);
+  assert.ok(!read('src/components/chat/ChatDialogs.tsx').includes('consented'));
+  // 確認画面：閉じられる（閉じるボタン・後ろ・Escape）。同意を保存してから、止めていた操作を続ける
+  const gate = read('src/components/legal/useConsentGate.tsx');
+  assert.match(gate, /if \(hasConsented\(\)\) \{\s*onConsent\(\);\s*return;\s*\}\s*pendingRef\.current\?\.onCancel\(\);/);
+  const dialog = read('src/components/legal/ConsentDialog.tsx');
+  assert.match(dialog, /onClose=\{onCancel \?\? reopen\}\s*dismissible=\{!!onCancel\}/);
+  // API・Turnstile・セッションの Cookie は、同意の前は今まで通り動かない（最後の守り）
+  const fetcher = read('src/lib/client/api-fetch.ts');
+  assert.match(fetcher, /if \(!hasConsented\(\)\) return false;\s*const token = await solveTurnstile/);
+  assert.ok(fetcher.includes('consentRequiredResponse()'));
+
+  // (4) 同意の前は localStorage に書き込まない（メモリの値で動き、同意したときに保存する）
+  const { giveConsent, resetConsentForTests, CONSENT_STORAGE_KEY } = await import('../src/lib/consent');
+  const usableStore = await import('../src/lib/usable-products');
+  const reminder = await import('../src/lib/client/export-reminder');
+  const p = (id: string): Product => ({ id, name: `製品${id}`, brand: 'テスト', country: 'JP', category: 'serum', ingredients: ['水'] });
+  const browser = fakeBrowser();
+  browser.install();
+  resetConsentForTests();
+  usableStore.resetUsableForTests();
+  reminder.resetExportReminderForTests();
+  try {
+    const { SAMPLE_USABLE } = await import('../src/lib/sample-routine');
+    // サンプル（保存しない製品）を入れた・自分の製品を入れた・おすすめを切った：どれも書き込まない
+    usableStore.setUsable(SAMPLE_USABLE.map((product) => ({ product, addedAt: 1, inUse: true, sessionOnly: true })));
+    usableStore.setUsable([...usableStore.getUsableSnapshot(), { product: p('E1'), addedAt: 1, inUse: true }]);
+    reminder.turnOffExportReminder();
+    assert.deepStrictEqual([...browser.data.keys()], [], 'Nothing is written before consent');
+    assert.strictEqual(usableStore.getUsableSnapshot().length, SAMPLE_USABLE.length + 1, 'The page keeps working from memory');
+    assert.strictEqual(reminder.isExportReminderOff(), true);
+    // 保存を待っている間は、ほかのタブの値でメモリの値を消さない
+    browser.otherTab(usableStore.USABLE_STORAGE_KEY, JSON.stringify([{ product: p('T1'), addedAt: 1, inUse: true }]));
+    assert.ok(usableStore.getUsableSnapshot().some((e) => e.product.id === 'E1'));
+    // 同意したら、待っていた値を保存する（保存しないサンプルは入れない）
+    giveConsent();
+    assert.ok(browser.data.has(CONSENT_STORAGE_KEY));
+    assert.deepStrictEqual(JSON.parse(browser.data.get(usableStore.USABLE_STORAGE_KEY)!).map((e: { product: Product }) => e.product.id), ['E1']);
+    assert.strictEqual(browser.data.get(reminder.EXPORT_REMINDER_STORAGE_KEY), 'off');
+    // 同意の後は、変えたらすぐ保存する
+    usableStore.setUsable([]);
+    assert.strictEqual(browser.data.get(usableStore.USABLE_STORAGE_KEY), '[]');
+    // 規約の版が変わって同意を待っている人：前に保存したリストの削除・クリアは、今まで通り保存する（読み込み直しても戻らない）
+    browser.data.set(usableStore.USABLE_STORAGE_KEY, JSON.stringify([{ product: p('O1'), addedAt: 1, inUse: true }, { product: p('O2'), addedAt: 1, inUse: true }]));
+    browser.data.set(CONSENT_STORAGE_KEY, 'an-older-version');
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+    assert.deepStrictEqual(usableStore.getUsableSnapshot().map((e) => e.product.id), ['O1', 'O2']);
+    usableStore.setUsable(usableStore.getUsableSnapshot().filter((e) => e.product.id !== 'O1'));
+    assert.deepStrictEqual(JSON.parse(browser.data.get(usableStore.USABLE_STORAGE_KEY)!).map((e: { product: Product }) => e.product.id), ['O2']);
+    assert.strictEqual(browser.data.get(CONSENT_STORAGE_KEY), 'an-older-version', 'Consent itself is not given');
+  } finally {
+    browser.uninstall();
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+    reminder.resetExportReminderForTests();
+  }
+  // 以前の保存先からの移しかえも、同意の前は書き込まない（以前の保存先は残し、同意したら新しい保存先へ）
+  const legacy = fakeBrowser();
+  legacy.install();
+  resetConsentForTests();
+  usableStore.resetUsableForTests();
+  try {
+    legacy.data.set(usableStore.LEGACY_CURRENT_USE_KEY, JSON.stringify([{ product: p('L1'), addedAt: 1, inUse: true }]));
+    assert.deepStrictEqual(usableStore.getUsableSnapshot().map((e) => e.product.id), ['L1']);
+    assert.deepStrictEqual([...legacy.data.keys()], [usableStore.LEGACY_CURRENT_USE_KEY]);
+    giveConsent();
+    assert.deepStrictEqual(JSON.parse(legacy.data.get(usableStore.USABLE_STORAGE_KEY)!).map((e: { product: Product }) => e.product.id), ['L1']);
+  } finally {
+    legacy.uninstall();
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+  }
+
+  // ほかのタブで同意したら、このタブの待っていた値より保存された値を使う（次の変更で、同意したタブの保存を上書きしない）
+  const tabs = fakeBrowser();
+  tabs.install();
+  resetConsentForTests();
+  usableStore.resetUsableForTests();
+  try {
+    const { CONSENT_VERSION } = await import('../src/lib/consent');
+    const unsubscribe = usableStore.subscribeUsable(() => {});
+    usableStore.setUsable([{ product: p('B1'), addedAt: 1, inUse: true }]);
+    assert.ok(!tabs.data.has(usableStore.USABLE_STORAGE_KEY), 'Pending in this tab');
+    tabs.data.set(CONSENT_STORAGE_KEY, CONSENT_VERSION);
+    resetConsentForTests();
+    tabs.otherTab(usableStore.USABLE_STORAGE_KEY, JSON.stringify([{ product: p('A1'), addedAt: 1, inUse: true }]));
+    assert.deepStrictEqual(usableStore.getUsableSnapshot().map((e) => e.product.id), ['A1']);
+    unsubscribe();
+  } finally {
+    tabs.uninstall();
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+  }
+
+  // (5) プライバシーポリシー第8条：同意の前に使えるもの・同意してから使えるもの。重要な変更ではないので同意の版は据え置き
+  const privacy = read('src/app/privacy/page.tsx');
+  assert.ok(privacy.includes('本サービスのトップ画面の閲覧と、通信を行わないサンプルの比較は、同意をいただく前でもご利用いただけます。'));
+  assert.ok(privacy.includes('ボット対策（Cloudflare Turnstile）を読み込まず、Cookie（<code>__Host-session</code>）も発行せず、販売ページ（PR）へのリンクも開きません。'));
+  assert.ok(privacy.includes('同意をいただく前は、ローカルストレージに新たに書き込みません'));
+  assert.ok(privacy.includes('以前に同意して保存したリストの変更・削除は、そのまま反映します'));
+  assert.ok(!privacy.includes('初めてご利用いただく際に表示する確認画面で、利用規約および本ポリシー（Cookieの使用を含みます。）への同意をいただいてから利用を開始します。'));
+  const { LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
+  assert.ok(LEGAL_REVISED >= '2026-12-19');
 });
