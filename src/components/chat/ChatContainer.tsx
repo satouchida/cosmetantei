@@ -315,6 +315,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
               onAddToUsable: handleAddToUsable,
               onFindAlternatives: handleFindAlternatives,
               onPriceLookup: handleAlternativePriceLookup,
+              onExportImage: handleExportImage,
               onQuickReply: handleQuickReply,
             }}
             onAbort={() => {

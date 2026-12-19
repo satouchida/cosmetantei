@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { ChatMessage, Product } from '@/lib/types';
-import { getUsableSnapshot, isPersistable, MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
+import { getUsableSnapshot, isSummaryEligible, MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
 import { isSampleProduct } from '@/lib/sample-routine';
 import {
   getExportReminderOffServerSnapshot,
@@ -92,8 +92,8 @@ export function useRoutineTransfer({
 
   useEffect(() => {
     reminderStateRef.current = {
-      // 画像に入る（保存できる）肌荒れしたコスメだけ。入力した成分表示だけなら、画像で保存しても残らない
-      badCount: badProducts.filter(isPersistable).length,
+      // サンプル以外の肌荒れしたコスメ（入力した成分表示・お店の商品説明も含む）があれば、画像での保存をすすめる
+      badCount: badProducts.filter(isSummaryEligible).length,
       listsKey,
       off: exportReminderOff,
       otherDialogOpen:

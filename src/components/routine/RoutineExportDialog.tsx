@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Image as ImageIcon, Link2, Loader2, Share2, X } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
 import { buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from '../ui/design';
-import { isPersistable } from '@/lib/usable-products';
-import { encodeShareLink, excludedCount, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
+import { isPersistable, isSummaryEligible } from '@/lib/usable-products';
+import { shownLabels } from '@/lib/display-brand';
+import { encodeShareLink, hasPersistableProducts, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
 import { renderRoutineImage } from '@/lib/client/routine-image';
 import { SITE_URL } from '@/lib/site';
 
@@ -43,8 +44,14 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
   const sharingRef = useRef(false);
   // 「もう一度作る」は押すと消えるので、押したらこのチェックボックスへフォーカスを移す
   const dataToggleRef = useRef<HTMLInputElement | null>(null);
-  const skipped = excludedCount(snapshot);
-  const current = result?.includeData === includeData ? result : null;
+  const hasPersistable = hasPersistableProducts(snapshot);
+  const wantData = includeData && hasPersistable;
+  const summaryUsableCount = snapshot.usable.filter((e) => !e.sessionOnly && isSummaryEligible(e.product)).length;
+  const unverifiedCount = [
+    ...snapshot.badProducts.filter(isSummaryEligible),
+    ...snapshot.usable.filter((e) => !e.sessionOnly && isSummaryEligible(e.product)).map((e) => e.product),
+  ].filter((p) => !isPersistable(p)).length;
+  const current = result?.includeData === wantData ? result : null;
   const rendered = current && 'rendered' in current ? current.rendered : null;
   const error = current && 'error' in current ? current.error : null;
 
@@ -55,26 +62,27 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
     (async () => {
       try {
         const now = new Date();
-        const shareUrl = includeData ? await encodeShareLink(snapshot) : null;
+        const shareUrl = wantData ? await encodeShareLink(snapshot) : null;
+        const summaryUsable = snapshot.usable.filter((e) => !e.sessionOnly && isSummaryEligible(e.product));
+        const summaryBad = snapshot.badProducts.filter(isSummaryEligible);
         const blob = await renderRoutineImage({
           culprits,
-          // 画像の表面も、書き出さない製品（入力した成分表示・お店の商品説明）を除く（下の案内のとおり）
-          usableProducts: snapshot.usable
-            .filter((e) => isPersistable(e.product))
-            .map((e) => ({ brand: e.product.brand, name: e.product.name })),
-          badCount: snapshot.badProducts.filter(isPersistable).length,
+          // 画像の表面にはサンプル以外の製品（入力した成分表示・お店の商品説明も含む）を表示名で載せる
+          usableProducts: summaryUsable.map((e) => shownLabels(e.product)),
+          badCount: summaryBad.length,
+          hasUnverifiedItems: unverifiedCount > 0,
           shareUrl,
-          fileData: includeData ? serializeRoutine(snapshot, now.getTime()) : null,
+          fileData: wantData ? serializeRoutine(snapshot, now.getTime()) : null,
           date: now,
         });
         if (cancelled) return;
         url = URL.createObjectURL(blob);
-        setResult({ includeData, rendered: { blob, url, shareUrl, qrSkipped: includeData && !shareUrl } });
+        setResult({ includeData: wantData, rendered: { blob, url, shareUrl, qrSkipped: wantData && !shareUrl } });
         setStatus('画像ができました');
       } catch (err) {
         console.error('Routine image failed:', err instanceof Error ? err.message : err);
         // ページを読み込み直すと、肌荒れ・安全のリストが消えるので、それは勧めない
-        if (!cancelled) setResult({ includeData, error: '画像を作れませんでした。「もう一度作る」を押してください。ページは読み込み直さないでください（リストが消えます）。' });
+        if (!cancelled) setResult({ includeData: wantData, error: '画像を作れませんでした。「もう一度作る」を押してください。ページは読み込み直さないでください（リストが消えます）。' });
       }
     })();
     return () => {
@@ -84,7 +92,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
       setResult(null);
       setStatus(null);
     };
-  }, [includeData, snapshot, culprits, attempt]);
+  }, [wantData, unverifiedCount, snapshot, culprits, attempt]);
 
   const file = rendered ? new File([rendered.blob], fileName(new Date()), { type: 'image/png' }) : null;
   const canShare = !!file && typeof navigator !== 'undefined' && !!navigator.canShare?.({ files: [file] });
@@ -143,13 +151,18 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
           画像に書かれるのは、気をつけたい成分の候補と、使えるコスメです。肌荒れしたコスメの名前は書かれません（読み込み用のデータを入れると、QRコードの中には入ります）。
         </p>
 
-        <label className="flex items-start gap-3 min-h-12 p-3 rounded-xl bg-surface-container-low cursor-pointer">
+        <label
+          className={`flex items-start gap-3 min-h-12 p-3 rounded-xl bg-surface-container-low ${
+            hasPersistable ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
+          }`}
+        >
           <input
             ref={dataToggleRef}
             type="checkbox"
-            checked={includeData}
+            checked={wantData}
+            disabled={!hasPersistable}
             onChange={(e) => setIncludeData(e.target.checked)}
-            className="mt-0.5 w-5 h-5 accent-primary shrink-0"
+            className="mt-0.5 w-5 h-5 accent-primary shrink-0 disabled:cursor-not-allowed"
             aria-describedby="routine-export-data-hint"
           />
           <span className="text-sm">
@@ -165,9 +178,9 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             // eslint-disable-next-line @next/next/no-img-element -- その場で作った画像（blob の URL）
             <img
               src={rendered.url}
-              alt={`マイ成分比較メモの画像（使えるコスメ ${snapshot.usable.filter((e) => isPersistable(e.product)).length}点${
+              alt={`マイ成分比較メモの画像（使えるコスメ ${summaryUsableCount}点${
                 culprits.length > 0 ? `、気をつけたい成分の候補 ${culprits.slice(0, 5).join('、')}` : ''
-              }${includeData && !rendered.qrSkipped ? '、読み込み用のQRコードつき' : ''}）`}
+              }${wantData && !rendered.qrSkipped ? '、読み込み用のQRコードつき' : ''}）`}
               className="w-full h-full object-contain"
             />
           ) : error ? (
@@ -196,9 +209,9 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             リストが多く、QRコードに入りきりませんでした。読み込み用のデータは画像ファイルの中にだけ入れました（SNSに投稿した画像からは読み込めません）。
           </p>
         )}
-        {skipped > 0 && (
+        {unverifiedCount > 0 && (
           <p className={panel('neutral', 'small')}>
-            入力・撮影した成分表示の商品と、お店の商品説明から成分を読んだ商品（{skipped}点）は、画像にも読み込み用のデータにも入れていません。
+            入力・撮影した成分表示の商品やお店の商品説明から成分を読んだ商品（{unverifiedCount}点）は、画像にのみ表示され、QRコードやファイルからの自動読み込みには含まれません。
           </p>
         )}
 

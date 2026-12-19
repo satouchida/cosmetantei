@@ -20,6 +20,7 @@ export interface MessageActions {
   onAddToUsable: (product: Product) => void;
   onFindAlternatives: (product: Product) => void;
   onPriceLookup: (product: Product) => void;
+  onExportImage: () => void;
   onQuickReply: (label: string, sourceMessage: ChatMessage) => void;
 }
 
@@ -40,6 +41,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onAddToUsable,
   onFindAlternatives,
   onPriceLookup,
+  onExportImage,
   onQuickReply,
 }) => (
     // 文字を大きくした画面（OS の文字サイズ・200%）では、rem で決めた余白が広がって返信の中身が細くなる
@@ -106,7 +108,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
         {/* Differential Culprit Card with Amazon safe recommendations */}
         {msg.differentialAnalysis && (
-          <DifferentialResultCard result={msg.differentialAnalysis} onPriceLookup={onPriceLookup} busy={busy} sample={msg.sample} />
+          <DifferentialResultCard result={msg.differentialAnalysis} onPriceLookup={onPriceLookup} onExportImage={onExportImage} busy={busy} sample={msg.sample} />
         )}
 
         {msg.currentUseCheck && <CurrentUseResultCard result={msg.currentUseCheck} />}

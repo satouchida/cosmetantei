@@ -9854,12 +9854,12 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   assert.match(chat, /if \(inBad\) \{\s*setListConflict\(\{ product, target: 'usable' \}\);/);
   // 引き出しの上のダイアログでは、Tab・Escape をダイアログに任せる（引き出しのキー操作で奪わない）
   assert.match(chat, /if \(document\.querySelector\('dialog\[open\]'\)\) return;/);
-  // 画像の表面にも、書き出さない製品（入力した成分表示・お店の商品説明）を出さない
+  // 画像の表面にはサンプル以外の製品を表示名で載せ、読み込み用データ（QR・iTXt）は保存可能な製品だけに絞る
   const exportDialog = readFileSync('src/components/routine/RoutineExportDialog.tsx', 'utf8');
-  assert.match(exportDialog, /usableProducts: snapshot\.usable\s*\.filter\(\(e\) => isPersistable\(e\.product\)\)/);
-  assert.match(exportDialog, /badCount: snapshot\.badProducts\.filter\(isPersistable\)\.length/);
-  // おすすめは、画像に入る肌荒れしたコスメがあるときだけ。同意の前は出さない
-  assert.match(chat, /badCount: badProducts\.filter\(isPersistable\)\.length/);
+  assert.match(exportDialog, /const summaryUsable = snapshot\.usable\.filter\(\(e\) => !e\.sessionOnly && isSummaryEligible\(e\.product\)\);/);
+  assert.match(exportDialog, /badCount: summaryBad\.length/);
+  // おすすめは、サンプル以外の肌荒れしたコスメがあるとき。同意の前は出さない
+  assert.match(chat, /badCount: badProducts\.filter\(isSummaryEligible\)\.length/);
   assert.match(chat, /consented !== true,\s*\};/);
   // 移す先が上限なら、何も消さない（移すことも勧めない）。肌荒れしたコスメは最新の値（badRef）で数える
   assert.ok(!/setBadState\(\(prev\)/.test(chat) && !chat.includes('setBadProducts'), 'The bad list changes only through updateBad');
@@ -17300,10 +17300,10 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   const read = (f: string) => readFileSync(f, 'utf8');
   const { INSTAGRAM_URL, THREADS_URL, SITE_URL, LEGAL_VERSION } = await import('../src/lib/site');
 
-  // 共有リンク：読み込み用のデータを入れたときだけ（QR コードと同じ encodeShareLink の結果）
+  // 共有リンク：保存可能な製品があり読み込み用のデータを入れたときだけ（QR コードと同じ encodeShareLink の結果）
   const dialog = read('src/components/routine/RoutineExportDialog.tsx');
-  assert.ok(dialog.includes('setResult({ includeData, rendered: { blob, url, shareUrl, qrSkipped: includeData && !shareUrl } });'));
-  assert.ok(dialog.includes('const shareUrl = includeData ? await encodeShareLink(snapshot) : null;'));
+  assert.ok(dialog.includes('setResult({ includeData: wantData, rendered: { blob, url, shareUrl, qrSkipped: wantData && !shareUrl } });'));
+  assert.ok(dialog.includes('const shareUrl = wantData ? await encodeShareLink(snapshot) : null;'));
   assert.ok(dialog.includes('await navigator.clipboard.writeText(rendered.shareUrl);'));
   assert.ok(dialog.includes("setStatus('共有リンクをコピーしました');") && dialog.includes("setStatus('コピーできませんでした。');"));
   assert.match(dialog, /\{rendered\?\.shareUrl && \(\s*<button type="button" onClick=\{copyLink\} className=\{`col-span-2 \$\{buttonSecondaryCompact\}`\}>/);
@@ -19015,4 +19015,119 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetConsentForTests();
     resetSessionCookieStateForTests();
   }
+});
+
+test('314. Result card share CTA and visual summary export: non-sample DifferentialResultCard exposes onExportImage above MedicalNotice; isSummaryEligible includes user_label, shop_yahoo and shop_listing for ExportReminderDialog and 1080x1350 PNG summary while serializeRoutine, encodeShareLink and QR/iTXt stay restricted to isPersistable products', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (p: string) => readFileSync(p, 'utf8');
+  const { isPersistable, isSummaryEligible } = await import('../src/lib/usable-products');
+  const { SAMPLE_MELANO, SAMPLE_CUREL } = await import('../src/lib/sample-routine');
+  const { shouldOfferExport } = await import('../src/lib/client/export-reminder');
+  const share = await import('../src/lib/routine-share');
+
+  const catalog = verifiedProduct({ id: 'obf_t314_ok', brand: 'キュレル', name: '潤浸保湿 化粧水' });
+  const userLabel = verifiedProduct({ id: 'label_t314_1', brand: '手入力', name: '手入力化粧水', ingredientSource: 'user_label' });
+  const shopYahoo = verifiedProduct({ id: 'yahoo_t314_1', brand: 'ブランドY', name: 'Yahoo商品', ingredientSource: 'shop_yahoo' });
+  const shopListing = verifiedProduct({ id: 'shoptext_t314_1', brand: 'ブランドR', name: '楽天商品', ingredientSource: 'shop_listing' });
+
+  // 1. isSummaryEligible vs isPersistable
+  assert.strictEqual(isSummaryEligible(catalog), true);
+  assert.strictEqual(isSummaryEligible(userLabel), true);
+  assert.strictEqual(isSummaryEligible(shopYahoo), true);
+  assert.strictEqual(isSummaryEligible(shopListing), true);
+  assert.strictEqual(isSummaryEligible(SAMPLE_MELANO), false);
+  assert.strictEqual(isSummaryEligible(SAMPLE_CUREL), false);
+  assert.strictEqual(isPersistable(catalog), true);
+  assert.strictEqual(isPersistable(userLabel), false);
+  assert.strictEqual(isPersistable(shopYahoo), false);
+  assert.strictEqual(isPersistable(shopListing), false);
+  assert.strictEqual(isPersistable(SAMPLE_MELANO), false);
+
+  // 2. ExportReminderDialog eligibility for non-persistable vs sample-only bad products
+  const nonPersistableBad = [userLabel, shopYahoo, shopListing];
+  assert.strictEqual(
+    shouldOfferExport({
+      shownThisSession: false,
+      badCount: nonPersistableBad.filter(isSummaryEligible).length,
+      changedSinceExport: true,
+      off: false,
+      otherDialogOpen: false,
+    }),
+    true
+  );
+  assert.strictEqual(
+    shouldOfferExport({
+      shownThisSession: false,
+      badCount: [SAMPLE_MELANO].filter(isSummaryEligible).length,
+      changedSinceExport: true,
+      off: false,
+      otherDialogOpen: false,
+    }),
+    false
+  );
+
+  // 3. hasPersistableProducts, serializeRoutine and encodeShareLink exclude non-persistable and sample items
+  const now = Date.UTC(2026, 11, 19, 12);
+  const nonPersistableOnly = {
+    badProducts: [userLabel, shopListing],
+    usable: [{ product: shopYahoo, addedAt: now, inUse: true }],
+  };
+  assert.strictEqual(share.hasPersistableProducts(nonPersistableOnly), false);
+  const serializedOnly = share.serializeRoutine(nonPersistableOnly, now);
+  const parsedOnly = JSON.parse(serializedOnly) as { bad: unknown[]; usable: unknown[] };
+  assert.deepStrictEqual(parsedOnly.bad, []);
+  assert.deepStrictEqual(parsedOnly.usable, []);
+  assert.ok(!serializedOnly.includes('手入力化粧水') && !serializedOnly.includes('Yahoo商品') && !serializedOnly.includes('楽天商品'));
+
+  const sessionOnlyCatalog = {
+    badProducts: [],
+    usable: [{ product: catalog, addedAt: now, inUse: true, sessionOnly: true as const }],
+  };
+  assert.strictEqual(share.hasPersistableProducts(sessionOnlyCatalog), false);
+
+  const mixed = {
+    badProducts: [userLabel, catalog],
+    usable: [{ product: shopYahoo, addedAt: now, inUse: true }],
+  };
+  assert.strictEqual(share.hasPersistableProducts(mixed), true);
+  const mixedText = share.serializeRoutine(mixed, now);
+  const mixedParsed = share.parseRoutine(mixedText, now);
+  assert.deepStrictEqual(mixedParsed?.badProducts.map((p) => p.id), ['obf_t314_ok']);
+  assert.deepStrictEqual(mixedParsed?.usable, []);
+  const mixedLink = await share.encodeShareLink(mixed);
+  assert.ok(mixedLink && mixedLink.startsWith('https://cosmetantei.app/#r='));
+  const mixedDecoded = await share.decodeShareFragment(share.shareFragment(mixedLink)!, now);
+  assert.deepStrictEqual(mixedDecoded?.badProducts.map((p) => p.id), ['obf_t314_ok']);
+  assert.deepStrictEqual(mixedDecoded?.usable, []);
+
+  // 4. Component & hook wiring checks
+  const diffCard = read('src/components/chat/DifferentialResultCard.tsx');
+  assert.match(diffCard, /onExportImage\?: \(\) => void;/);
+  assert.match(diffCard, /\{!sample && onExportImage && \(/);
+  const shareIdx = diffCard.indexOf('{!sample && onExportImage && (');
+  const noticeIdx = diffCard.indexOf('<MedicalNotice subject="この比較結果" />');
+  assert.ok(shareIdx > 0 && noticeIdx > shareIdx, 'Share CTA appears above MedicalNotice');
+
+  const bubble = read('src/components/chat/MessageBubble.tsx');
+  assert.match(bubble, /onExportImage: \(\) => void;/);
+  assert.match(bubble, /<DifferentialResultCard[^>]*onExportImage=\{onExportImage\}[^>]*sample=\{msg\.sample\}/);
+
+  const container = read('src/components/chat/ChatContainer.tsx');
+  assert.match(container, /onExportImage: handleExportImage,/);
+
+  const transfer = read('src/components/chat/useRoutineTransfer.ts');
+  assert.match(transfer, /badCount: badProducts\.filter\(isSummaryEligible\)\.length,/);
+
+  const exportDialog = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.match(exportDialog, /const hasPersistable = hasPersistableProducts\(snapshot\);/);
+  assert.match(exportDialog, /const wantData = includeData && hasPersistable;/);
+  assert.match(exportDialog, /usableProducts: summaryUsable\.map\(\(e\) => shownLabels\(e\.product\)\),/);
+  assert.match(exportDialog, /hasUnverifiedItems: unverifiedCount > 0,/);
+  assert.match(exportDialog, /fileData: wantData \? serializeRoutine\(snapshot, now\.getTime\(\)\) : null,/);
+  assert.match(exportDialog, /disabled=\{!hasPersistable\}/);
+  assert.ok(exportDialog.includes('画像にのみ表示され、QRコードやファイルからの自動読み込みには含まれません。'));
+
+  const routineImage = read('src/lib/client/routine-image.ts');
+  assert.match(routineImage, /hasUnverifiedItems\?: boolean;/);
+  assert.ok(routineImage.includes('※入力・販売ページ由来の商品は画像表示のみで、自動読み込みには含まれません。'));
 });
