@@ -160,5 +160,9 @@ export function useLabelReader({ text, name, brand, setText, setName, setBrand, 
     }
   };
 
-  return { isReading, notice, canRetryPhoto, close, handlePhoto, retryPhoto, submit };
+  const clearError = () => {
+    setNotice((prev) => (prev?.kind === 'error' ? null : prev));
+  };
+
+  return { isReading, notice, canRetryPhoto, clearError, close, handlePhoto, retryPhoto, submit };
 }
