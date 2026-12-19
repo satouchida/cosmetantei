@@ -6809,20 +6809,29 @@ test('109. Terms and privacy pages: required notices, and the facts they state m
   // 同意の確認画面：同意の保存先はポリシーに書いたもの。同意する前は Turnstile もセッションの Cookie も始めない
   const { CONSENT_STORAGE_KEY } = await import('../src/lib/consent');
   assert.ok(privacy.includes(CONSENT_STORAGE_KEY));
-  // 同意の版は LEGAL_VERSION、ページに出す最終改定日は LEGAL_REVISED（同意をお願いしない改定では日付だけ変える。
-  // 同意をお願いする改定では同じ日）。同意する前の動きは test 111
+  // 同意の版は LEGAL_VERSION、各ページの最終改定日は TERMS_REVISED / PRIVACY_REVISED。
+  // 利用規約第12条第2項は変更のたびに再同意を求めるため TERMS_REVISED <= LEGAL_VERSION を保つ。
+  // プライバシーポリシー第10条は重要な変更のみ再同意を求めるため、重要でない改定では PRIVACY_REVISED のみ進められる。同意する前の動きは test 111
   const { CONSENT_VERSION } = await import('../src/lib/consent');
-  const { LEGAL_VERSION, LEGAL_REVISED, formatLegalDate } = await import('../src/lib/site');
+  const site = await import('../src/lib/site');
+  const { LEGAL_ENACTED, LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED, formatLegalDate } = site;
+  assert.strictEqual('LEGAL_REVISED' in site, false, 'Shared LEGAL_REVISED is removed in favor of per-document dates');
   assert.strictEqual(CONSENT_VERSION, LEGAL_VERSION);
-  assert.ok(LEGAL_REVISED.slice(0, 10) >= LEGAL_VERSION.slice(0, 10), 'The shown revision date is never before the consent version');
+  assert.ok(TERMS_REVISED.slice(0, 10) >= LEGAL_ENACTED && PRIVACY_REVISED.slice(0, 10) >= LEGAL_ENACTED);
+  assert.ok(terms.includes('確認画面で、変更後の本規約への同意を改めてお願いします'), 'Terms Art. 12(2) promises re-consent on every Terms change');
+  assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10), 'Every Terms revision bumps LEGAL_VERSION (Terms Art. 12(2))');
+  assert.ok(
+    [TERMS_REVISED, PRIVACY_REVISED].some((d) => d.slice(0, 10) >= LEGAL_VERSION.slice(0, 10)),
+    'At least one legal page revision date is at or after the consent version',
+  );
   assert.strictEqual(formatLegalDate('2026-10-20'), '2026年10月20日');
   assert.strictEqual(formatLegalDate('2027-01-05'), '2027年1月5日');
   for (const page of [terms, privacy]) {
     assert.ok(page.includes('enactedOn={formatLegalDate(LEGAL_ENACTED)}'), 'The enactment date comes from LEGAL_ENACTED');
     assert.doesNotMatch(page, /(?:enactedOn|revisedOn)="/);
   }
-  // 両方とも改定した（2026-11-09 に2つのリスト。docs/plans/two-lists.md）
-  for (const page of [terms, privacy]) assert.ok(page.includes('revisedOn={formatLegalDate(LEGAL_REVISED)}'));
+  assert.ok(terms.includes('revisedOn={formatLegalDate(TERMS_REVISED)}'));
+  assert.ok(privacy.includes('revisedOn={formatLegalDate(PRIVACY_REVISED)}'));
   // 価格を調べるお店（shops.ts）は、規約の外部サービス・リンク先のモールに載せる
   assert.ok(read('src/lib/services/shops.ts').includes("label: '@cosme SHOPPING'"));
   assert.strictEqual(terms.split('@cosme SHOPPING').length - 1, 2);
@@ -13869,8 +13878,8 @@ test('215. Alternative cards get a 「Yahoo!ショッピングで探す」 searc
   // プライバシーポリシー：バリューコマースの利用目的に Yahoo!ショッピングの検索結果のページ（同意の版は据え置き、最終改定日だけ）
   assert.ok(read('src/app/privacy/page.tsx').includes('Yahoo!ショッピングの販売ページ・検索結果のページおよびQoo10の検索結果のページの提示'));
   const site = await import('../src/lib/site');
-  // この改定の後の改定（2026-12-03 の SudachiDict のクレジット。test 260）で、日付はこれより後になりうる
-  assert.ok(site.LEGAL_REVISED >= '2026-11-23');
+  // この改定の後のプライバシーポリシー改定で、日付はこれより後になりうる
+  assert.ok(site.PRIVACY_REVISED >= '2026-11-23');
   // 同意の版は据え置き（後の 2026-12-08-2 の @cosme SHOPPING の改定で上がった。test 299）
   assert.ok(site.LEGAL_VERSION >= '2026-10-30-2');
 });
@@ -15993,8 +16002,8 @@ test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji
   const terms = fs.readFileSync('src/app/terms/page.tsx', 'utf-8');
   assert.ok(terms.includes('SudachiDict ライセンスクレジット') && terms.includes('Apache License 2.0') && terms.includes('UniDic'));
   const site = await import('../src/lib/site');
-  // この後の改定（2026-12-08 の Amazon の場所ごとのトラッキングID。test 298）で、日付はこれより後になりうる
-  assert.ok(site.LEGAL_REVISED >= '2026-12-03');
+  // この後の利用規約改定（2026-12-08 の @cosme SHOPPING。test 299）で、日付はこれより後になりうる
+  assert.ok(site.TERMS_REVISED >= '2026-12-03');
   assert.ok(site.LEGAL_VERSION >= '2026-10-30-2');
 });
 
@@ -18150,11 +18159,13 @@ test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, i
   assert.ok(privacy.includes('https://jp.linkshare.com/privacy'));
   assert.ok(readFileSync('src/app/terms/page.tsx', 'utf8').includes('<li><strong>リンクシェア アフィリエイト</strong>：リンクシェア・ジャパン株式会社</li>'));
   assert.ok(readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8').includes('Qoo10・@cosme SHOPPING）へのリンク'));
-  const { AFFILIATE_DISCLOSURE, LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  const { AFFILIATE_DISCLOSURE, LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
   assert.ok(AFFILIATE_DISCLOSURE.includes('リンクシェア（@cosme SHOPPING）'));
   // 新しい送信先なので、同意をもう一度お願いする
   const { CONSENT_VERSION } = await import('../src/lib/consent');
-  assert.ok(LEGAL_VERSION >= '2026-12-08-2' && LEGAL_REVISED >= LEGAL_VERSION);
+  assert.ok(LEGAL_VERSION >= '2026-12-08-2');
+  assert.ok(TERMS_REVISED >= '2026-12-08' && TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
+  assert.ok(PRIVACY_REVISED >= '2026-12-08');
   assert.strictEqual(CONSENT_VERSION, LEGAL_VERSION);
 });
 
@@ -18286,10 +18297,11 @@ test('302. The privacy policy matches the code: Workers Logs purposes and fields
   // 言い方の決まり
   const { hasProhibitedClaim } = await import('../src/lib/wording');
   assert.ok(!hasProhibitedClaim(privacy));
-  // 新しい送信先・利用目的は無いので同意の版は据え置き、改定日だけ進める
-  const { LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  // 新しい送信先・利用目的は無いので同意の版は据え置き、プライバシーポリシーの改定日だけ進める
+  const { LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
   assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
-  assert.ok(LEGAL_REVISED >= '2026-12-09' && LEGAL_REVISED >= LEGAL_VERSION);
+  assert.ok(PRIVACY_REVISED >= '2026-12-10' && PRIVACY_REVISED.slice(0, 10) >= LEGAL_VERSION.slice(0, 10));
+  assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
 });
 
 test('303. Shop cards read a clean product name aloud and name the price button for what it shows: the alternatives card speaks the brand + cleaned name (no seller tags) in all four new-tab notes and the price button, both cards read 「楽天・Yahoo!の価格一覧を見る」, and the price card still names only Rakuten and Yahoo! (prices come only from their APIs) (docs/plans/japanese-ui-copy-and-a11y-polish.md, Part 1)', async () => {

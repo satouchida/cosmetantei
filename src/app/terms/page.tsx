@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ExternalLink, LegalPage } from '@/components/legal/LegalPage';
-import { AFFILIATE_DISCLOSURE, formatLegalDate, LEGAL_ENACTED, LEGAL_REVISED } from '@/lib/site';
+import { AFFILIATE_DISCLOSURE, formatLegalDate, LEGAL_ENACTED, TERMS_REVISED } from '@/lib/site';
 import { ContactEmail } from '@/components/legal/ContactEmail';
 
 // 公開版（このファイルが正）。原稿は手元の docs/legal/terms-of-service.md（git には入れない）
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default function TermsPage() {
   return (
     <LegalPage title="コスメ探偵（CosmeTantei） 利用規約" enactedOn={formatLegalDate(LEGAL_ENACTED)}
-      revisedOn={formatLegalDate(LEGAL_REVISED)}
+      revisedOn={formatLegalDate(TERMS_REVISED)}
     >
       <p>
         この利用規約（以下「本規約」といいます。）は、コスメ探偵（以下「当サービス」といいます。）の運営者（以下「当方」といいます。）が提供するウェブサービス「コスメ探偵（CosmeTantei）」（https://cosmetantei.app、以下「本サイト」といいます。）の利用条件を定めるものです。利用者の皆さま（以下「ユーザー」といいます。）は、本規約に同意した上で本サービスをご利用ください。
