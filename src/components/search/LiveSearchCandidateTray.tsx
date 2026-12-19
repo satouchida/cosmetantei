@@ -134,7 +134,7 @@ export const LiveSearchCandidateTray: React.FC<LiveSearchCandidateTrayProps> = (
 
       {/* Candidates List / Cards Grid */}
       {candidates.length > 0 && (
-        <ScrollWithFade className="max-h-[min(420px,50dvh)]">
+        <ScrollWithFade aria-label="検索候補の一覧" className="max-h-[min(420px,50dvh)]">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {candidates.map((product) => {
               const actives = quasiDrugActives(product);
