@@ -5,7 +5,8 @@ import { hmacKey } from './signing';
 
 /**
  * Turnstile で確かめたブラウザのセッション（ログインの代わり）。
- * - 有料の呼び出しをする API ルートは、署名付きのセッションの Cookie が無ければ 401 と Turnstile のサイトキーを返す。
+ * - 有料の呼び出しをする API ルートは、署名付きのセッションの Cookie が無ければ 401 と Turnstile のサイトキーを返す
+ *   （有料の呼び出しをしないルートは Cookie を見ない。src/lib/server/api-route.ts の requireSession）。
  *   ブラウザ（src/lib/client/api-fetch.ts）は Turnstile を解いて POST /api/session に渡し、Cookie をもらって頼み直す
  * - セッションごとにも1日の予算を付ける（src/lib/server/spend-cap.ts の session）。IP を替えても、新しいセッションには
  *   毎回 Turnstile を解く必要があるので、多くの IP を並べて予算を使い切るのが高くつく

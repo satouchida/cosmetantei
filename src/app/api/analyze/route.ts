@@ -5,7 +5,7 @@ import { hydrateVerifiedProducts } from '@/lib/data/cosmetics-db';
 import { isValidProduct, isValidProductList } from '@/lib/server/validation';
 import { resolveClientProduct, resolveClientProducts } from '@/lib/server/client-products';
 import { getClientIp, isRateLimited, RATE_LIMIT_MESSAGE_JA } from '@/lib/server/rate-limit';
-import { apiRoute, readJsonBody, TOO_LARGE } from '@/lib/server/api-route';
+import { apiRoute, readJsonBody, requirePaidSession, TOO_LARGE } from '@/lib/server/api-route';
 import { analyzeProductWithAI } from '@/lib/services/ai-analysis';
 import { isUserLabelProduct } from '@/lib/product-source';
 
@@ -43,6 +43,9 @@ async function handlePost(request: NextRequest) {
 
     // サーバーが持っている製品は、ブラウザから送られた内容ではなくサーバーの内容を使う
     if (product && aiEvaluate === true) {
+      // AI の評価だけはブラウザの確認が要る（ルールだけの比較は Cookie なしで使える）
+      const unverified = await requirePaidSession(request);
+      if (unverified) return unverified;
       // サーバーが持っている製品なら、送られたものとは別のオブジェクトが返る
       let resolved = await resolveClientProduct(product);
       // 別のアイソレートで見つけたばかりの製品は、このアイソレートのメモリにまだ無い。KV を早めに読み直して探す
@@ -79,5 +82,8 @@ async function handlePost(request: NextRequest) {
   }
 }
 
-/** ほかのサイトからの呼び出しを断り、有料の呼び出しにルート名と利用者を付ける（src/lib/server/api-route.ts） */
-export const POST = apiRoute('analyze', handlePost);
+/**
+ * ほかのサイトからの呼び出しを断り、有料の呼び出しにルート名と利用者を付ける（src/lib/server/api-route.ts）。
+ * ルールだけの比較は Cookie を断った人も使えるので、セッションは AI の評価の前にだけ確かめる
+ */
+export const POST = apiRoute('analyze', handlePost, { requireSession: false });

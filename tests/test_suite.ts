@@ -18590,3 +18590,286 @@ test('310. Decision cutoffs per judge, from the Decision 2 evaluation (scripts/e
     clearGatewayEnv();
   }
 });
+
+test('311. Free routes work without the session cookie (Privacy Policy Art. 8(1), Terms Art. 5(3)): product search and rule-based /api/analyze answer without __Host-session, even when the Turnstile secrets are missing; AI evaluation and every paid route still need a verified session (401 with the site key, 503 when misconfigured); a free route cannot make a paid call until it checks the session, and the checked session joins the spend budget (owner 2026-12-19)', async () => {
+  const { apiRoute, requirePaidSession } = await import('../src/lib/server/api-route');
+  const { createSessionValue, SESSION_COOKIE } = await import('../src/lib/server/session');
+  const { currentClients } = await import('../src/lib/server/usage');
+  const { reserveSpend, resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { GET: SEARCH } = await import('../src/app/api/products/search/route');
+  const { POST: ANALYZE } = await import('../src/app/api/analyze/route');
+  const { POST: CHAT } = await import('../src/app/api/chat/route');
+  const { POST: LABEL } = await import('../src/app/api/label/read/route');
+  const { POST: EXPLAIN } = await import('../src/app/api/ingredients/explain/route');
+  const { GET: BARCODE } = await import('../src/app/api/products/barcode/route');
+  const { GET: LINEUP } = await import('../src/app/api/products/lineup/route');
+  const { NextRequest } = await import('next/server');
+  const envNames = ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'SESSION_SECRET'];
+  const saved = Object.fromEntries(envNames.map((n) => [n, process.env[n]]));
+  const originalFetch = globalThis.fetch;
+  const secret = 'k'.repeat(40);
+  let ipCount = 0;
+  const ip = () => `198.51.100.${200 + (ipCount++ % 50)}`;
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    new NextRequest(`https://app.example${path}`, { headers: { 'cf-connecting-ip': ip(), ...headers } });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    new NextRequest(`https://app.example${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip(), ...headers },
+      body: JSON.stringify(body),
+    });
+  const product = verifiedProduct({ id: `t311_${process.pid}`, name: 'テスト311 化粧水', ingredients: ['水', 'グリセリン', 'BG'] });
+  const other = verifiedProduct({ id: `t311b_${process.pid}`, name: 'テスト311 乳液', ingredients: ['水', 'BG', 'スクワラン'] });
+  try {
+    globalThis.fetch = (async () => new Response('offline in tests', { status: 503 })) as typeof fetch;
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t311';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = secret;
+
+    // 無料：Cookie なしで答える（Turnstile も出さない）
+    const search = await SEARCH(get('/api/products/search?q=%E5%8C%96%E7%B2%A7%E6%B0%B4&limit=6'));
+    assert.strictEqual(search.status, 200);
+    assert.ok(Array.isArray((await search.json()).results));
+    const single = await ANALYZE(post('/api/analyze', { product }));
+    assert.strictEqual(single.status, 200);
+    assert.strictEqual((await single.json()).type, 'single');
+    const diff = await ANALYZE(post('/api/analyze', { badProducts: [product], safeProducts: [other] }));
+    assert.strictEqual(diff.status, 200);
+    assert.strictEqual((await diff.json()).type, 'differential');
+
+    // AI の評価は Cookie が要る（401 とサイトキー）
+    const ai = await ANALYZE(post('/api/analyze', { product, aiEvaluate: true }));
+    assert.strictEqual(ai.status, 401);
+    assert.deepStrictEqual((await ai.json()).verify, { siteKey: '0x4AAAAAAA-t311' });
+    // Cookie があれば AI の評価に進む（確かめで断らない。外への通信は止めてあるので、評価そのものは無いことがある）
+    const sessionHeader = { cookie: `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now())}` };
+    const aiOk = await ANALYZE(post('/api/analyze', { product, aiEvaluate: true }, sessionHeader));
+    assert.ok(![401, 503].includes(aiOk.status), `AI evaluation with a session: ${aiOk.status}`);
+    // 検索の Clef の照合（SEARCH_FILTER_MODE）は、Cookie を見ないので呼ばない（呼ぶのはチャットの検索だけ）
+    const savedFilter = process.env.SEARCH_FILTER_MODE;
+    let aiRuns = 0;
+    const AI = { run: async () => { aiRuns++; return { answers: {} }; } };
+    process.env.SEARCH_FILTER_MODE = 'enforce';
+    const originalError = console.error;
+    const errors: string[] = [];
+    console.error = (...a: unknown[]) => void errors.push(a.map(String).join(' '));
+    try {
+      const filtered = await withCloudflareEnv({ AI }, () => SEARCH(get('/api/products/search?q=%E3%83%8F%E3%83%88%E3%83%A0%E3%82%AE&limit=6', sessionHeader)));
+      assert.strictEqual(filtered.status, 200);
+      // 照合そのもの：セッションを確かめないルートの中では、候補をそのまま返す
+      const { filterSearchResults } = await import('../src/lib/services/search-filter');
+      const inFreeRoute = apiRoute(
+        'test311c',
+        async () => Response.json((await filterSearchResults('テスト311 化粧水', [product, other])).map((p) => p.id)),
+        { requireSession: false }
+      );
+      const kept = await withCloudflareEnv({ AI }, () => inFreeRoute(new Request('https://app.example/api/z', { headers: { 'cf-connecting-ip': '203.0.113.79' } })));
+      assert.deepStrictEqual(await kept.json(), [product.id, other.id]);
+      assert.strictEqual(aiRuns, 0, 'No Clef call from the free search route');
+      // 断られる呼び出しもしない（キーを打つたびにエラーのログを出さない）
+      assert.deepStrictEqual(errors.filter((e) => e.includes('did not check the browser session')), []);
+    } finally {
+      console.error = originalError;
+      if (savedFilter === undefined) delete process.env.SEARCH_FILTER_MODE;
+      else process.env.SEARCH_FILTER_MODE = savedFilter;
+    }
+    // 有料のルートは今までどおり、Cookie が無ければ断る
+    const paid: [string, Response][] = [
+      ['chat', await CHAT(post('/api/chat', { message: 'こんにちは' }))],
+      ['label', await LABEL(post('/api/label/read', {}))],
+      ['explain', await EXPLAIN(post('/api/ingredients/explain', { ingredient: 'グリセリン' }))],
+      ['barcode', await BARCODE(get('/api/products/barcode?code=4901234567894'))],
+      ['lineup', await LINEUP(get('/api/products/lineup?brand=x'))],
+    ];
+    for (const [name, res] of paid) assert.strictEqual(res.status, 401, name);
+    // ほかのサイトからの呼び出しは、無料のルートでも断る
+    assert.strictEqual((await SEARCH(get('/api/products/search?q=a', { 'sec-fetch-site': 'cross-site' }))).status, 403);
+    assert.strictEqual((await ANALYZE(post('/api/analyze', { product }, { origin: 'https://evil.example' }))).status, 403);
+
+    // 秘密情報が足りない設定でも、無料の比較は動く。AI の評価は 503
+    delete process.env.SESSION_SECRET;
+    assert.strictEqual((await ANALYZE(post('/api/analyze', { product }))).status, 200);
+    assert.strictEqual((await SEARCH(get('/api/products/search?q=a'))).status, 200);
+    assert.strictEqual((await ANALYZE(post('/api/analyze', { product, aiEvaluate: true }))).status, 503);
+    assert.strictEqual((await LABEL(post('/api/label/read', {}))).status, 503);
+    process.env.SESSION_SECRET = secret;
+
+    // 無料のルートは、セッションを確かめるまで有料の呼び出し・お店の API をしない（Open Beauty Facts は無料なので通す）。
+    // 確かめたら、セッションの予算のキーが付く
+    const seen: Record<string, unknown>[] = [];
+    const free = apiRoute(
+      'test311',
+      async (request: Request) => {
+        const before = { gemini: !!(await reserveSpend('gemini', 0)), rakuten: !!(await reserveSpend('rakuten_api', 0)), obf: !!(await reserveSpend('open_beauty_facts', 0)) };
+        const unverified = await requirePaidSession(request);
+        if (unverified) return unverified;
+        seen.push({ before, after: !!(await reserveSpend('gemini', 0)), clients: currentClients().map((c) => c.kind).join(',') });
+        return Response.json({ ok: true });
+      },
+      { requireSession: false }
+    );
+    const call = (headers: Record<string, string> = {}) => free(new Request('https://app.example/api/x', { headers: { 'cf-connecting-ip': '203.0.113.77', ...headers } }));
+    assert.strictEqual((await call()).status, 401);
+    const cookie = `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now())}`;
+    assert.strictEqual((await call({ cookie })).status, 200);
+    assert.deepStrictEqual(seen.pop(), { before: { gemini: false, rakuten: false, obf: true }, after: true, clients: 'ip,network,new_session' });
+    // Turnstile を使わない設定なら、確かめるものが無いので、今までどおり IP の予算だけで呼べる
+    for (const n of envNames) delete process.env[n];
+    assert.strictEqual((await call()).status, 200);
+    assert.deepStrictEqual(seen.pop(), { before: { gemini: true, rakuten: true, obf: true }, after: true, clients: 'ip,network' });
+    // 既定は Cookie が要る（新しいルートは断る側から始める）
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t311';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = secret;
+    const strict = apiRoute('test311b', async () => Response.json({ ok: true }));
+    assert.strictEqual((await strict(new Request('https://app.example/api/y', { headers: { 'cf-connecting-ip': '203.0.113.78' } }))).status, 401);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetSpendCap();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test('312. Chat answers its rule-based buttons without the session cookie: typed labels and single products always, and the differential when the browser asks for it rule-based (ruleBased: true; the reply is the rule-based text and Gemini is not called). A plain differential still asks for the browser check (401, also for an expired cookie) and, with a session, gets the AI explanation as before. Free text, barcodes and other buttons still return 401. postChat retries a differential rule-based when the check fails, and asks rule-based from the start when cookies are disabled (owner 2026-12-19)', async () => {
+  const { POST: CHAT } = await import('../src/app/api/chat/route');
+  const { createSessionValue, SESSION_COOKIE } = await import('../src/lib/server/session');
+  const { resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { NextRequest } = await import('next/server');
+  const envNames = ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'SESSION_SECRET', 'CHAT_GATE_MODE'];
+  const saved = Object.fromEntries(envNames.map((n) => [n, process.env[n]]));
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const secret = 'c'.repeat(40);
+  const u = `${process.pid}${Date.now()}`.slice(-8);
+  let ipCount = 0;
+  const geminiCalls: string[] = [];
+  const errors: string[] = [];
+  const chat = (body: unknown, headers: Record<string, string> = {}) =>
+    CHAT(
+      new NextRequest('https://app.example/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${120 + (ipCount++ % 40)}`, ...headers },
+        body: JSON.stringify(body),
+      })
+    );
+  // 説明文のキャッシュに無い組み合わせ（成分名に u を付けた未知の成分＋刺激になりやすい既知の成分）
+  const bad = verifiedProduct({ id: `t312_bad_${u}`, name: `テスト312 化粧水${u}`, ingredients: ['水', 'エタノール', '香料', `ナゾ成分${u}`] });
+  const safe = verifiedProduct({ id: `t312_safe_${u}`, name: `テスト312 乳液${u}`, ingredients: ['水', 'グリセリン', 'BG'] });
+  const routine = { badProducts: [bad], safeProducts: [safe], currentlyUsing: [] };
+  setGatewayEnv();
+  try {
+    globalThis.fetch = (async (url: string) => {
+      geminiCalls.push(String(url));
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    console.error = (...a: unknown[]) => void errors.push(a.map(String).join(' '));
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t312';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = secret;
+    process.env.CHAT_GATE_MODE = 'off';
+    const APP_CACHE = new Map<string, string>();
+    const kv = {
+      async get(key: string, type?: string) {
+        const v = APP_CACHE.get(key);
+        return v === undefined ? null : type === 'json' ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        APP_CACHE.set(key, value);
+      },
+    };
+    await withCloudflareEnv({ APP_CACHE: kv }, async () => {
+      // Cookie なし：ルールだけの操作は答える
+      const label = await chat({ action: 'analyze_label', label: { text: `水、グリセリン、BG、ナゾ成分${u}` } });
+      assert.strictEqual(label.status, 200);
+      assert.ok((await label.json()).singleAnalysis);
+      const single = await chat({ action: 'analyze_single', selectedProduct: bad });
+      assert.strictEqual(single.status, 200);
+      assert.ok((await single.json()).singleAnalysis);
+      const diff = await chat({ action: 'differential', routine, ruleBased: true });
+      assert.strictEqual(diff.status, 200);
+      const diffBody = await diff.json();
+      assert.ok(diffBody.differentialAnalysis);
+      assert.strictEqual(diffBody.reply, diffBody.differentialAnalysis.summaryJa, 'The rule-based explanation');
+      assert.deepStrictEqual(geminiCalls, [], 'No paid call without a session');
+      assert.deepStrictEqual(errors.filter((e) => e.includes('did not check the browser session')), [], 'No refused call either');
+
+      // Cookie なし：ほかは 401（本文を読んでから、製品の読み込みや有料の呼び出しの前に）
+      for (const body of [
+        { message: 'エタノールって何？' },
+        { action: 'barcode_lookup', barcode: '4901234567894' },
+        { action: 'analyze_single', selectedProduct: bad, message: '4901234567894' },
+        { action: 'find_alternatives', routine },
+        { action: 'analyze_label' },
+        { action: 'differential', routine },
+        { action: 'differential', routine, ruleBased: 'true' },
+      ]) {
+        const res = await chat(body);
+        assert.strictEqual(res.status, 401, JSON.stringify(body));
+        assert.deepStrictEqual((await res.json()).verify, { siteKey: '0x4AAAAAAA-t312' });
+      }
+      assert.deepStrictEqual(geminiCalls, []);
+
+      // 期限切れの Cookie：差分は確かめ直しを求める（ブラウザが Turnstile を出して頼み直す）。ルールだけの操作は答える
+      const staleCookie = `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now() - 2 * 24 * 60 * 60 * 1000)}`;
+      assert.strictEqual((await chat({ action: 'differential', routine }, { cookie: staleCookie })).status, 401);
+      assert.strictEqual((await chat({ action: 'analyze_single', selectedProduct: bad }, { cookie: staleCookie })).status, 200);
+      assert.deepStrictEqual(geminiCalls, []);
+
+      // Cookie あり：差分の説明文は今までどおり Gemini に頼む（通信は止めてあるので、返答はルールの文に戻る）
+      const cookie = `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now())}`;
+      const withSession = await chat({ action: 'differential', routine }, { cookie });
+      assert.strictEqual(withSession.status, 200);
+      assert.ok(geminiCalls.length > 0, 'With a session the explanation is generated');
+      // Cookie があれば、ほかの操作も通る
+      assert.notStrictEqual((await chat({ message: 'こんにちは' }, { cookie })).status, 401);
+    });
+
+    // ブラウザ側（postChat）：差分が 401 のまま（確認できない・Cookie を持てない）なら、ルールだけで頼み直す
+    const { postChat } = await import('../src/lib/client/chat-request');
+    const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+    const browser = fakeBrowser();
+    browser.install();
+    resetConsentForTests();
+    giveConsent();
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      sent.push(body);
+      return body.ruleBased === true
+        ? Response.json({ reply: 'ルールの説明' })
+        : Response.json({ error: 'ブラウザの確認が必要です。' }, { status: 401 });
+    }) as typeof fetch;
+    const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    try {
+      const retried = await postChat({ action: 'differential', routine });
+      assert.deepStrictEqual(retried, { ok: true, data: { reply: 'ルールの説明' } });
+      assert.deepStrictEqual(sent.map((b) => b.ruleBased), [undefined, true]);
+      // ほかの操作は頼み直さない（401 の文を出す）
+      sent.length = 0;
+      assert.strictEqual((await postChat({ message: 'x' })).ok, false);
+      assert.strictEqual(sent.length, 1);
+      // Cookie を使えないブラウザは、最初からルールだけで頼む（確認を出さない）
+      Object.defineProperty(globalThis, 'navigator', { value: { cookieEnabled: false }, configurable: true });
+      sent.length = 0;
+      assert.ok((await postChat({ action: 'differential', routine })).ok);
+      assert.deepStrictEqual(sent.map((b) => b.ruleBased), [true]);
+    } finally {
+      if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+      else delete (globalThis as { navigator?: unknown }).navigator;
+      browser.uninstall();
+      resetConsentForTests();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+    clearGatewayEnv();
+    resetSpendCap();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

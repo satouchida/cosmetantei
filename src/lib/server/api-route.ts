@@ -3,8 +3,8 @@ import { getClientIp, ipv4Network24 } from './rate-limit';
 import { getRequestAsn } from './cloudflare';
 import { HOSTING_ASNS } from './hosting-networks';
 import { isOwnerRequest } from './owner';
-import { checkSession, isNewSession } from './session';
-import { BudgetClient, currentSpendLimit, withUsageRoute } from './usage';
+import { checkSession, isNewSession, turnstileConfig } from './session';
+import { BudgetClient, currentSpendLimit, markSessionChecked, withUsageRoute } from './usage';
 import { SPEND_LIMIT_HEADER } from '@/lib/spend-limit';
 
 /**
@@ -15,7 +15,10 @@ import { SPEND_LIMIT_HEADER } from '@/lib/spend-limit';
  *   - ブラウザが付ける Sec-Fetch-Site が same-origin・none 以外なら断る
  *   - Origin がこのサイトでなければ断る。POST の本文は application/json だけ受け付ける（ほかのサイトの JSON の
  *     送信には事前の確認（preflight）が要り、CORS のヘッダーを返さないので届かない）
- * - Turnstile を使う設定なら、確かめたセッションの Cookie が無い呼び出しを断る（src/lib/server/session.ts）
+ * - Turnstile を使う設定なら、確かめたセッションの Cookie が無い呼び出しを断る（src/lib/server/session.ts）。
+ *   有料の呼び出しをしないルート（入力途中の商品検索・ルールだけの比較）は requireSession: false で Cookie を見ない。
+ *   Cookie を断った人も使える（プライバシーポリシー第8条1項・利用規約第5条3項）。その中で有料の呼び出しをするときは、
+ *   先に requirePaidSession で確かめる（確かめないままの有料の呼び出しは spend-cap.ts が断る）
  * - 呼び出した利用者（IP・IPv4 の /24・クラウドの事業者・セッション）を、その中の有料の呼び出しに付ける
  *   （利用者ごとの予算。src/lib/server/spend-cap.ts）
  */
@@ -65,11 +68,14 @@ export async function budgetClients(request: Request, sessionId?: string, sessio
   if (network) clients.push({ kind: 'network', key: `net:${network}` });
   const asn = await getRequestAsn();
   if (asn !== undefined && HOSTING_ASNS.has(asn)) clients.push({ kind: 'hosting', key: `asn:${asn}` });
-  if (sessionId) {
-    const kind = sessionIssuedAt !== undefined && isNewSession(sessionIssuedAt, Date.now()) ? 'new_session' : 'session';
-    clients.push({ kind, key: `sess:${sessionId}` });
-  }
+  if (sessionId) clients.push(sessionClient(sessionId, sessionIssuedAt));
   return clients;
+}
+
+/** セッションの予算のキー（発行したばかりなら、同じキーで小さい上限の new_session） */
+function sessionClient(sessionId: string, sessionIssuedAt?: number): BudgetClient {
+  const kind = sessionIssuedAt !== undefined && isNewSession(sessionIssuedAt, Date.now()) ? 'new_session' : 'session';
+  return { kind, key: `sess:${sessionId}` };
 }
 
 /**
@@ -77,16 +83,41 @@ export async function budgetClients(request: Request, sessionId?: string, sessio
  * ルート名と利用者を付ける）。その要求の有料の呼び出しが上限で断られたら、応答に上限の種類のヘッダーを付ける
  * （画面の案内。src/lib/spend-limit.ts）
  */
-export function apiRoute<A extends [Request, ...unknown[]]>(route: string, handler: (...args: A) => Promise<Response>) {
+export function apiRoute<A extends [Request, ...unknown[]]>(
+  route: string,
+  handler: (...args: A) => Promise<Response>,
+  /**
+   * requireSession: 確かめたセッションの Cookie を要る（既定。新しいルートは断る側から始める）。
+   * false は有料の呼び出しをしないルートだけ。Cookie を読まず、Turnstile も出さない
+   */
+  { requireSession = true }: { requireSession?: boolean } = {}
+) {
   return async (...args: A): Promise<Response> => {
     const request = args[0];
     const rejected = crossSiteRejection(request);
     if (rejected) return rejected;
+    const withLimitHeader = async (...a: A) => markSpendLimit(await handler(...a));
+    if (!requireSession) {
+      const clients = await budgetClients(request);
+      // Turnstile を使う設定なら、requirePaidSession で確かめるまで有料の呼び出しを断る（運営者のブラウザは除く）
+      const sessionUnchecked = turnstileConfig().state !== 'off' && !clients.some((c) => c.kind === 'owner');
+      return withUsageRoute(route, withLimitHeader, clients, { sessionUnchecked })(...args);
+    }
     const session = await checkSession(request);
     if (session instanceof Response) return session;
-    const withLimitHeader = async (...a: A) => markSpendLimit(await handler(...a));
     return withUsageRoute(route, withLimitHeader, await budgetClients(request, session.id, session.issuedAt))(...args);
   };
+}
+
+/**
+ * requireSession: false のルートの中で、有料の呼び出しの前に呼ぶ。確かめたセッションがあれば null（この要求の
+ * 有料の呼び出しにセッションの予算を付ける）。無ければ断る応答（401 とサイトキー。設定が足りなければ 503）
+ */
+export async function requirePaidSession(request: Request): Promise<Response | null> {
+  const session = await checkSession(request);
+  if (session instanceof Response) return session;
+  markSessionChecked(session.id ? sessionClient(session.id, session.issuedAt) : undefined);
+  return null;
 }
 
 /** この要求で断られた上限があれば、応答のヘッダーに付ける（要求の中で呼ぶ） */

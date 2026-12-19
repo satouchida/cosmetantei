@@ -53,6 +53,11 @@ export interface BudgetClient {
 const routeContext = new AsyncLocalStorage<{
   route: string;
   clients: BudgetClient[];
+  /**
+   * セッションを確かめずに受けた要求（無料のルート。src/lib/server/api-route.ts の requireSession: false）で、
+   * まだ確かめていない。この間は有料の呼び出し・お店の API を断る（spend-cap.ts の reserveSpend）
+   */
+  sessionUnchecked?: boolean;
   refused?: boolean;
   /** 断られた上限のうち、画面に伝えるもの（急がない仕事・無料のお店の API・1回の要求の上限で断られたときは付けない） */
   limit?: SpendLimitReason;
@@ -87,10 +92,27 @@ export const REQUEST_PAID_CALL_DEADLINE_MS = 60_000;
 export function withUsageRoute<A extends unknown[], R>(
   route: string,
   handler: (...args: A) => Promise<R>,
-  clients: BudgetClient[] = []
+  clients: BudgetClient[] = [],
+  { sessionUnchecked = false }: { sessionUnchecked?: boolean } = {}
 ) {
   return (...args: A): Promise<R> =>
-    routeContext.run({ route, clients, startedAt: Date.now(), reservedMicros: 0 }, () => handler(...args));
+    routeContext.run({ route, clients, sessionUnchecked, startedAt: Date.now(), reservedMicros: 0 }, () => handler(...args));
+}
+
+/** セッションを確かめないまま受けた要求か（有料の呼び出しをしない。API ルートの外では false） */
+export function isSessionUnchecked(): boolean {
+  return routeContext.getStore()?.sessionUnchecked === true;
+}
+
+/**
+ * 無料のルートの中で、有料の呼び出しの前にセッションを確かめた（src/lib/server/api-route.ts の requirePaidSession）。
+ * 有料の呼び出しを許し、セッションの予算のキーを足す（運営者の上限だけの要求には足さない）
+ */
+export function markSessionChecked(sessionClient?: BudgetClient): void {
+  const store = routeContext.getStore();
+  if (!store) return;
+  store.sessionUnchecked = false;
+  if (sessionClient && !store.clients.some((c) => c.kind === 'owner')) store.clients = [...store.clients, sessionClient];
 }
 
 export function currentUsageRoute(): string {

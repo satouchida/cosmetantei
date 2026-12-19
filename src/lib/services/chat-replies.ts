@@ -18,6 +18,7 @@ import {
 import { callGemini, getGeminiModel, isGeminiConfigured } from './gemini-client';
 import { isJailbreakAttempt, stripMarkdownEmphasis } from './gemini';
 import { cacheGetJSON, cachePutJSON, hashedCacheKey } from '../server/cache';
+import { isSessionUnchecked } from '../server/usage';
 
 /**
  * チャットの返答文
@@ -236,6 +237,8 @@ async function cachedShortReply(
   const cached = await cacheGetJSON<string>(cacheKey);
   // 使わない表現の一覧を増やす前に保存した返答も、同じ基準で確かめる
   if (cached && !hasProhibitedClaim(cached)) return cached;
+  // ブラウザのセッションを確かめていない要求（Cookie なしで使えるチャットの操作）では Gemini を呼ばず、ルールの文を返す
+  if (isSessionUnchecked()) return fallback;
   // キャッシュのキーの種類（cause-reply 等）を、利用量の記録の task にも使う
   const reply = await generateShortReply(keyPrefix.replace(/:v\d+$/, '').replace(/-/g, '_'), systemInstruction, prompt, options);
   if (!reply) return fallback;

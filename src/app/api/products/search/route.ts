@@ -87,5 +87,9 @@ async function handleGet(request: NextRequest) {
   return NextResponse.json({ query: typed, results: withBrandFirst(external), brands, brand });
 }
 
-/** ほかのサイトからの呼び出しを断り、有料の呼び出しにルート名と利用者を付ける（src/lib/server/api-route.ts） */
-export const GET = apiRoute('product_search', handleGet);
+/**
+ * ほかのサイトからの呼び出しを断り、利用量にルート名と利用者を付ける（src/lib/server/api-route.ts）。
+ * 有料の呼び出しをしない（Open Beauty Facts だけ。SEARCH_FILTER_MODE の Clef の照合もここではしない）ので、
+ * Cookie を断った人も使える（セッションを確かめない）
+ */
+export const GET = apiRoute('product_search', handleGet, { requireSession: false });
