@@ -19016,3 +19016,91 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetSessionCookieStateForTests();
   }
 });
+
+test('317. The browser bundle does not carry the ingredient database: the four server modules start with import \'server-only\', no \'use client\' file reaches a server-only module through its imports, and the browser\'s registered-product check (ingredient names compared as written) agrees with the server\'s for ID, JAN, brand and name, and katakana/English names; ingredient lists written differently (English and Japanese, BG and ブチレングリコール) are the documented difference', async () => {
+  const { readFileSync, readdirSync, existsSync, statSync } = await import('node:fs');
+  const path = await import('node:path');
+  const read = (f: string) => readFileSync(f, 'utf8');
+
+  // (1) サーバー専用の印（ブラウザの部品から読み込むと next build が止まる）
+  const guarded = ['src/lib/data/ingredients-db.ts', 'src/lib/data/tar-dyes.ts', 'src/lib/analyzer/ingredient-match.ts', 'src/lib/search/product-identity.ts'];
+  for (const f of guarded) assert.ok(read(f).startsWith("import 'server-only';\n"), f);
+
+  // (2) 'use client' の部品から読み込みをたどって、サーバー専用の部品に届かない（ビルドしなくても分かるように）
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const p = path.join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.tsx?$/.test(p)) files.push(p);
+    }
+  };
+  walk('src');
+  const resolveImport = (from: string, spec: string): string | null => {
+    if (!spec.startsWith('.') && !spec.startsWith('@/')) return null;
+    const base = spec.startsWith('@/') ? path.join('src', spec.slice(2)) : path.join(path.dirname(from), spec);
+    return ['.ts', '.tsx', '/index.ts', '/index.tsx', ''].map((ext) => base + ext).find((p) => existsSync(p) && statSync(p).isFile()) ?? null;
+  };
+  // 型だけの読み込み（import type）はブラウザに入らない
+  const importsOf = (file: string) =>
+    [...read(file).matchAll(/^(?:import|export)\s+(?!type\s)(?:[^'"`;]*?\sfrom\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/gm)]
+      .map((m) => resolveImport(file, m[1] ?? m[2]))
+      .filter((p): p is string => p !== null);
+  const serverOnly = new Set(files.filter((f) => /^import 'server-only';/m.test(read(f))));
+  for (const f of guarded) assert.ok(serverOnly.has(path.normalize(f)), f);
+  const clientEntries = files.filter((f) => /^['"]use client['"]/m.test(read(f)));
+  // 読み込みの読み取りが動いている（読み取れなくなると、何にも届かずに通ってしまう）
+  assert.ok(importsOf('src/components/chat/RegisteredProducts.tsx').includes(path.normalize('src/lib/search/product-identity-client.ts')));
+  assert.ok(importsOf('src/lib/display-brand.ts').includes(path.normalize('src/lib/search/name-sound.ts')));
+  assert.ok(clientEntries.length >= 30, `client files: ${clientEntries.length}`);
+  for (const entry of clientEntries) {
+    const seen = new Map<string, string>([[entry, entry]]);
+    const queue = [entry];
+    while (queue.length > 0) {
+      const file = queue.shift()!;
+      for (const next of importsOf(file)) {
+        if (seen.has(next)) continue;
+        seen.set(next, file);
+        assert.ok(!serverOnly.has(next), `${entry} reaches ${next} (via ${file})`);
+        queue.push(next);
+      }
+    }
+  }
+  // 直していた2つの読み込み先
+  assert.match(read('src/lib/display-brand.ts'), /import \{ readsAlike \} from '\.\/search\/name-sound';/);
+  assert.match(read('src/components/chat/RegisteredProducts.tsx'), /from '@\/lib\/search\/product-identity-client';/);
+
+  // (3) ブラウザの判定（全成分は名前を整えて比べる）とサーバーの判定（成分DB）が同じになる
+  const server = await import('../src/lib/search/product-identity');
+  const { productIdentityMatchers } = await import('../src/lib/search/product-identity-client');
+  const { normalizeIngredientName } = await import('../src/lib/utils/ingredient-name');
+  const { readsAlike } = await import('../src/lib/search/name-sound');
+  const browser = productIdentityMatchers(normalizeIngredientName);
+  assert.strictEqual(server.readsAlike, readsAlike, 'product-identity.ts re-exports readsAlike for server callers');
+  type Item = { id: string; brand: string; name: string; barcode?: string; ingredients?: string[] };
+  const p = (id: string, brand: string, name: string, more: Partial<Item> = {}): Item => ({ id, brand, name, ...more });
+  const jp = ['水', 'BG', 'グリセリン', 'DPG', '1,2-ヘキサンジオール', 'ヒアルロン酸Na', 'ベタイン', 'パンテノール'];
+  const cases: [string, Item, Item, boolean][] = [
+    ['same ID', p('x1', 'A', 'まったく別の名前'), p('x1', 'B', 'other'), true],
+    ['same JAN', p('j1', 'A', 'ローション', { barcode: '4901234567890' }), p('j2', 'B', 'クリーム', { barcode: '04901234567890' }), true],
+    ['brand and name key', p('k1', 'ちふれ・CHIFURE', '美白化粧水 Ｗ'), p('k2', 'ちふれ化粧品', 'ちふれ美白化粧水 W'), true],
+    ['katakana and English, no lists', p('s1', 'Torriden', 'ダイブイン セラム'), p('s2', 'torriden', 'torriden dive in serum'), true],
+    ['katakana and English, same list', p('s3', 'Torriden', 'ダイブイン セラム', { ingredients: jp }), p('s4', 'torriden', 'dive in serum', { ingredients: jp }), true],
+    ['other product of the line', p('d1', 'Torriden', 'ダイブイン セラム'), p('d2', 'torriden', 'dive in cream'), false],
+    ['other brand', p('d3', 'Torriden', 'ダイブイン セラム'), p('d4', 'isntree', 'dive in serum'), false],
+    ['different JAN and name', p('d5', 'A', 'ローション', { barcode: '4901234567890' }), p('d6', 'A', 'クリーム', { barcode: '4901234567891' }), false],
+  ];
+  for (const [label, product, registered, expected] of cases) {
+    assert.strictEqual(server.isRegisteredProduct(product, [registered]), expected, `server: ${label}`);
+    assert.strictEqual(browser.isRegisteredProduct(product, [registered]), expected, `browser: ${label}`);
+    assert.strictEqual(server.registeredMatcher([registered])(product), expected, `server matcher: ${label}`);
+  }
+  // 書いてある違い：英語の全成分と日本語の全成分は、ブラウザでは同じ成分にならない（サーバーは成分DBで同じ製品にする）
+  const english = p('e1', 'torriden', 'torriden dive in serum', { ingredients: ['Water', 'Butylene Glycol', 'Glycerin', 'Dipropylene Glycol', '1,2-Hexanediol', 'Sodium Hyaluronate', 'Betaine', 'Panthenol'] });
+  const japanese = p('e2', 'Torriden', 'ダイブイン セラム', { ingredients: jp });
+  assert.strictEqual(server.isRegisteredProduct(japanese, [english]), true);
+  assert.strictEqual(browser.isRegisteredProduct(japanese, [english]), false);
+  assert.match(read('src/components/chat/RegisteredProducts.tsx'), /書き方の違う全成分（英語と日本語、「BG」と「ブチレングリコール」/);
+  const bgOnly = p('e3', 'Torriden', 'ダイブイン セラム', { ingredients: jp.map((n) => (n === 'BG' ? 'ブチレングリコール' : n)) });
+  assert.strictEqual(server.isRegisteredProduct(p('e4', 'torriden', 'dive in serum', { ingredients: jp }), [bgOnly]), true);
+});
