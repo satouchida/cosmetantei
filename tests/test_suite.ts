@@ -19016,3 +19016,199 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetSessionCookieStateForTests();
   }
 });
+
+test('315. Saved products load in one indexed pass, and entries saved with the current free-of version keep their flags: loading gives the same products in the same order as adding them one by one (replacements, duplicates by barcode or name, web pages behind Open Beauty Facts, expiry, the 500-product cap); entries without the version, with an older one or with broken flags are checked again; direct callers of addProductToDynamicCache are always checked; rememberVerifiedProducts saves names, kind, link, flags and the version; the free-of version must change when the fragrance or drying-alcohol entries change (2026-12-19)', async () => {
+  const { createHash } = await import('node:crypto');
+  const { readFileSync } = await import('node:fs');
+  const {
+    COSMETICS_DATABASE,
+    hydrateVerifiedProducts,
+    isInVerifiedIndex,
+    rememberVerifiedProducts,
+    removeFromDynamicCache,
+    resetVerifiedIndexStateForTests,
+    VERIFIED_MAX_AGE_MS,
+  } = await import('../src/lib/data/cosmetics-db');
+  type Entry = import('../src/lib/data/cosmetics-db').VerifiedEntry;
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const { FREE_OF_FORMAT, freeOfFlags } = await import('../src/lib/analyzer/free-of');
+  const { LABEL_FORMAT, hasStaleLabel } = await import('../src/lib/analyzer/label-parser');
+  const { KNOWN_INGREDIENTS } = await import('../src/lib/data/ingredients-db');
+  const MINUTE = 60_000;
+  const DAY = 24 * 60 * MINUTE;
+  const asJson = (x: unknown) => JSON.stringify(x);
+  const clear = async () => {
+    COSMETICS_DATABASE.length = 0;
+    resetVerifiedIndexStateForTests();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+  };
+
+  // --- 1. Same result as the one-by-one loading it replaces (the code before 2026-12-19, kept here as the reference) ---
+  const listOf = (p: Product) => [...p.ingredients, '|', ...(p.activeIngredientsJa ?? [])].join('\n');
+  const isTranslationOf = (prev: Product, next: Product) =>
+    !!next.ingredientsEn && !prev.ingredientsEn && next.ingredientsEn.length === prev.ingredients.length && next.ingredientsEn.every((n, i) => n === prev.ingredients[i]);
+  const isRejectedReplacement = (prev: Product, next: Product) => prev.id === next.id && listOf(prev) !== listOf(next) && !isTranslationOf(prev, next);
+  const isLive = (savedAt: number, now: number) => savedAt <= now + 5 * MINUTE && now - savedAt < VERIFIED_MAX_AGE_MS;
+  function referenceHydrate(entries: Entry[], known: Map<string, number>, now: number): void {
+    for (const [id, savedAt] of known) {
+      if (now - savedAt < VERIFIED_MAX_AGE_MS) continue;
+      known.delete(id);
+      removeFromDynamicCache(id);
+    }
+    for (const { product, savedAt } of entries.filter((e) => isLive(e.savedAt, now)).reverse()) {
+      if (hasStaleLabel(product)) continue;
+      const before = known.get(product.id);
+      known.set(product.id, savedAt);
+      const inMemory = COSMETICS_DATABASE.find((p) => p.id === product.id);
+      if (inMemory && ((before !== undefined && savedAt > before) || isRejectedReplacement(product, inMemory))) removeFromDynamicCache(product.id);
+      if (!COSMETICS_DATABASE.some((p) => p.id === product.id)) addProductToDynamicCache(product);
+    }
+  }
+
+  let seed = 315;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
+  const SOURCES = ['open_beauty_facts', 'open_beauty_facts', 'web_page', 'web_page', 'shop_yahoo', 'ai_estimate', 'user_label'] as const;
+  const LABELS = [['水', 'BG'], ['水', 'グリセリン', '香料'], ['水', 'エタノール', 'BG'], ['Water', 'Glycerin']];
+  const randomProduct = (): Product => {
+    const ingredientSource = pick(SOURCES);
+    const translated = rand() < 0.15;
+    return verifiedProduct({
+      id: `t315_${Math.floor(rand() * 14)}`,
+      name: pick(['T315 化粧水 A', 'T315 化粧水 B', 'T315 しっとり乳液', 'T315 クリーム']),
+      brand: pick(['T315', 'T315 ラボ']),
+      barcode: rand() < 0.5 ? pick(['4900000003151', '4900000003152', '4900000003153']) : undefined,
+      category: pick(['toner', 'other'] as const),
+      ingredientSource,
+      sourceUrl: ingredientSource === 'web_page' ? 'https://t315.example.jp/item' : ingredientSource === 'shop_yahoo' ? 'https://store.shopping.yahoo.co.jp/t315/item.html' : undefined,
+      labelFormat: rand() < 0.9 ? LABEL_FORMAT : undefined,
+      ...(translated ? { ingredients: ['水', 'グリセリン'], ingredientsEn: ['Water', 'Glycerin'] } : { ingredients: pick(LABELS) }),
+      fragranceFree: pick([true, false, undefined]),
+      alcoholFree: pick([true, false, undefined]),
+    });
+  };
+  // Half the entries carry the current version with the flags it gives (as rememberVerifiedProducts writes them)
+  const randomEntries = (now: number): Entry[] =>
+    Array.from({ length: 1 + Math.floor(rand() * 25) }, () => {
+      const product = randomProduct();
+      const savedAt = now - Math.floor(rand() * 31 * DAY) + (rand() < 0.05 ? 10 * MINUTE : 0);
+      return rand() < 0.5 ? { product: { ...product, ...freeOfFlags(product) }, savedAt, freeOfFormat: FREE_OF_FORMAT } : { product, savedAt };
+    });
+  const fill = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      verifiedProduct({ id: `t315_fill_${i}`, name: `T315 詰め ${i}`, brand: 'T315 詰め', ingredientSource: 'shop_yahoo', sourceUrl: `https://store.shopping.yahoo.co.jp/f${i}/x.html` })
+    );
+  const ids = [...Array.from({ length: 14 }, (_, i) => `t315_${i}`), ...fill(505).map((p) => p.id)];
+
+  try {
+    for (let scenario = 0; scenario < 80; scenario++) {
+      const t0 = Date.now();
+      const t1 = t0 + 2 * DAY; // the second load also expires entries saved 28–30 days before t0
+      // KV holds JSON: both sides read the same copies
+      const round1: Entry[] = JSON.parse(asJson(randomEntries(t0)));
+      const round2: Entry[] = JSON.parse(asJson([...randomEntries(t1), ...round1.filter(() => rand() < 0.3).map((e) => ({ ...e, savedAt: e.savedAt + (rand() < 0.5 ? DAY : 0) }))]));
+      await clear();
+      // Memory before loading: searched products, sometimes a second product with an id already there, sometimes near or over the cap
+      COSMETICS_DATABASE.push(...fill(pick([0, 0, 0, 490, 499, 505])));
+      for (let i = Math.floor(rand() * 12); i > 0; i--) addProductToDynamicCache(randomProduct());
+      if (rand() < 0.2 && COSMETICS_DATABASE.length > 0) COSMETICS_DATABASE.push({ ...randomProduct(), id: COSMETICS_DATABASE[0].id });
+      const initial = COSMETICS_DATABASE.slice();
+
+      const known = new Map<string, number>();
+      referenceHydrate(round1, known, t0);
+      const expected1 = asJson(COSMETICS_DATABASE);
+      const known1 = ids.filter((id) => known.has(id));
+      referenceHydrate(round2, known, t1);
+      const expected2 = asJson(COSMETICS_DATABASE);
+      const known2 = ids.filter((id) => known.has(id) && t1 - known.get(id)! < VERIFIED_MAX_AGE_MS);
+
+      COSMETICS_DATABASE.splice(0, COSMETICS_DATABASE.length, ...initial);
+      resetVerifiedIndexStateForTests();
+      const database = COSMETICS_DATABASE;
+      await cachePutJSON(VERIFIED_INDEX_KEY, round1, 60);
+      await hydrateVerifiedProducts({ now: t0 });
+      assert.strictEqual(asJson(COSMETICS_DATABASE), expected1, `scenario ${scenario}, first load`);
+      assert.deepStrictEqual(ids.filter((id) => isInVerifiedIndex(id, t0)), known1, `scenario ${scenario}, first load`);
+      await cachePutJSON(VERIFIED_INDEX_KEY, round2, 60);
+      await hydrateVerifiedProducts({ now: t1 });
+      assert.strictEqual(asJson(COSMETICS_DATABASE), expected2, `scenario ${scenario}, second load`);
+      assert.deepStrictEqual(ids.filter((id) => isInVerifiedIndex(id, t1)), known2, `scenario ${scenario}, second load`);
+      assert.strictEqual(COSMETICS_DATABASE, database, 'Same array (routes and tests hold it)');
+    }
+
+    // Expiry removes only the first product with the id, as removeFromDynamicCache did (a second one with the same id stays)
+    await clear();
+    const twin = (name: string) => verifiedProduct({ id: 't315_twin', name, brand: 'T315 双子', labelFormat: LABEL_FORMAT });
+    COSMETICS_DATABASE.push(twin('T315 先'), twin('T315 後'));
+    const t2 = Date.now();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [{ product: twin('T315 先'), savedAt: t2 - 29 * DAY }], 60);
+    await hydrateVerifiedProducts({ now: t2 });
+    await hydrateVerifiedProducts({ now: t2 + 2 * DAY });
+    assert.deepStrictEqual(COSMETICS_DATABASE.map((p) => p.name), ['T315 後']);
+
+    // A broken entry stops the load, but the products before it (older ones are added first) are kept, as before
+    await clear();
+    const good = verifiedProduct({ id: 't315_good', name: 'T315 良', brand: 'T315 壊れ', labelFormat: LABEL_FORMAT });
+    await cachePutJSON(VERIFIED_INDEX_KEY, [{ product: { id: 't315_broken_entry' }, savedAt: t2 }, { product: good, savedAt: t2 }], 60);
+    await assert.rejects(hydrateVerifiedProducts({ now: t2 }));
+    assert.deepStrictEqual(COSMETICS_DATABASE.map((p) => p.id), ['t315_good']);
+
+    // --- 2. Flags: kept only for the current version with well-formed flags ---
+    const now = Date.now();
+    const scented = (id: string, extra: Partial<Entry> = {}, flags: Record<string, unknown> = { fragranceFree: true, alcoholFree: true }): Entry =>
+      ({ product: { ...verifiedProduct({ id, name: `T315 ${id}`, brand: 'T315 印', ingredients: ['水', 'BG', '香料'], labelFormat: LABEL_FORMAT }), ...flags }, savedAt: now, ...extra }) as Entry;
+    await clear();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [
+      scented('t315_current', { freeOfFormat: FREE_OF_FORMAT }),
+      scented('t315_unstamped'),
+      scented('t315_older', { freeOfFormat: FREE_OF_FORMAT - 1 }),
+      scented('t315_broken', { freeOfFormat: FREE_OF_FORMAT }, { fragranceFree: 'yes', alcoholFree: true }),
+    ], 60);
+    await hydrateVerifiedProducts({ now });
+    const fragranceFree = (id: string) => COSMETICS_DATABASE.find((p) => p.id === id)?.fragranceFree;
+    assert.strictEqual(fragranceFree('t315_current'), true, 'Current version: the saved flag is used as is (not checked again)');
+    for (const id of ['t315_unstamped', 't315_older', 't315_broken']) assert.strictEqual(fragranceFree(id), false, id);
+    // A direct caller is always checked, even with a product that came from a stamped entry
+    assert.strictEqual(addProductToDynamicCache({ ...scented('t315_direct').product, fragranceFree: true }).fragranceFree, false);
+
+    // --- 3. rememberVerifiedProducts saves the loaded form and the version; entries it does not change keep theirs ---
+    await clear();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [scented('t315_legacy')], 60);
+    await rememberVerifiedProducts(
+      [verifiedProduct({ id: 't315_saved', name: 'T315　しっとり乳液 (全2種)', brand: 'T315', category: 'other', ingredients: ['水', 'エタノール'], fragranceFree: false, alcoholFree: true, labelFormat: LABEL_FORMAT })],
+      { now }
+    );
+    const saved = ((await cacheGetJSON<Entry[]>(VERIFIED_INDEX_KEY, { fresh: true })) ?? []).map((e) => [e.product.id, e] as const);
+    const byId = new Map(saved);
+    const entry = byId.get('t315_saved')!;
+    assert.strictEqual(entry.freeOfFormat, FREE_OF_FORMAT);
+    assert.strictEqual(entry.product.name, 'T315 しっとり乳液');
+    assert.strictEqual(entry.product.category, 'cream');
+    assert.ok(entry.product.amazonSearchUrl?.startsWith('https://www.amazon.co.jp/'));
+    assert.deepStrictEqual([entry.product.fragranceFree, entry.product.alcoholFree], [true, false]);
+    assert.strictEqual(byId.get('t315_legacy')?.freeOfFormat, undefined, 'Stored entries are not rewritten');
+    // Loading the stamped entry gives what adding it directly gives
+    COSMETICS_DATABASE.length = 0;
+    resetVerifiedIndexStateForTests();
+    await hydrateVerifiedProducts({ now });
+    const loaded = COSMETICS_DATABASE.find((p) => p.id === 't315_saved');
+    assert.strictEqual(asJson(loaded), asJson(addProductToDynamicCache(entry.product)));
+  } finally {
+    await clear();
+  }
+
+  // --- 4. The version follows the names it depends on ---
+  const relevant = KNOWN_INGREDIENTS.filter((k) => k.id === 'fragrance' || k.category === 'drying_alcohol').map((k) => [k.id, k.category, k.nameJa, k.aliases]);
+  const nameFilter = /const MAY_BE_FRAGRANCE_OR_ALCOHOL =\s*(\/.*\/);/.exec(readFileSync('src/lib/analyzer/free-of.ts', 'utf8'))?.[1];
+  assert.ok(nameFilter);
+  assert.deepStrictEqual(
+    [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter])).digest('hex')],
+    [1, 'ceade2adc3bcdc9e767d9ba4d72e7e71b10c87c98b8ca67efb580cac5dcbd108'],
+    'The fragrance / drying-alcohol entries or the name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
+  );
+});
