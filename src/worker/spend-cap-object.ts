@@ -1,21 +1,37 @@
-import { isClientKeys, isClientLimits, isSpendBucket, isSpendLimits, isSpendPeriod, SpendCounter, SpentTotals } from '../lib/server/spend-cap-core';
+import {
+  clientKey,
+  isClientKeys,
+  isClientLimits,
+  isSpendBucket,
+  isSpendLimits,
+  isSpendPeriod,
+  SpendCounter,
+  SpentTotals,
+  utcDay,
+} from '../lib/server/spend-cap-core';
 
 /**
  * 有料の呼び出しの上限を数える Durable Object（worker.ts から export する）。
- * アプリは名前 "global" の1つのインスタンスだけを使うので、全世界のリクエストが同じ金額・件数を見る。
+ * 有料の呼び出しは名前 "global" の1つのインスタンスを使い、無料の API（楽天・Yahoo!・Open Beauty Facts）は
+ * 種類ごとのインスタンス（rate:*）で1分あたりの件数だけを数える。
  * 1日・1か月の合計金額はストレージに保存し（再起動しても消えない）、直近60秒の件数はメモリに持つ。
  * SpendCounter が依頼を1つずつ処理し、Durable Object の入力ゲートもストレージの読み書きの間の割り込みを防ぐ
  */
 
-interface DurableObjectStorageLike {
+export interface DurableObjectStorageLike {
   get<T>(key: string): Promise<T | undefined>;
+  get<T>(keys: string[]): Promise<Map<string, T>>;
   put<T>(key: string, value: T): Promise<void>;
+  put<T>(entries: Record<string, T>): Promise<void>;
   list<T>(options: { prefix: string; limit: number }): Promise<Map<string, T>>;
   delete(keys: string[]): Promise<number>;
+  setAlarm(scheduledTime: number | Date): Promise<void>;
 }
 
 /** 前の日の利用者の合計を、1回に消す数（Durable Object の delete は1回 128 キーまで） */
 const CLEANUP_BATCH = 128;
+/** 前の日の利用者の合計を消す alarm を走らせるまでの待ち時間（ms） */
+const CLEANUP_ALARM_DELAY_MS = 1_000;
 
 interface DurableObjectStateLike {
   storage: DurableObjectStorageLike;
@@ -23,22 +39,28 @@ interface DurableObjectStateLike {
 
 export class SpendCapObject {
   private counter: SpendCounter;
+  private storage: DurableObjectStorageLike;
 
   constructor(state: DurableObjectStateLike) {
-    const storage = state.storage;
+    this.storage = state.storage;
     this.counter = new SpendCounter({
-      get: (key) => storage.get<SpentTotals>(key),
-      put: (key, value) => storage.put(key, value),
-      getClient: (key) => storage.get<number>(key),
-      putClient: (key, micros) => storage.put(key, micros),
-      // 前の日の分を少しずつ消す（1回の呼び出しを長く止めない）。消し残しがあれば true
-      async deleteOldClients(keepPrefix) {
-        const listed = await storage.list<number>({ prefix: 'client:', limit: CLEANUP_BATCH * 2 });
-        const old = [...listed.keys()].filter((key) => !key.startsWith(keepPrefix)).slice(0, CLEANUP_BATCH);
-        if (old.length > 0) await storage.delete(old);
-        return old.length === CLEANUP_BATCH;
-      },
+      get: (key) => this.storage.get<SpentTotals>(key),
+      getClients: (keys) => this.storage.get<number>(keys),
+      putBatch: (entries) => this.storage.put(entries),
+      scheduleCleanup: () => this.storage.setAlarm(Date.now() + CLEANUP_ALARM_DELAY_MS),
     });
+  }
+
+  /** 日が変わった後に予約される alarm。前の日の利用者キーを 128 件ずつ消し、残りがあればもう一度予約する */
+  async alarm(): Promise<void> {
+    const keepPrefix = clientKey(utcDay(Date.now()), '');
+    const listed = await this.storage.list<number>({ prefix: 'client:', limit: CLEANUP_BATCH + 1 });
+    const old = [...listed.keys()].filter((key) => !key.startsWith(keepPrefix));
+    const batch = old.slice(0, CLEANUP_BATCH);
+    if (batch.length > 0) await this.storage.delete(batch);
+    if (old.length > CLEANUP_BATCH) {
+      await this.storage.setAlarm(Date.now() + CLEANUP_ALARM_DELAY_MS);
+    }
   }
 
   /**

@@ -4022,13 +4022,28 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
 
   // Durable Object：合計金額はストレージに残る（作り直しても続きから数える）。不正な依頼は 400
   const storage = new Map<string, unknown>();
+  const getFromStorage = async <T>(keyOrKeys: string | string[]): Promise<T | undefined | Map<string, T>> => {
+    if (Array.isArray(keyOrKeys)) {
+      const found = new Map<string, T>();
+      for (const k of keyOrKeys) if (storage.has(k)) found.set(k, storage.get(k) as T);
+      return found;
+    }
+    return storage.get(keyOrKeys) as T | undefined;
+  };
+  const putToStorage = async <T>(keyOrEntries: string | Record<string, T>, value?: T): Promise<void> => {
+    if (typeof keyOrEntries === 'string') storage.set(keyOrEntries, value);
+    else for (const [k, v] of Object.entries(keyOrEntries)) storage.set(k, v);
+  };
+  let scheduledAlarm: number | Date | null = null;
   const state = {
     storage: {
-      async get<T>(key: string) {
-        return storage.get(key) as T | undefined;
+      get: getFromStorage as {
+        <T>(key: string): Promise<T | undefined>;
+        <T>(keys: string[]): Promise<Map<string, T>>;
       },
-      async put<T>(key: string, value: T) {
-        storage.set(key, value);
+      put: putToStorage as {
+        <T>(key: string, value: T): Promise<void>;
+        <T>(entries: Record<string, T>): Promise<void>;
       },
       async list<T>({ prefix, limit }: { prefix: string; limit: number }) {
         const keys = [...storage.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit);
@@ -4037,6 +4052,9 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
       async delete(keys: string[]) {
         keys.forEach((k) => storage.delete(k));
         return keys.length;
+      },
+      async setAlarm(scheduledTime: number | Date) {
+        scheduledAlarm = scheduledTime;
       },
     },
   };
@@ -4062,14 +4080,18 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
   const clients = [{ key: 'ip:203.0.113.7', dayMicros: 15 }];
   const c1 = new SpendCapObject(state);
   assert.strictEqual((await (await ask(c1, '/consume', { bucket: 'gemini', limits: clientLimit, costMicros: 10, clients })).json()).allowed, true);
-  // 前の日の利用者の合計（日が変わった最初の呼び出しで消す）
+  // 前の日の利用者の合計（日が変わった最初の呼び出しで alarm を予約し、alarm() で消す）
   storage.set('client:2000-01-01:ip:198.51.100.1', 5);
+  scheduledAlarm = null;
   const c2 = new SpendCapObject(state);
   const overClient = await (await ask(c2, '/consume', { bucket: 'gemini', limits: clientLimit, costMicros: 10, clients })).json();
   assert.strictEqual(overClient.allowed, false);
   assert.strictEqual(overClient.reason, 'client');
   assert.ok([...storage.keys()].some((k) => k.startsWith('client:')));
-  assert.ok(!storage.has('client:2000-01-01:ip:198.51.100.1'), 'Old days are cleaned up');
+  assert.ok(scheduledAlarm !== null, 'Day rollover schedules cleanup alarm');
+  assert.ok(storage.has('client:2000-01-01:ip:198.51.100.1'), 'Consume does not delete old keys inline');
+  await c2.alarm();
+  assert.ok(!storage.has('client:2000-01-01:ip:198.51.100.1'), 'Old days are cleaned up by alarm()');
   // 利用者の一覧の形が違えば断る（多すぎる・キーが重なる）
   const many = Array.from({ length: 5 }, (_, i) => ({ key: `ip:203.0.113.${i}`, dayMicros: 15 }));
   assert.strictEqual((await ask(c2, '/consume', { bucket: 'gemini', limits: clientLimit, costMicros: 1, clients: many })).status, 400);
@@ -19015,4 +19037,251 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetConsentForTests();
     resetSessionCookieStateForTests();
   }
+});
+
+test('314. SpendCap optimization: cached totals, batched reads/writes, zero-cost fast path, per-bucket DO routing, deferred alarm cleanup, and fail-closed write-error invalidation', async () => {
+  const { SpendCounter, clientKey, utcDay } = await import('../src/lib/server/spend-cap-core');
+  const { SpendCapObject } = await import('../src/worker/spend-cap-object');
+  const { reserveSpend, spendCapObjectName, resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { currentSpendLimit, withUsageRoute } = await import('../src/lib/server/usage');
+
+  // 1-4. Counting mock SpendStore: cold consume, warm consume, warm settle, and zero-cost fast path
+  const backingTotals = new Map<string, import('../src/lib/server/spend-cap-core').SpentTotals>();
+  const backingClients = new Map<string, number>();
+  const counts = { get: 0, getClients: 0, getClientsKeys: [] as string[][], putBatch: 0, scheduleCleanup: 0 };
+  const resetCounts = () => {
+    counts.get = 0;
+    counts.getClients = 0;
+    counts.getClientsKeys = [];
+    counts.putBatch = 0;
+    counts.scheduleCleanup = 0;
+  };
+  const countingStore: import('../src/lib/server/spend-cap-core').SpendStore = {
+    async get(key) {
+      counts.get++;
+      return backingTotals.get(key);
+    },
+    async getClients(keys) {
+      counts.getClients++;
+      counts.getClientsKeys.push([...keys]);
+      const result = new Map<string, number>();
+      for (const k of keys) {
+        const v = backingClients.get(k);
+        if (v !== undefined) result.set(k, v);
+      }
+      return result;
+    },
+    async putBatch(entries) {
+      counts.putBatch++;
+      for (const [k, v] of Object.entries(entries)) {
+        if (typeof v === 'number') backingClients.set(k, v);
+        else backingTotals.set(k, v);
+      }
+    },
+    async scheduleCleanup() {
+      counts.scheduleCleanup++;
+    },
+  };
+
+  const counter = new SpendCounter(countingStore);
+  const limits = { perMinute: 10, dayMicros: 1_000_000, monthMicros: 10_000_000 };
+  const fourClients = [
+    { key: 'ip:203.0.113.1', dayMicros: 500_000 },
+    { key: 'net:203.0.113.0/24', dayMicros: 500_000 },
+    { key: 'asn:14061', dayMicros: 500_000 },
+    { key: 'sess:abc', dayMicros: 500_000 },
+  ];
+  const fourKeys = fourClients.map((c) => c.key);
+  const t0 = Date.UTC(2026, 9, 14, 12, 0, 0);
+
+  // Cold paid consume with 4 uncached clients: 1 get, 1 getClients (all 4 keys), 1 putBatch
+  resetCounts();
+  const cold = await counter.consume('gemini', limits, 10_000, t0, fourClients);
+  assert.strictEqual(cold.allowed, true);
+  assert.strictEqual(counts.get, 1, 'Cold paid consume executes 1 totals get');
+  assert.strictEqual(counts.getClients, 1, 'Cold paid consume executes 1 batched getClients');
+  assert.strictEqual(counts.getClientsKeys[0].length, 4, 'Batched getClients requests all 4 client keys');
+  assert.strictEqual(counts.putBatch, 1, 'Cold paid consume executes 1 atomic putBatch');
+
+  // Warm paid consume with 4 cached clients: 0 get, 0 getClients, 1 putBatch
+  resetCounts();
+  const warm = await counter.consume('gemini', limits, 10_000, t0 + 1000, fourClients);
+  assert.strictEqual(warm.allowed, true);
+  assert.strictEqual(warm.dayMicros, 20_000);
+  assert.strictEqual(counts.get, 0, 'Warm paid consume executes 0 totals gets');
+  assert.strictEqual(counts.getClients, 0, 'Warm paid consume executes 0 client gets');
+  assert.strictEqual(counts.putBatch, 1, 'Warm paid consume executes 1 putBatch');
+
+  // Warm settle with 4 cached clients: 0 reads, 1 putBatch
+  resetCounts();
+  const settled = await counter.settle(-5_000, warm.period, t0 + 2000, fourKeys);
+  assert.strictEqual(settled.dayMicros, 15_000);
+  assert.strictEqual(counts.get, 0, 'Warm settle executes 0 totals gets');
+  assert.strictEqual(counts.getClients, 0, 'Warm settle executes 0 client gets');
+  assert.strictEqual(counts.putBatch, 1, 'Warm settle executes 1 putBatch');
+
+  // Zero-cost call: 0 reads and 0 writes while enforcing perMinute limits
+  const freeCounter = new SpendCounter(countingStore);
+  const freeLimits = { perMinute: 2, dayMicros: 0, monthMicros: 0 };
+  resetCounts();
+  assert.strictEqual((await freeCounter.consume('rakuten_api', freeLimits, 0, t0)).allowed, true);
+  assert.strictEqual((await freeCounter.consume('rakuten_api', freeLimits, 0, t0 + 1)).allowed, true);
+  const freeRefused = await freeCounter.consume('rakuten_api', freeLimits, 0, t0 + 2);
+  assert.strictEqual(freeRefused.allowed, false);
+  assert.strictEqual(freeRefused.reason, 'minute');
+  assert.strictEqual(counts.get, 0, 'Zero-cost calls execute 0 totals gets');
+  assert.strictEqual(counts.getClients, 0, 'Zero-cost calls execute 0 client gets');
+  assert.strictEqual(counts.putBatch, 0, 'Zero-cost calls execute 0 writes');
+  assert.strictEqual(counts.scheduleCleanup, 0, 'Zero-cost calls do not schedule cleanup');
+
+  // 5. capTarget routes zero-cost rate-limited buckets to per-bucket DO IDs and paid buckets to 'global'
+  assert.strictEqual(spendCapObjectName('rakuten_api'), 'rate:rakuten_api');
+  assert.strictEqual(spendCapObjectName('yahoo_api'), 'rate:yahoo_api');
+  assert.strictEqual(spendCapObjectName('open_beauty_facts'), 'rate:open_beauty_facts');
+  assert.strictEqual(spendCapObjectName('gemini'), 'global');
+  assert.strictEqual(spendCapObjectName('web_search'), 'global');
+  assert.strictEqual(spendCapObjectName('workers_ai'), 'global');
+  assert.strictEqual(spendCapObjectName(), 'global');
+
+  const routedNames: string[] = [];
+  const routingSpendCap = {
+    idFromName(name: string) {
+      routedNames.push(name);
+      return name;
+    },
+    get() {
+      return {
+        async fetch() {
+          return Response.json({
+            allowed: true,
+            minuteCount: 1,
+            dayMicros: 0,
+            monthMicros: 0,
+            period: { day: '2026-10-14', month: '2026-10' },
+          });
+        },
+      };
+    },
+  };
+  await withCloudflareEnv({ SPEND_CAP: routingSpendCap }, async () => {
+    await reserveSpend('rakuten_api', 0);
+    await reserveSpend('yahoo_api', 0);
+    await reserveSpend('open_beauty_facts', 0);
+    await reserveSpend('gemini', 1_000);
+    await reserveSpend('web_search', 1_000);
+    await reserveSpend('workers_ai', 1_000);
+  });
+  assert.deepStrictEqual(routedNames, [
+    'rate:rakuten_api',
+    'rate:yahoo_api',
+    'rate:open_beauty_facts',
+    'global',
+    'global',
+    'global',
+  ]);
+
+  // 6. UTC day rollover schedules alarm without inline list/delete, and alarm() deletes expired client: keys in batches of 128
+  const doStore = new Map<string, unknown>();
+  const today = utcDay(Date.now());
+  for (let i = 0; i < 260; i++) {
+    doStore.set(`client:2000-01-01:ip:198.51.100.${String(i).padStart(3, '0')}`, 100);
+  }
+  doStore.set(clientKey(today, 'ip:keep1'), 50);
+  doStore.set(clientKey(today, 'ip:keep2'), 60);
+  const doOps = { list: 0, delete: 0, deleteCounts: [] as number[], setAlarm: 0, get: 0, put: 0 };
+  let failDoPut = false;
+  const doStorage: import('../src/worker/spend-cap-object').DurableObjectStorageLike = {
+    get: (async <T>(keyOrKeys: string | string[]) => {
+      doOps.get++;
+      if (Array.isArray(keyOrKeys)) {
+        const res = new Map<string, T>();
+        for (const k of keyOrKeys) if (doStore.has(k)) res.set(k, doStore.get(k) as T);
+        return res;
+      }
+      return doStore.get(keyOrKeys) as T | undefined;
+    }) as import('../src/worker/spend-cap-object').DurableObjectStorageLike['get'],
+    put: (async <T>(keyOrEntries: string | Record<string, T>, value?: T) => {
+      doOps.put++;
+      if (failDoPut) throw new Error('disk full');
+      if (typeof keyOrEntries === 'string') doStore.set(keyOrEntries, value);
+      else for (const [k, v] of Object.entries(keyOrEntries)) doStore.set(k, v);
+    }) as import('../src/worker/spend-cap-object').DurableObjectStorageLike['put'],
+    async list<T>({ prefix, limit }: { prefix: string; limit: number }) {
+      doOps.list++;
+      const keys = [...doStore.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit);
+      return new Map(keys.map((k) => [k, doStore.get(k) as T]));
+    },
+    async delete(keys: string[]) {
+      doOps.delete++;
+      doOps.deleteCounts.push(keys.length);
+      for (const k of keys) doStore.delete(k);
+      return keys.length;
+    },
+    async setAlarm() {
+      doOps.setAlarm++;
+    },
+  };
+  const doObj = new SpendCapObject({ storage: doStorage });
+  const doConsumeRes = await doObj.fetch(
+    new Request('https://spend-cap/consume', {
+      method: 'POST',
+      body: JSON.stringify({ bucket: 'gemini', limits, costMicros: 1_000, clients: [{ key: 'ip:keep1', dayMicros: 500_000 }] }),
+    })
+  );
+  assert.strictEqual(doConsumeRes.status, 200);
+  assert.strictEqual(doOps.list, 0, 'consume never calls storage.list');
+  assert.strictEqual(doOps.delete, 0, 'consume never calls storage.delete');
+  assert.strictEqual(doOps.setAlarm, 1, 'day rollover schedules Durable Object alarm');
+
+  // Run alarm() in batches of 128 until no expired keys remain (260 = 128 + 128 + 4)
+  await doObj.alarm();
+  assert.deepStrictEqual(doOps.deleteCounts, [128]);
+  assert.strictEqual(doOps.setAlarm, 2, 'alarm reschedules itself when more expired keys remain');
+  await doObj.alarm();
+  assert.deepStrictEqual(doOps.deleteCounts, [128, 128]);
+  assert.strictEqual(doOps.setAlarm, 3, 'alarm reschedules itself again for the final 4 keys');
+  await doObj.alarm();
+  assert.deepStrictEqual(doOps.deleteCounts, [128, 128, 4]);
+  assert.strictEqual(doOps.setAlarm, 3, 'alarm stops rescheduling once no expired keys remain');
+  assert.strictEqual(
+    [...doStore.keys()].filter((k) => k.startsWith('client:2000-01-01:')).length,
+    0,
+    'All expired client keys were deleted'
+  );
+  assert.ok(doStore.has(clientKey(today, 'ip:keep1')), 'Today client key 1 preserved');
+  assert.ok(doStore.has(clientKey(today, 'ip:keep2')), 'Today client key 2 preserved');
+
+  // 7. Simulated putBatch error invalidates cached state and returns 500 -> reserveSpend fails closed with 'unavailable'
+  const prevGets = doOps.get;
+  failDoPut = true;
+  const failingCap = {
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: (url: string, init?: RequestInit) => doObj.fetch(new Request(url, init)) }),
+  };
+  let limitReason: string | null = null;
+  let ticket: unknown = 'not-null';
+  await withCloudflareEnv({ SPEND_CAP: failingCap }, async () => {
+    await withUsageRoute('test', async () => {
+      ticket = await reserveSpend('gemini', 1_000);
+      limitReason = currentSpendLimit();
+    })();
+  });
+  assert.strictEqual(ticket, null, 'reserveSpend fails closed on DO 500');
+  assert.strictEqual(limitReason, 'unavailable', 'Refusal reason is unavailable on storage failure');
+
+  // Subsequent successful call must re-hydrate from storage (proving cache was invalidated on putBatch failure)
+  failDoPut = false;
+  const recoveredRes = await doObj.fetch(
+    new Request('https://spend-cap/consume', {
+      method: 'POST',
+      body: JSON.stringify({ bucket: 'gemini', limits, costMicros: 1_000, clients: [{ key: 'ip:keep1', dayMicros: 500_000 }] }),
+    })
+  );
+  assert.strictEqual(recoveredRes.status, 200);
+  const recoveredJson = (await recoveredRes.json()) as { allowed: boolean; dayMicros: number };
+  assert.strictEqual(recoveredJson.allowed, true);
+  assert.strictEqual(recoveredJson.dayMicros, 2_000, 'Failed write did not leak into cached totals');
+  assert.ok(doOps.get > prevGets, 'Cache was invalidated on putBatch failure so totals were re-hydrated from storage');
+
+  resetSpendCap();
 });
