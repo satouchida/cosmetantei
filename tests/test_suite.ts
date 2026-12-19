@@ -19016,3 +19016,66 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetSessionCookieStateForTests();
   }
 });
+
+test('314. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP requests, normalizes www in one hop, and passes through HTTPS and local dev hosts', async () => {
+  const { redirectHttpToHttps } = await import('../src/worker/https-redirect');
+  const { readFileSync } = await import('node:fs');
+
+  // 本番の http://cosmetantei.app はパス・クエリを保って 308 で https へ転送する
+  const rootRedirect = redirectHttpToHttps(new Request('http://cosmetantei.app/'));
+  assert.ok(rootRedirect);
+  assert.strictEqual(rootRedirect.status, 308);
+  assert.strictEqual(rootRedirect.headers.get('location'), 'https://cosmetantei.app/');
+
+  const pathQueryRedirect = redirectHttpToHttps(new Request('http://cosmetantei.app/privacy?tab=4&ref=ig'));
+  assert.ok(pathQueryRedirect);
+  assert.strictEqual(pathQueryRedirect.status, 308);
+  assert.strictEqual(pathQueryRedirect.headers.get('location'), 'https://cosmetantei.app/privacy?tab=4&ref=ig');
+
+  // 非 GET（POST）でも 308 を返す（メソッドと本文を保つ）
+  const postRedirect = redirectHttpToHttps(new Request('http://cosmetantei.app/api/analyze', { method: 'POST' }));
+  assert.ok(postRedirect);
+  assert.strictEqual(postRedirect.status, 308);
+  assert.strictEqual(postRedirect.headers.get('location'), 'https://cosmetantei.app/api/analyze');
+
+  // http://www.cosmetantei.app は二重リダイレクトを避けて1回で https://cosmetantei.app へ正規化する
+  const wwwRoot = redirectHttpToHttps(new Request('http://www.cosmetantei.app/'));
+  assert.ok(wwwRoot);
+  assert.strictEqual(wwwRoot.status, 308);
+  assert.strictEqual(wwwRoot.headers.get('location'), 'https://cosmetantei.app/');
+
+  const wwwPathQuery = redirectHttpToHttps(new Request('http://www.cosmetantei.app/terms?from=bio'));
+  assert.ok(wwwPathQuery);
+  assert.strictEqual(wwwPathQuery.status, 308);
+  assert.strictEqual(wwwPathQuery.headers.get('location'), 'https://cosmetantei.app/terms?from=bio');
+
+  const wwwUpper = redirectHttpToHttps(new Request('http://WWW.COSMETANTEI.APP/privacy'));
+  assert.ok(wwwUpper);
+  assert.strictEqual(wwwUpper.status, 308);
+  assert.strictEqual(wwwUpper.headers.get('location'), 'https://cosmetantei.app/privacy');
+
+  // そのほかの本番系 HTTP ホスト（workers.dev など）も https へ転送する
+  const workersDev = redirectHttpToHttps(new Request('http://cosmetantei.satoruchid.workers.dev/privacy'));
+  assert.ok(workersDev);
+  assert.strictEqual(workersDev.status, 308);
+  assert.strictEqual(workersDev.headers.get('location'), 'https://cosmetantei.satoruchid.workers.dev/privacy');
+
+  // HTTPS のリクエストはそのまま通す（www の正規化は next.config.mjs が行う）
+  assert.strictEqual(redirectHttpToHttps(new Request('https://cosmetantei.app/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('https://cosmetantei.app/api/internal/seed', { method: 'POST' })), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('https://www.cosmetantei.app/')), null);
+
+  // ローカル開発ホスト（localhost・127.0.0.1・[::1]）は HTTP のまま通す
+  assert.strictEqual(redirectHttpToHttps(new Request('http://localhost:3001/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://localhost/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://127.0.0.1:8787/api/analyze')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://[::1]:3001/privacy')), null);
+
+  // worker.ts の fetch が handler.fetch の前に redirectHttpToHttps を呼ぶことを確かめる
+  const workerSource = readFileSync('worker.ts', 'utf8');
+  assert.ok(workerSource.includes("import { redirectHttpToHttps } from './src/worker/https-redirect';"));
+  const redirectIdx = workerSource.indexOf('redirectHttpToHttps(request)');
+  const handlerIdx = workerSource.indexOf('return handler.fetch(request, env, ctx);');
+  assert.ok(redirectIdx > -1 && handlerIdx > redirectIdx, 'worker.ts should invoke redirectHttpToHttps(request) before handler.fetch');
+});
+

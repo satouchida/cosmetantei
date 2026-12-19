@@ -5,15 +5,18 @@
  */
 // @ts-ignore 生成されるファイル
 import handler from './.open-next/worker.js';
+import { redirectHttpToHttps } from './src/worker/https-redirect';
 import { REFRESH_CRON, runRefreshSchedule, runSeedSchedule, SeedEnv } from './src/worker/seed-schedule';
 
 /**
- * 要求は OpenNext のまま。予定の仕事（wrangler.toml の [triggers]、毎日 03:00 JST）では、よく調べられる製品を
+ * 本番ホストへの http は https へ 308 で転送し、それ以外は OpenNext のまま。予定の仕事（wrangler.toml の [triggers]、毎日 03:00 JST）では、よく調べられる製品を
  * 保存しておく。03:30 JST には、期限の近い保存した製品を調べ直す（src/worker/seed-schedule.ts）
  */
 export default {
   // handler のメソッドとして呼ぶ（this を保つ）
   fetch(request: Request, env: unknown, ctx: unknown) {
+    const redirect = redirectHttpToHttps(request);
+    if (redirect) return redirect;
     return handler.fetch(request, env, ctx);
   },
   async scheduled(controller: { cron?: string }, env: SeedEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }) {
