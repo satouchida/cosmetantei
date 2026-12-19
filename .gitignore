@@ -75,7 +75,11 @@ AGENTS.md
 /.triage-state/
 /security-audit/
 
-# SudachiDict の元の辞書（docs/plans/same-phrase-any-script.md。リポジトリに入れない）
+# SudachiDict の元の辞書（pnpm fetch:sudachi で取得。リポジトリに入れない）
 /data/sudachi/
-# 読みの辞書から作るファイル（ビルドで作る）
-/public/readings/
+# 読みの辞書から作るファイル（ビルドで作る。ライセンスの文はリポジトリに入れて常に配信する）
+/public/readings/*
+!/public/readings/v1/
+/public/readings/v1/*
+!/public/readings/v1/SudachiDict-LEGAL.txt
+!/public/readings/v1/SudachiDict-LICENSE-2.0.txt
