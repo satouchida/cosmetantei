@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "workspace": {
+    "name": "cosmetantei's Space",
+    "integrationName": "Composio",
+    "integrationId": "43935edc-fa9e-81ad-83cb-0027b632736d"
+  },
+  "hub": {
+    "title": "CosmeTantei Project Hub",
+    "notionId": null,
+    "objectType": "page",
+    "status": "pending_setup",
+    "sections": [
+      "roadmap",
+      "specs",
+      "legal-summary",
+      "launch"
+    ]
+  },
+  "documents": [
+    {
+      "id": "roadmap",
+      "title": "CosmeTantei Roadmap",
+      "notionId": null,
+      "objectType": "page",
+      "category": "roadmap",
+      "status": "pending_setup",
+      "owner": "cosmetantei-owner",
+      "lastReviewed": null,
+      "reviewIntervalDays": 90,
+      "repoPaths": [
+        "docs/PROGRESS.md",
+        "README.md",
+        "src/app/",
+        "src/components/"
+      ],
+      "legacyLocalRefs": []
+    },
+    {
+      "id": "feature-specs",
+      "title": "CosmeTantei Feature Specs",
+      "notionId": null,
+      "objectType": "page",
+      "category": "specs",
+      "status": "pending_setup",
+      "owner": "cosmetantei-owner",
+      "lastReviewed": null,
+      "reviewIntervalDays": 90,
+      "repoPaths": [
+        "src/lib/analyzer/",
+        "src/lib/services/",
+        "src/lib/data/",
+        "src/lib/server/",
+        "src/lib/routine-share.ts",
+        "src/lib/client/routine-image.ts"
+      ],
+      "legacyLocalRefs": [
+        "plans/ai-call-limits.md",
+        "plans/alternative-recommendations.md",
+        "plans/clef-chat-gate-and-search-filter.md",
+        "plans/gemini-role-redesign.md",
+        "plans/ingredient-db-audit.md",
+        "plans/japan-ingredient-data.md",
+        "plans/label-input.md",
+        "plans/routine-image.md",
+        "plans/shop-ingredients.md",
+        "plans/shop-prices.md",
+        "plans/trusted-sites.md"
+      ]
+    },
+    {
+      "id": "legal-compliance-summary",
+      "title": "CosmeTantei Legal & Compliance Summary",
+      "notionId": null,
+      "objectType": "page",
+      "category": "legal-summary",
+      "status": "pending_setup",
+      "owner": "cosmetantei-owner",
+      "lastReviewed": null,
+      "reviewIntervalDays": 90,
+      "repoPaths": [
+        "src/app/terms/",
+        "src/app/privacy/",
+        "src/lib/consent.ts",
+        "src/lib/site.ts",
+        "src/lib/wording.ts"
+      ],
+      "legacyLocalRefs": [
+        "review/legal-review-by-gemini.md"
+      ]
+    },
+    {
+      "id": "launch-checklist",
+      "title": "CosmeTantei Launch Checklist",
+      "notionId": null,
+      "objectType": "page",
+      "category": "launch",
+      "status": "pending_setup",
+      "owner": "cosmetantei-owner",
+      "lastReviewed": null,
+      "reviewIntervalDays": 60,
+      "repoPaths": [
+        "wrangler.toml",
+        "public/_headers",
+        "src/app/robots.ts",
+        "src/app/sitemap.ts",
+        "docs/walkthroughs/2026-10-19-prelaunch-audit.md"
+      ],
+      "legacyLocalRefs": [
+        "launch-todo.md"
+      ]
+    }
+  ]
+}

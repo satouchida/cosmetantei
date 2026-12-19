@@ -18873,3 +18873,167 @@ test('312. Chat answers its rule-based buttons without the session cookie: typed
     }
   }
 });
+
+test('313. Notion alignment manifest: docs/notion-alignment.json and docs/PROGRESS.md pass offline validation without secrets; validator rejects sensitive data, missing categories, gitignored repoPaths, unmapped PROGRESS.md links, and reports 404/revoked/archived/stale items in live checks', async () => {
+  const { resolve } = await import('node:path');
+  const {
+    validateManifestStructure,
+    validateProgressReferences,
+    validateRepositoryAlignment,
+    verifyLiveNotionAccess,
+  } = await import('../scripts/notion-alignment');
+
+  const repoRoot = resolve(__dirname, '..');
+  const repoResult = validateRepositoryAlignment(repoRoot);
+  assert.strictEqual(
+    repoResult.valid,
+    true,
+    `Expected repository alignment manifest to be valid, got: ${JSON.stringify(repoResult.errors)}`,
+  );
+  assert.strictEqual(repoResult.errors.length, 0);
+
+  // Valid active manifest fixture
+  const activeManifest = {
+    schemaVersion: 1 as const,
+    workspace: {
+      name: "cosmetantei's Space",
+      integrationName: 'Composio',
+      integrationId: '43935edc-fa9e-81ad-83cb-0027b632736d',
+    },
+    hub: {
+      title: 'CosmeTantei Project Hub',
+      notionId: '11111111-1111-1111-1111-111111111111',
+      objectType: 'page' as const,
+      status: 'active' as const,
+      sections: ['roadmap', 'specs', 'legal-summary', 'launch'] as const,
+    },
+    documents: [
+      {
+        id: 'roadmap',
+        title: 'Roadmap',
+        notionId: '22222222-2222-2222-2222-222222222222',
+        objectType: 'page' as const,
+        category: 'roadmap' as const,
+        status: 'active' as const,
+        owner: 'cosmetantei-owner',
+        lastReviewed: '2026-12-01',
+        reviewIntervalDays: 90,
+        repoPaths: ['docs/PROGRESS.md'],
+        legacyLocalRefs: [],
+      },
+      {
+        id: 'specs',
+        title: 'Specs',
+        notionId: '33333333-3333-3333-3333-333333333333',
+        objectType: 'database' as const,
+        category: 'specs' as const,
+        status: 'active' as const,
+        owner: 'cosmetantei-owner',
+        lastReviewed: '2026-01-01',
+        reviewIntervalDays: 90,
+        repoPaths: ['src/lib/analyzer/'],
+        legacyLocalRefs: ['plans/trusted-sites.md'],
+      },
+      {
+        id: 'legal',
+        title: 'Legal Summary',
+        notionId: '44444444-4444-4444-4444-444444444444',
+        objectType: 'page' as const,
+        category: 'legal-summary' as const,
+        status: 'active' as const,
+        owner: 'cosmetantei-owner',
+        lastReviewed: '2026-12-01',
+        reviewIntervalDays: 90,
+        repoPaths: ['src/app/terms/'],
+        legacyLocalRefs: ['review/legal-review-by-gemini.md'],
+      },
+      {
+        id: 'launch',
+        title: 'Launch Checklist',
+        notionId: '55555555-5555-5555-5555-555555555555',
+        objectType: 'page' as const,
+        category: 'launch' as const,
+        status: 'active' as const,
+        owner: 'cosmetantei-owner',
+        lastReviewed: '2026-12-01',
+        reviewIntervalDays: 60,
+        repoPaths: ['wrangler.toml'],
+        legacyLocalRefs: ['launch-todo.md'],
+      },
+    ],
+  };
+
+  const activeCheck = validateManifestStructure(activeManifest, {
+    repoRoot,
+    now: new Date('2026-12-18T00:00:00Z'),
+    requireActive: true,
+  });
+  assert.strictEqual(activeCheck.valid, true);
+  assert.ok(
+    activeCheck.warnings.some((w) => w.code === 'stale_review_date' && w.path === '$.documents[1].lastReviewed'),
+    'Expected stale review date warning for 2026-01-01',
+  );
+
+  // Rejects sensitive email, Notion token, gitignored repoPath, and missing category
+  const unsafeManifest = structuredClone(activeManifest) as any;
+  unsafeManifest.documents[0].owner = 'person@example.com';
+  unsafeManifest.documents[1].title = 'Leaked ntn_1234567890abcdef';
+  unsafeManifest.documents[2].repoPaths = ['docs/legal/pre-publish-legal-audit-report.md'];
+  unsafeManifest.documents.pop(); // removes 'launch'
+  const unsafeResult = validateManifestStructure(unsafeManifest, { repoRoot });
+  assert.strictEqual(unsafeResult.valid, false);
+  const errorCodes = new Set(unsafeResult.errors.map((e) => e.code));
+  assert.ok(errorCodes.has('sensitive_email'), 'Must reject personal emails');
+  assert.ok(errorCodes.has('sensitive_token'), 'Must reject Notion API tokens');
+  assert.ok(errorCodes.has('ignored_repo_path'), 'Must reject .gitignore:L52-L68 paths in repoPaths');
+  assert.ok(errorCodes.has('missing_required_category'), 'Must reject missing required category');
+
+  // Detects broken or unmapped links in docs/PROGRESS.md while allowing mapped legacyLocalRefs and tracked files
+  const sampleProgress = [
+    '- [tracked](review/01-fixes.md)',
+    '- [mapped](plans/trusted-sites.md#before-switching)',
+    '- [unmapped](plans/nonexistent-unmapped.md)',
+    '- [external](https://example.com/ok)',
+  ].join('\n');
+  const progressIssues = validateProgressReferences(
+    sampleProgress,
+    activeManifest as any,
+    resolve(repoRoot, 'docs'),
+  );
+  assert.strictEqual(progressIssues.length, 1);
+  assert.strictEqual(progressIssues[0].code, 'unmapped_progress_reference');
+  assert.ok(progressIssues[0].message.includes('plans/nonexistent-unmapped.md'));
+
+  // Live check reports 404 object_not_found, 403 unauthorized, archived page, and stale review date
+  const stubFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('11111111-1111-1111-1111-111111111111')) {
+      return Response.json({ id: '11111111-1111-1111-1111-111111111111', archived: false, in_trash: false });
+    }
+    if (url.includes('22222222-2222-2222-2222-222222222222')) {
+      return Response.json({ object: 'error', status: 404, code: 'object_not_found' }, { status: 404 });
+    }
+    if (url.includes('33333333-3333-3333-3333-333333333333')) {
+      return Response.json({ id: '33333333-3333-3333-3333-333333333333', archived: false, in_trash: false });
+    }
+    if (url.includes('44444444-4444-4444-4444-444444444444')) {
+      return Response.json({ object: 'error', status: 403 }, { status: 403 });
+    }
+    return Response.json({ id: '55555555-5555-5555-5555-555555555555', archived: true, in_trash: false });
+  };
+
+  const liveResult = await verifyLiveNotionAccess(activeManifest as any, {
+    token: 'stub-token',
+    fetchImpl: stubFetch,
+    now: new Date('2026-12-18T00:00:00Z'),
+  });
+  assert.strictEqual(liveResult.ok, false);
+  const liveCodes = new Set(liveResult.errors.map((e) => e.code));
+  assert.ok(liveCodes.has('notion_object_not_found'), 'Must detect 404 object_not_found');
+  assert.ok(liveCodes.has('notion_unauthorized'), 'Must detect 403 revoked access');
+  assert.ok(liveCodes.has('notion_archived'), 'Must detect archived pages');
+  assert.ok(
+    liveResult.warnings.some((w) => w.code === 'stale_review_date' && w.path === 'specs'),
+    'Must report stale review date during live checks',
+  );
+});
