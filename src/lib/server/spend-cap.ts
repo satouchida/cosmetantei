@@ -1,6 +1,14 @@
 import 'server-only';
 import { getBindings } from './cloudflare';
-import { adjustRequestSpend, BudgetClientKind, currentClients, isSessionUnchecked, markRefused, takeRequestSpend } from './usage';
+import {
+  adjustRequestSpend,
+  BudgetClientKind,
+  currentClients,
+  isSessionUnchecked,
+  markRefused,
+  maxRequestSpendMicros,
+  takeRequestSpend,
+} from './usage';
 import { ClientLimit, MemorySpendStore, SpendBucket, SpendCounter, SpendLimits, SpendPeriod } from './spend-cap-core';
 import { SpendLimitReason } from '@/lib/spend-limit';
 
@@ -61,6 +69,14 @@ const CLIENT_BUDGET_ENV: Record<BudgetClientKind, string> = {
 
 /** 利用者ごとの上限を下げ始める、全体の1日の予算の割合と、下げた後の割合（%） */
 export const DEFAULT_TIGHTEN = { afterShare: 0.5, percent: 30 };
+
+/** 全体の合計が多くなって上限を下げたときも、訪問者（ip・session・new_session）に残す1回分の下限（マイクロドル） */
+export const MIN_TIGHTENED_CLIENT_FLOOR_MICROS = 450_000;
+
+/** 訪問者ごとの上限を下げたときの下限（マイクロドル。SPEND_PER_REQUEST_USD と $0.45 の大きいほう） */
+export function tightenedClientFloorMicros(): number {
+  return Math.max(MIN_TIGHTENED_CLIENT_FLOOR_MICROS, maxRequestSpendMicros());
+}
 
 export const DEFAULT_PER_MINUTE: Record<SpendBucket, number> = {
   web_search: 30,
@@ -171,7 +187,9 @@ async function capTarget(what: string): Promise<CapTarget> {
 
 /** Durable Object が返した断りの理由（知らない値は、数えられなかったものとして扱う） */
 function parseRefusalReason(reason: unknown): SpendLimitReason {
-  return reason === 'minute' || reason === 'day' || reason === 'month' || reason === 'client' ? reason : 'unavailable';
+  return reason === 'minute' || reason === 'day' || reason === 'month' || reason === 'client' || reason === 'tightened'
+    ? reason
+    : 'unavailable';
 }
 
 /**
@@ -216,11 +234,14 @@ export async function reserveSpend(
       adjustRequestSpend(-cost);
       return null;
     }
-    // 運営者の上限は、全体の合計が多くなっても下げない（src/lib/server/owner.ts）
+    // 運営者の上限は、全体の合計が多くなっても下げない（src/lib/server/owner.ts）。
+    // 訪問者ごとの上限（ip・session・new_session）は、下げても初回の1回は調べられる下限を残す
+    const floor = tightenedClientFloorMicros();
     const clients: ClientLimit[] = currentClients().map((c) => ({
       key: c.key,
       dayMicros: clientBudgetMicros(c.kind),
       ...(c.kind === 'owner' && { fixed: true }),
+      ...((c.kind === 'ip' || c.kind === 'session' || c.kind === 'new_session') && { tightenedFloorMicros: floor }),
     }));
     const decision =
       target.kind === 'memory'

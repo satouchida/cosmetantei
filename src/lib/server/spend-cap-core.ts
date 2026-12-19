@@ -35,6 +35,8 @@ export interface ClientLimit {
   dayMicros: number;
   /** 全体の合計が多くなっても下げない上限（運営者。src/lib/server/owner.ts） */
   fixed?: true;
+  /** 上限を下げたときも、これより下にはしない下限（マイクロドル。dayMicros より大きくはならない） */
+  tightenedFloorMicros?: number;
 }
 
 /** 1回の呼び出しに付けられる利用者の上限の数 */
@@ -48,8 +50,8 @@ export interface SpendPeriod {
 
 export interface SpendDecision {
   allowed: boolean;
-  /** 断った理由（client: 利用者ごとの1日の上限のどれか） */
-  reason?: 'minute' | 'day' | 'month' | 'client';
+  /** 断った理由（client: 利用者ごとの1日の上限 / tightened: 混雑時に下げた利用者ごとの上限） */
+  reason?: 'minute' | 'day' | 'month' | 'client' | 'tightened';
   /** この呼び出しを含めた、この種類の直近60秒の件数（断ったときは含めない） */
   minuteCount: number;
   /** この呼び出しを含めた、今日（UTC）の合計金額（断ったときは含めない） */
@@ -101,7 +103,12 @@ export function isClientLimits(v: unknown): v is ClientLimit[] {
     v.length <= MAX_CLIENT_LIMITS &&
     // 下げない上限（fixed）は運営者のキーだけ
     v.every(
-      (c) => !!c && isClientKey(c.key) && isCount(c.dayMicros) && (c.fixed === undefined || (c.fixed === true && c.key === 'owner'))
+      (c) =>
+        !!c &&
+        isClientKey(c.key) &&
+        isCount(c.dayMicros) &&
+        (c.fixed === undefined || (c.fixed === true && c.key === 'owner')) &&
+        (c.tightenedFloorMicros === undefined || isCount(c.tightenedFloorMicros))
     ) &&
     new Set(v.map((c) => c.key)).size === v.length
   );
@@ -253,10 +260,16 @@ export class SpendCounter {
     if (charged.length > 0) await this.cleanOldClients(t.day);
     const used: number[] = [];
     for (const c of charged) used.push(await this.clientMicros(c.key, t.day));
-    // 全体の合計が多くなったら、利用者ごとの上限を下げる
+    // 全体の合計が多くなったら、利用者ごとの上限を下げる（下限が指定されていれば dayMicros を上限に守る）
     const tightened = limits.tightenAfterMicros !== undefined && t.dayMicros >= limits.tightenAfterMicros;
-    const clientLimit = (c: ClientLimit) =>
-      tightened && !c.fixed ? Math.floor((c.dayMicros * (limits.tightenedPercent ?? 100)) / 100) : c.dayMicros;
+    const clientLimit = (c: ClientLimit) => {
+      if (!tightened || c.fixed) return c.dayMicros;
+      const scaled = Math.floor((c.dayMicros * (limits.tightenedPercent ?? 100)) / 100);
+      const floor = c.tightenedFloorMicros !== undefined ? Math.min(c.dayMicros, c.tightenedFloorMicros) : 0;
+      return Math.max(scaled, floor);
+    };
+    const anyClientExceeded = charged.some((c, i) => used[i] + costMicros > clientLimit(c));
+    const tightenedRefusal = charged.some((c, i) => used[i] + costMicros > clientLimit(c) && used[i] + costMicros <= c.dayMicros);
     const reason =
       recent.length >= limits.perMinute
         ? 'minute'
@@ -264,8 +277,10 @@ export class SpendCounter {
         ? 'day'
         : paid && t.monthMicros + costMicros > limits.monthMicros
         ? 'month'
-        : charged.some((c, i) => used[i] + costMicros > clientLimit(c))
-        ? 'client'
+        : anyClientExceeded
+        ? tightenedRefusal
+          ? 'tightened'
+          : 'client'
         : undefined;
     if (reason) {
       return { allowed: false, reason, minuteCount: recent.length, dayMicros: t.dayMicros, monthMicros: t.monthMicros, period };

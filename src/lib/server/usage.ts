@@ -75,7 +75,7 @@ const routeContext = new AsyncLocalStorage<{
  * 著作物の引用で止められて1ページずつ読み直すと約 $0.43（wrangler.toml は $0.60。テスト 273）
  */
 const DEFAULT_REQUEST_SPEND_USD = 0.3;
-function maxRequestSpendMicros(): number {
+export function maxRequestSpendMicros(): number {
   const usd = Number(process.env.SPEND_PER_REQUEST_USD);
   return Math.round((Number.isFinite(usd) && usd > 0 ? usd : DEFAULT_REQUEST_SPEND_USD) * 1_000_000);
 }
