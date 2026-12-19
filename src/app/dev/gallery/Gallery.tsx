@@ -21,6 +21,7 @@ import { ExportReminderDialog } from '@/components/routine/ExportReminderDialog'
 import { LabelInputModal } from '@/components/label/LabelInputModal';
 import { BarcodeScannerModal } from '@/components/scanner/BarcodeScannerModal';
 import { ConsentDialog } from '@/components/legal/ConsentDialog';
+import { CONSENT_REASONS } from '@/components/legal/consent-reasons';
 import { withHiddenEmoji } from '@/components/ui/emoji';
 import { NO_SYMPTOMS, type SymptomTags } from '@/lib/symptom-tags';
 import {
@@ -495,9 +496,10 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'dialog-consent',
-      title: 'ご利用の前に（同意）',
+      // サーバーに頼む操作を初めて押したときの確認画面（理由が一番長い。スマホの小さい画面で「同意して利用を始める」まで見えるか）
+      title: 'ご利用の前に（同意。検索・分析を押したとき）',
       layout: 'full',
-      render: () => <ConsentDialog />,
+      render: () => <ConsentDialog reason={CONSENT_REASONS.server} onConsent={noop} onCancel={noop} />,
     },
     {
       id: 'scanner',
