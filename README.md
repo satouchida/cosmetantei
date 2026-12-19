@@ -247,6 +247,14 @@ and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
   size.
 - **Turnstile session** (`src/lib/server/session.ts`): paid routes need a signed `__Host-session`
   cookie that lasts 24 hours. The browser gets it by passing Turnstile once (`POST /api/session`).
+  Rule-based features work for people who refuse cookies: `GET /api/products/search`,
+  `POST /api/analyze` without `aiEvaluate`, and the chat's typed-label and single-product
+  buttons. The chat's differential needs a session for its AI explanation, unless the browser
+  sends `ruleBased: true` (it does when cookies are disabled, or when the check fails); then the
+  explanation is the cached text or the rule-based summary. These routes opt out with
+  `apiRoute(..., { requireSession: false })` and call `requirePaidSession` before any paid work
+  (chat does it for everything else). Until they do, the spend cap refuses paid and shop calls,
+  so a missed check fails closed.
 - **Per-IP rate limits:** the five rate-limiter bindings above.
 - **Global spend cap** (`SpendCapObject`): one Durable Object counts every paid call. It enforces
   daily and monthly USD budgets and per-minute counts. A call over a limit is skipped and logged

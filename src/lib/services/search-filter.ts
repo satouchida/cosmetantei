@@ -4,6 +4,7 @@ import { forAiQuestion } from '../utils/safe-text';
 import { Product } from '../types';
 import { cacheGetJSON, cachePutJSON, hashedCacheKey } from '../server/cache';
 import { runAfterResponse } from '../server/cloudflare';
+import { isSessionUnchecked } from '../server/usage';
 import { runWorkersAI } from '../server/workers-ai';
 import { ClefModel, clefModelId, clefModelSetting } from './clef-models';
 
@@ -179,6 +180,9 @@ export async function filterSearchResults(query: string, products: Product[]): P
   }
   // 楽天の商品説明から読んだ製品があれば判定しない（判定は商品名から作るキーで KV に保存するため。楽天の規約 第10条 (9)）
   if (products.some(isShopListingProduct)) return products;
+  // セッションを確かめないルート（入力途中の商品検索。src/lib/server/api-route.ts の requireSession: false）では
+  // Clef を呼べない（spend-cap.ts が断る）。断られる呼び出しをせず、そのまま返す（照合はチャットの検索だけ）
+  if (isSessionUnchecked()) return products;
 
   const verdicts = await judgeWithin(q, products);
   if (!verdicts) return products;

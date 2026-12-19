@@ -48,14 +48,26 @@ export async function toChatResult(res: Response): Promise<ChatResult> {
   return { ok: false, status: res.status, message };
 }
 
-/** signal: 利用者が「中止」を押したときに中断する */
+/** Cookie を使えないブラウザか（ブラウザの確認をしてもセッションを持てない） */
+const cookiesDisabled = () => typeof navigator !== 'undefined' && navigator.cookieEnabled === false;
+
+/**
+ * signal: 利用者が「中止」を押したときに中断する。
+ * 差分分析（原因をさがす）は、ブラウザの確認ができない・Cookie を使えないときは、AI の説明文なしで頼み直す
+ * （ルールだけの結果は Cookie なしで使える。src/app/api/chat/route.ts の isFreeChatRequest）
+ */
 export async function postChat(body: Record<string, unknown>, signal?: AbortSignal): Promise<ChatResult> {
-  try {
-    const res = await apiFetch(
+  const send = (b: Record<string, unknown>) =>
+    apiFetch(
       '/api/chat',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal },
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b), signal },
       { timeoutMs: CHAT_TIMEOUT_MS }
     );
+  const differential = body.action === 'differential';
+  try {
+    const first = differential && cookiesDisabled() ? { ...body, ruleBased: true } : body;
+    let res = await send(first);
+    if (res.status === 401 && differential && first.ruleBased !== true) res = await send({ ...body, ruleBased: true });
     return await toChatResult(res);
   } catch (err) {
     if (signal?.aborted) return { ok: false, status: null, message: CANCELLED_MESSAGE };
