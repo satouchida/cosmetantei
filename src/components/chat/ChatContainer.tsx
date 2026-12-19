@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatMessage, DifferentialAnalysisResult, Product } from '@/lib/types';
 import { RoutineSidebar } from '../routine/RoutineSidebar';
@@ -22,6 +22,8 @@ import { usePageChrome } from './usePageChrome';
 import { useChatRequests } from './useChatRequests';
 import { ChatLiveRegions } from './ChatLiveRegions';
 import { ChatHeader } from './ChatHeader';
+import { InAppBrowserBanner } from './InAppBrowserBanner';
+import { exportableSnapshot } from '@/lib/routine-handoff';
 import { RoutineSummaryBar } from './RoutineSummaryBar';
 import { MessageList } from './MessageList';
 import { ChatInputBar } from './ChatInputBar';
@@ -224,6 +226,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
   };
 
   const routineCount = badProducts.length + usable.length;
+  // アプリ内ブラウザから Safari・Chrome へ移すリスト（画像での保存と同じ。リストが変わったときだけ作り直す）
+  const handoffSnapshot = useMemo(() => exportableSnapshot(badProducts, usable), [badProducts, usable]);
 
   /** スキャナーで読めたとき（true で閉じる。文字列は理由として出し、開いたままにする） */
   const handleScanSuccess = (barcode: string): true | string => {
@@ -288,6 +292,18 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
         onOpenScanner={() => setIsScannerOpen(true)}
         onOpenLabelInput={() => setIsLabelInputOpen(true)}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+      />
+
+      {/* Instagram・Threads・LINE などのアプリ内ブラウザだけ：リストを Safari・Chrome へ移す案内 */}
+      <InAppBrowserBanner
+        snapshot={handoffSnapshot}
+        onOpenExport={handleExportImage}
+        // 閉じたら：タッチの端末では会話の欄へ（入力欄だとキーボードが開く）。ほかは入力欄へ
+        onDismissed={() => {
+          if (window.matchMedia('(pointer: coarse)').matches) mainRef.current?.focus({ preventScroll: true });
+          else inputRef.current?.focus();
+        }}
+        inert={isDrawerModal}
       />
 
       {/* Main Content Area */}
