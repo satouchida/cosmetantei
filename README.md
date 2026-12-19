@@ -164,7 +164,9 @@ pnpm dev
 | `pnpm lint` | ESLint |
 | `pnpm check:responsive` | Layout check at 7 screen sizes, with `pnpm dev` running (see [Responsive check](#responsive-check)) |
 | `pnpm build` | Next production build |
-| `pnpm build:cloudflare` | Build the Worker into `.open-next/` |
+| `pnpm fetch:sudachi` | Download and SHA-256-verify the pinned SudachiDict source files into `data/sudachi/csv/` (skips downloads when verified files already exist) |
+| `pnpm build:readings` | Generate kanji reading dictionary shards under `public/readings/v1/` from `data/sudachi/csv/` (run `pnpm fetch:sudachi` first) |
+| `pnpm build:cloudflare` | Run `build:readings` and build the Worker into `.open-next/` (run `pnpm fetch:sudachi` first) |
 | `pnpm preview` | Build output run locally in `workerd` |
 | `pnpm deploy` | Deploy the existing `.open-next/` build to Cloudflare (`opennextjs-cloudflare deploy`). It doesn't build: run `pnpm build:cloudflare` first, or the previous build goes live |
 
@@ -283,9 +285,15 @@ and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
 Deploys are manual. Set the secrets first (see above), then:
 
 ```sh
+pnpm run fetch:sudachi
 pnpm run build:cloudflare
 pnpm run deploy
 ```
+
+`pnpm fetch:sudachi` downloads and SHA-256-verifies the pinned SudachiDict source files into
+`data/sudachi/csv/` (it skips downloads once verified files are present). `pnpm build:cloudflare`
+runs `pnpm build:readings` automatically to generate the reading shards under `public/readings/v1/`
+before packaging the Worker.
 
 - **Custom domain:** the `routes` entry for `cosmetantei.app` in `wrangler.toml` is **commented
   out**. Enable it once the domain's zone is in the Cloudflare account; deploying with it enabled
@@ -300,7 +308,8 @@ pnpm run deploy
   `LEGAL_ENACTED` (the 制定日) never changes.
 - **Rollback:** use Wrangler's `rollback` command (`pnpm exec wrangler rollback --help`).
 - **CI** (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests:
-  `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`.
+  `pnpm install --frozen-lockfile`, `pnpm gate`, `pnpm build`, `pnpm fetch:sudachi` (with
+  `data/sudachi/csv` cached by pinned SudachiDict version), and `pnpm build:cloudflare`.
   It needs no secrets. It doesn't deploy.
 
 ## Docs

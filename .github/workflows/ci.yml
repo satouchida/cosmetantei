@@ -55,3 +55,13 @@ jobs:
           if-no-files-found: ignore
       # ビルドでだけ見つかる失敗（App Router の決まり・サーバー専用のモジュールの読み込みなど）を、deploy の前に見つける
       - run: pnpm build
+      # SudachiDict の元の辞書を版ごとにキャッシュし、読みの辞書の生成と Cloudflare Worker のパッケージを検証する
+      - name: Cache SudachiDict
+        uses: actions/cache@v4
+        with:
+          path: data/sudachi/csv
+          key: sudachidict-20261015-${{ hashFiles('scripts/fetch-sudachi.mts') }}
+      - name: Fetch SudachiDict
+        run: pnpm fetch:sudachi
+      - name: Build Cloudflare Worker
+        run: pnpm build:cloudflare
