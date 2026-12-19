@@ -142,7 +142,7 @@ function containsKnownName(item: KnownIngredient, aliases: string[], norm: strin
  */
 const matchCache = new BoundedCache<KnownIngredient | null>(5000);
 /** これより長い名前は覚えない（お店の説明文などから来る長い文字列でメモリを使わない。長い名前はまず繰り返されない） */
-const MATCH_CACHE_MAX_NAME_LENGTH = 200;
+export const MATCH_CACHE_MAX_NAME_LENGTH = 200;
 
 /**
  * 既知の刺激成分辞書と照合する
