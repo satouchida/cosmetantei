@@ -67,15 +67,18 @@ export interface SpentTotals {
   monthMicros: number;
 }
 
+/** 保存する値（合計金額または利用者ごとの合計） */
+export type SpendStoreValue = SpentTotals | number;
+
 /** 合計金額の保存先（Durable Object のストレージ、またはメモリ） */
 export interface SpendStore {
   get(key: string): Promise<SpentTotals | undefined>;
-  put(key: string, value: SpentTotals): Promise<void>;
-  /** 利用者ごとのその日の合計金額（キーは clientKey()）。無ければ undefined */
-  getClient(key: string): Promise<number | undefined>;
-  putClient(key: string, micros: number): Promise<void>;
-  /** 利用者ごとの合計のうち、keepPrefix で始まらない（前の日の）ものを消す。消し残しがあれば true */
-  deleteOldClients(keepPrefix: string): Promise<boolean>;
+  /** 利用者ごとのその日の合計金額をまとめて読む（キーは clientKey()）。無いキーは Map に含めない */
+  getClients(keys: string[]): Promise<Map<string, number>>;
+  /** 合計金額と利用者ごとの合計を1回の原子的な書き込みで保存する */
+  putBatch(entries: Record<string, SpendStoreValue>): Promise<void>;
+  /** 日が変わったときに、keepPrefix で始まらない（前の日の）利用者キーの削除を予約する */
+  scheduleCleanup?(keepPrefix: string): Promise<void>;
 }
 
 /** 利用者ごとの合計のキー（日ごとに分け、前の日の分はまとめて消す） */
@@ -157,7 +160,10 @@ export class SpendCounter {
    * Durable Object が止まって写しが消えても、ゆっくり呼び出す利用者の合計がゼロに戻らない
    */
   private clients = new Map<string, number>();
-  /** 前の日の利用者の合計を消し終えた日 */
+  /** 合計金額の写し（インスタンスの最初の有料呼び出しでストレージから読み、書き込み成功時に更新する） */
+  private cachedTotals: SpentTotals | undefined;
+  private totalsLoaded = false;
+  /** 前の日の利用者の合計の削除を予約した日 */
   private cleanedDay = '';
 
   /** 前の依頼の終わり（次の依頼はこの後に始める） */
@@ -180,21 +186,29 @@ export class SpendCounter {
     return this.queue(() => this.settleOne(deltaMicros, period, now, clients));
   }
 
-  /** 利用者のその日の合計金額（写し → ストレージ） */
-  private async clientMicros(client: string, day: string): Promise<number> {
-    const key = clientKey(day, client);
-    const cached = this.clients.get(key);
-    if (cached !== undefined) return cached;
-    const stored = (await this.store.getClient(key)) ?? 0;
-    this.remember(key, stored);
-    return stored;
+  /** ストレージへの書き込みが失敗したら、メモリ上の写しを破棄して次回ストレージから読み直す */
+  private invalidateCache(): void {
+    this.totalsLoaded = false;
+    this.cachedTotals = undefined;
+    this.clients.clear();
+    this.cleanedDay = '';
   }
 
-  private async setClientMicros(client: string, day: string, micros: number): Promise<void> {
-    const key = clientKey(day, client);
-    const value = Math.max(0, micros);
-    this.remember(key, value);
-    await this.store.putClient(key, value);
+  /** 複数の利用者のその日の合計金額（写し → 未取得分だけまとめてストレージから読む） */
+  private async loadClients(clients: string[], day: string): Promise<number[]> {
+    if (clients.length === 0) return [];
+    const keys = clients.map((c) => clientKey(day, c));
+    const missing: string[] = [];
+    for (const key of keys) {
+      if (!this.clients.has(key) && !missing.includes(key)) missing.push(key);
+    }
+    if (missing.length > 0) {
+      const fetched = await this.store.getClients(missing);
+      for (const key of missing) {
+        this.remember(key, fetched.get(key) ?? 0);
+      }
+    }
+    return keys.map((key) => this.clients.get(key) ?? 0);
   }
 
   /** 写しに入れる（Map の順番を「最後に使った順」にし、多すぎれば古いものから忘れる。ストレージには残る） */
@@ -208,13 +222,13 @@ export class SpendCounter {
     }
   }
 
-  /** 日が変わったら、前の日の利用者の合計を消す（ストレージに IP ごとのキーを溜めない） */
+  /** 日が変わったら、前の日の利用者の合計をメモリから消し、ストレージの削除を予約する（ライブの要求を止めない） */
   private async cleanOldClients(day: string): Promise<void> {
     if (this.cleanedDay === day) return;
     const prefix = clientKey(day, '');
     for (const key of this.clients.keys()) if (!key.startsWith(prefix)) this.clients.delete(key);
-    // 一度に消しきれなければ、次の呼び出しで続きを消す
-    if (!(await this.store.deleteOldClients(prefix))) this.cleanedDay = day;
+    await this.store.scheduleCleanup?.(prefix);
+    this.cleanedDay = day;
   }
 
   private queue<T>(fn: () => Promise<T>): Promise<T> {
@@ -224,9 +238,13 @@ export class SpendCounter {
   }
 
   private async totals(now: number): Promise<SpentTotals> {
+    if (!this.totalsLoaded) {
+      this.cachedTotals = await this.store.get(TOTALS_KEY);
+      this.totalsLoaded = true;
+    }
+    const saved = this.cachedTotals;
     const day = utcDay(now);
     const month = utcMonth(now);
-    const saved = await this.store.get(TOTALS_KEY);
     return {
       day,
       dayMicros: saved?.day === day ? saved.dayMicros : 0,
@@ -244,52 +262,89 @@ export class SpendCounter {
   ): Promise<SpendDecision> {
     const recent = (this.recent.get(bucket) ?? []).filter((t) => now - t < MINUTE_MS);
     this.recent.set(bucket, recent);
+    // 金額 0 の呼び出し（お店の API・Open Beauty Facts）は件数だけを数え、ストレージの読み書きをしない
+    if (costMicros <= 0) {
+      const period = { day: utcDay(now), month: utcMonth(now) };
+      if (recent.length >= limits.perMinute) {
+        return { allowed: false, reason: 'minute', minuteCount: recent.length, dayMicros: 0, monthMicros: 0, period };
+      }
+      recent.push(now);
+      return { allowed: true, minuteCount: recent.length, dayMicros: 0, monthMicros: 0, period };
+    }
     const t = await this.totals(now);
     const period = { day: t.day, month: t.month };
-    // 金額 0 の呼び出し（お店の API）は件数だけを数え、予算には関係させない
-    const paid = costMicros > 0;
-    // 利用者ごとの1日の上限（1人で全員の予算を使い切れないように）
-    const charged = paid ? clients : [];
-    if (charged.length > 0) await this.cleanOldClients(t.day);
-    const used: number[] = [];
-    for (const c of charged) used.push(await this.clientMicros(c.key, t.day));
+    await this.cleanOldClients(t.day);
+    const globalReason =
+      recent.length >= limits.perMinute
+        ? 'minute'
+        : t.dayMicros + costMicros > limits.dayMicros
+        ? 'day'
+        : t.monthMicros + costMicros > limits.monthMicros
+        ? 'month'
+        : undefined;
+    if (globalReason) {
+      return { allowed: false, reason: globalReason, minuteCount: recent.length, dayMicros: t.dayMicros, monthMicros: t.monthMicros, period };
+    }
+    const used = await this.loadClients(
+      clients.map((c) => c.key),
+      t.day
+    );
     // 全体の合計が多くなったら、利用者ごとの上限を下げる
     const tightened = limits.tightenAfterMicros !== undefined && t.dayMicros >= limits.tightenAfterMicros;
     const clientLimit = (c: ClientLimit) =>
       tightened && !c.fixed ? Math.floor((c.dayMicros * (limits.tightenedPercent ?? 100)) / 100) : c.dayMicros;
-    const reason =
-      recent.length >= limits.perMinute
-        ? 'minute'
-        : paid && t.dayMicros + costMicros > limits.dayMicros
-        ? 'day'
-        : paid && t.monthMicros + costMicros > limits.monthMicros
-        ? 'month'
-        : charged.some((c, i) => used[i] + costMicros > clientLimit(c))
-        ? 'client'
-        : undefined;
-    if (reason) {
-      return { allowed: false, reason, minuteCount: recent.length, dayMicros: t.dayMicros, monthMicros: t.monthMicros, period };
+    if (clients.some((c, i) => used[i] + costMicros > clientLimit(c))) {
+      return { allowed: false, reason: 'client', minuteCount: recent.length, dayMicros: t.dayMicros, monthMicros: t.monthMicros, period };
     }
+    const next: SpentTotals = { ...t, dayMicros: t.dayMicros + costMicros, monthMicros: t.monthMicros + costMicros };
+    const entries: Record<string, SpendStoreValue> = { [TOTALS_KEY]: next };
+    const updatedClients: Array<[string, number]> = [];
+    for (const [i, c] of clients.entries()) {
+      const key = clientKey(t.day, c.key);
+      const value = Math.max(0, used[i] + costMicros);
+      entries[key] = value;
+      updatedClients.push([key, value]);
+    }
+    try {
+      await this.store.putBatch(entries);
+    } catch (err) {
+      this.invalidateCache();
+      throw err;
+    }
+    this.cachedTotals = next;
+    for (const [key, value] of updatedClients) this.remember(key, value);
     recent.push(now);
-    for (const [i, c] of charged.entries()) await this.setClientMicros(c.key, t.day, used[i] + costMicros);
-    const next = { ...t, dayMicros: t.dayMicros + costMicros, monthMicros: t.monthMicros + costMicros };
-    // 金額が変わらなければ書き込まない
-    if (paid) await this.store.put(TOTALS_KEY, next);
     return { allowed: true, minuteCount: recent.length, dayMicros: next.dayMicros, monthMicros: next.monthMicros, period };
   }
 
   private async settleOne(deltaMicros: number, period: SpendPeriod, now: number, clients: string[]): Promise<SpentTotals> {
     const t = await this.totals(now);
-    if (t.day === period.day) {
-      for (const client of clients) await this.setClientMicros(client, t.day, (await this.clientMicros(client, t.day)) + deltaMicros);
-    }
+    const sameDay = t.day === period.day;
+    const used = sameDay ? await this.loadClients(clients, t.day) : [];
     // 確保が取り消された分で合計が負にならないようにする
-    const next = {
+    const next: SpentTotals = {
       ...t,
-      dayMicros: t.day === period.day ? Math.max(0, t.dayMicros + deltaMicros) : t.dayMicros,
+      dayMicros: sameDay ? Math.max(0, t.dayMicros + deltaMicros) : t.dayMicros,
       monthMicros: t.month === period.month ? Math.max(0, t.monthMicros + deltaMicros) : t.monthMicros,
     };
-    await this.store.put(TOTALS_KEY, next);
+    const entries: Record<string, SpendStoreValue> = { [TOTALS_KEY]: next };
+    const updatedClients: Array<[string, number]> = [];
+    if (sameDay) {
+      for (const [i, client] of clients.entries()) {
+        const key = clientKey(t.day, client);
+        const value = Math.max(0, used[i] + deltaMicros);
+        entries[key] = value;
+        updatedClients.push([key, value]);
+      }
+    }
+    try {
+      await this.store.putBatch(entries);
+    } catch (err) {
+      this.invalidateCache();
+      throw err;
+    }
+    this.cachedTotals = next;
+    for (const [key, value] of updatedClients) this.remember(key, value);
     return next;
   }
 }
@@ -298,20 +353,28 @@ export class SpendCounter {
 export class MemorySpendStore implements SpendStore {
   private data = new Map<string, SpentTotals>();
   private clients = new Map<string, number>();
+
   async get(key: string) {
     return this.data.get(key);
   }
-  async put(key: string, value: SpentTotals) {
-    this.data.set(key, value);
+
+  async getClients(keys: string[]) {
+    const result = new Map<string, number>();
+    for (const key of keys) {
+      const value = this.clients.get(key);
+      if (value !== undefined) result.set(key, value);
+    }
+    return result;
   }
-  async getClient(key: string) {
-    return this.clients.get(key);
+
+  async putBatch(entries: Record<string, SpendStoreValue>) {
+    for (const [key, value] of Object.entries(entries)) {
+      if (typeof value === 'number') this.clients.set(key, value);
+      else this.data.set(key, value);
+    }
   }
-  async putClient(key: string, micros: number) {
-    this.clients.set(key, micros);
-  }
-  async deleteOldClients(keepPrefix: string) {
+
+  async scheduleCleanup(keepPrefix: string) {
     for (const key of this.clients.keys()) if (!key.startsWith(keepPrefix)) this.clients.delete(key);
-    return false;
   }
 }

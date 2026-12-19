@@ -139,9 +139,17 @@ export function resetSpendCap(): void {
   memoryCounter = new SpendCounter(new MemorySpendStore());
 }
 
+/** 金額 0 で1分あたりの件数だけを数える種類。有料の呼び出しの "global" と別の Durable Object に分ける */
+const RATE_ONLY_BUCKETS: ReadonlySet<SpendBucket> = new Set(['rakuten_api', 'yahoo_api', 'open_beauty_facts']);
+
+/** Durable Object のインスタンス名（無料の API は種類ごとに分け、有料の呼び出しと競合させない） */
+export function spendCapObjectName(bucket?: SpendBucket): string {
+  return bucket && RATE_ONLY_BUCKETS.has(bucket) ? `rate:${bucket}` : 'global';
+}
+
 type CapTarget = { kind: 'memory' } | { kind: 'object'; fetch: (path: string, body: unknown) => Promise<unknown> } | null;
 
-async function capTarget(what: string): Promise<CapTarget> {
+async function capTarget(what: string, bucket?: SpendBucket): Promise<CapTarget> {
   const { SPEND_CAP } = await getBindings();
   if (!SPEND_CAP) {
     if (process.env.NODE_ENV === 'production' && process.env.SPEND_CAP_ALLOW_MEMORY !== 'true') {
@@ -150,7 +158,7 @@ async function capTarget(what: string): Promise<CapTarget> {
     }
     return { kind: 'memory' };
   }
-  const stub = SPEND_CAP.get(SPEND_CAP.idFromName('global'));
+  const stub = SPEND_CAP.get(SPEND_CAP.idFromName(spendCapObjectName(bucket)));
   return {
     kind: 'object',
     async fetch(path, body) {
@@ -210,7 +218,7 @@ export async function reserveSpend(
     return null;
   }
   try {
-    const target = await capTarget(`${bucket} call`);
+    const target = await capTarget(`${bucket} call`, bucket);
     if (!target) {
       refuse('unavailable');
       adjustRequestSpend(-cost);
