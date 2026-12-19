@@ -7223,6 +7223,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
+    'ui/ScrollRegion': 'shared keyboard-focusable scroll container (used in MessageList, RoutineSidebar, ScrollWithFade)',
     'ui/emoji': 'helper',
   };
   const components = readdirSync('src/components', { recursive: true, encoding: 'utf8' })
@@ -19016,3 +19017,29 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetSessionCookieStateForTests();
   }
 });
+
+test('314. ScrollRegion: shared keyboard-focusable scroll container is adopted across chat, routine sidebar, and search tray with :focus-visible outline', async () => {
+  const { readFileSync } = await import('node:fs');
+  const scrollRegion = readFileSync('src/components/ui/ScrollRegion.tsx', 'utf8');
+  assert.match(scrollRegion, /role="region"/);
+  assert.match(scrollRegion, /tabIndex=\{tabIndex\}/);
+  assert.match(scrollRegion, /relative overflow-y-auto/);
+  assert.match(scrollRegion, /ResizeObserver/);
+
+  const messageList = readFileSync('src/components/chat/MessageList.tsx', 'utf8');
+  assert.match(messageList, /<ScrollRegion\b[^>]*aria-label="会話の履歴"/);
+
+  const routineSidebar = readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8');
+  assert.match(routineSidebar, /<ScrollRegion\b[^>]*aria-label="比較リストの内容"/);
+
+  const scrollWithFade = readFileSync('src/components/search/ScrollWithFade.tsx', 'utf8');
+  assert.match(scrollWithFade, /<ScrollRegion\b/);
+  assert.match(scrollWithFade, /検索候補の一覧/);
+
+  const globalsCss = readFileSync('src/app/globals.css', 'utf8');
+  assert.match(
+    globalsCss,
+    /:where\(\[tabindex=['"]0['"]\]\):focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--color-primary\);[\s\S]*?outline-offset:\s*-2px;/,
+  );
+});
+
