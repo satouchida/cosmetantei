@@ -15,6 +15,8 @@ export interface RoutineImageContent {
   /** 使えるコスメ */
   usableProducts: { brand: string; name: string }[];
   badCount: number;
+  /** 画像にのみ載る入力・販売ページ由来の商品があるか（フッターに注記を出す） */
+  hasUnverifiedItems?: boolean;
   /** QR コードに入れるリンク（読み込み用のデータを入れないとき・入りきらないときは null） */
   shareUrl: string | null;
   /** PNG の中に入れるデータ（入れないときは null） */
@@ -250,6 +252,10 @@ export async function renderRoutineImage(content: RoutineImageContent): Promise<
   setFont(22);
   ctx.textAlign = 'right';
   ctx.fillText('個人の記録メモであり、医療的な診断ではありません。', WIDTH - PAD, HEIGHT - PAD - 36);
+  if (content.hasUnverifiedItems) {
+    setFont(20);
+    ctx.fillText('※入力・販売ページ由来の商品は画像表示のみで、自動読み込みには含まれません。', WIDTH - PAD, HEIGHT - PAD - 4);
+  }
   ctx.textAlign = 'left';
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));

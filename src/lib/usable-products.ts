@@ -67,6 +67,11 @@ export function isPersistable(product: Product): boolean {
   return !isUserLabelProduct(product) && !isSellerTextProduct(product) && !isSampleProduct(product);
 }
 
+/** 比較結果のまとめ画像（見た目）や保存のおすすめに含めてよい製品。サンプル（例）の製品だけを除く */
+export function isSummaryEligible(product: Product): boolean {
+  return !isSampleProduct(product);
+}
+
 /**
  * サーバーに送る形（docs/plans/two-lists.md）：比較（safeProducts）には使えるコスメのすべて（以前使っていた製品も）、
  * 組み合わせチェック（currentlyUsing）には今も使っている製品だけ

@@ -2,18 +2,20 @@
 
 import React from 'react';
 import { DifferentialAnalysisResult, Product } from '@/lib/types';
-import { AlertCircle, CheckCircle2, Flame, ShieldAlert, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Flame, Share2, ShieldAlert, Sparkles } from 'lucide-react';
 import { shownProductLabel } from '@/lib/display-brand';
 import { AmazonAlternativeCard } from './AmazonAlternativeCard';
 import { PairFindingList } from './PairFindingList';
 import { MedicalNotice } from './MedicalNotice';
-import { badge, card, panel, RISK_SCALE, riskBadge } from '../ui/design';
+import { badge, buttonPrimary, card, panel, RISK_SCALE, riskBadge } from '../ui/design';
 import { SAMPLE_NOTE } from '@/lib/sample-routine';
 
 interface DifferentialResultCardProps {
   result: DifferentialAnalysisResult;
   /** 代わりの商品の価格を調べる */
   onPriceLookup?: (product: Product) => void;
+  /** 比較結果とリストを画像で保存・共有する */
+  onExportImage?: () => void;
   busy?: boolean;
   /** サンプル（例）の比較（「サンプル」と、利用者の結果でも商品の評価でもないことを書く） */
   sample?: boolean;
@@ -30,7 +32,13 @@ const TITLE_SIZE = 'text-[length:clamp(1rem,calc((100cqi_-_2.5rem)/13.25),1.125r
 /** 「肌荒れしたコスメ (1品)」（全角約10.5字。「スキンケア見直しのヒント」は入らなければ <wbr /> で折る）。枠の中身の幅（@container）からアイコンと間（1.25rem）を除いて測る。13〜14px */
 const LIST_TITLE_SIZE = 'text-[length:clamp(0.8125rem,calc((100cqi_-_1.25rem)/10.75),0.875rem)]';
 
-export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ result, onPriceLookup, busy = false, sample = false }) => {
+export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({
+  result,
+  onPriceLookup,
+  onExportImage,
+  busy = false,
+  sample = false,
+}) => {
   const { badProducts, safeProducts, culprits, summaryJa, adviceJa, safeAlternatives, pairFindings } = result;
 
   return (
@@ -168,6 +176,13 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
             ))}
           </ul>
         </section>
+      )}
+
+      {!sample && onExportImage && (
+        <button type="button" onClick={onExportImage} className={`w-full ${buttonPrimary}`}>
+          <Share2 className="w-5 h-5 shrink-0" aria-hidden />
+          <span>結果を<wbr />画像で<wbr />保存・共有</span>
+        </button>
       )}
 
       {/* 結果だけが共有されても伝わるよう、カードの中にいつも出す */}
