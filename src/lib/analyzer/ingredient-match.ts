@@ -1,3 +1,4 @@
+import 'server-only';
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { isSyntheticOrganicCiNumber, tarDyeOf, tarDyeOfCi } from '../data/tar-dyes';
 import { BoundedCache } from '../utils/bounded-cache';
