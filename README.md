@@ -298,6 +298,7 @@ pnpm run deploy
 ## Docs
 
 - [`docs/PROGRESS.md`](docs/PROGRESS.md): the status page: what's done and what's next.
+- [`docs/notion-alignment.md`](docs/notion-alignment.md) and [`docs/notion-alignment.json`](docs/notion-alignment.json): canonical Notion project hub layout, `Composio` sharing checklist, and alignment manifest (validated offline in `pnpm test` and via `pnpm exec tsx scripts/check-notion-alignment.mts`).
 - `docs/review/`: the original review findings.
 - `docs/plans/`: implementation plans.
 - `docs/walkthroughs/`: notes on finished changes.
