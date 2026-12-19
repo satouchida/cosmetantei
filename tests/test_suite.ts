@@ -8011,7 +8011,7 @@ test('128. Spend limits reach the screen: the route says which limit refused, th
 
     // ブラウザ：apiFetch がヘッダーを読む。画面は入力欄の上に出す。写真の読み取りの上限は専用の文
     const { readFileSync } = await import('node:fs');
-    assert.match(readFileSync('src/lib/client/api-fetch.ts', 'utf8'), /noticeSpendLimit\(await fetch/);
+    assert.match(readFileSync('src/lib/client/api-fetch.ts', 'utf8'), /const retried = await fetch\([^;]*;[\s\S]*?return noticeSpendLimit\(retried\);/);
     assert.match(readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8'), /<SpendLimitNotice reason=\{spendLimit\.reason\}/);
     assert.match(readFileSync('src/app/api/label/read/route.ts', 'utf8'), /error: spendLimitMessage\(limit\)/);
     // チャット：上限で Web を調べられなかったときは「見つかりませんでした」と言わない（2か所）
@@ -18871,5 +18871,148 @@ test('312. Chat answers its rule-based buttons without the session cookie: typed
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+  }
+});
+
+test('313. A browser that cannot keep the session cookie gets a plain notice instead of a failed AI card: apiFetch notices when the cookie is not kept after a passed check (or cookies are disabled) and stops showing the check; the AI evaluation and the per-ingredient explanation then say that AI needs cookies, without sending anything; a browser that keeps the cookie is unaffected (owner 2026-12-19)', async () => {
+  const { apiFetch, sessionCookieUnavailable, resetSessionCookieStateForTests, AI_NEEDS_COOKIES_MESSAGE, COOKIES_NEEDED_MESSAGE } = await import('../src/lib/client/api-fetch');
+  const { fetchAIAnalysis } = await import('../src/components/chat/useAIAnalysis');
+  const { postChat } = await import('../src/lib/client/chat-request');
+  const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+  const realFetch = globalThis.fetch;
+  const g = globalThis as { document?: unknown };
+  const savedDocument = g.document;
+  const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const browser = fakeBrowser();
+  browser.install();
+  resetConsentForTests();
+  giveConsent();
+  resetSessionCookieStateForTests();
+  const element = () => ({ style: {}, setAttribute() {}, append() {}, appendChild() {}, remove() {}, isConnected: true, textContent: '' });
+  g.document = { createElement: element, querySelector: () => null, body: { appendChild() {} }, head: { appendChild() {} } };
+  let solved = 0;
+  (globalThis as unknown as { window: { turnstile?: unknown } }).window.turnstile = {
+    render(_slot: unknown, options: { callback: (token: string) => void }) {
+      solved++;
+      options.callback('token');
+      return 'widget';
+    },
+    remove() {},
+  };
+  const analysis = analyzeProduct(verifiedProduct({ id: `t313_${process.pid}`, name: 'テスト313 化粧水', ingredients: ['水', 'グリセリン', `ナゾ成分313${process.pid}`] }));
+  assert.ok(analysis.riskCounts.unknown > 0);
+  const calls: string[] = [];
+  // keeps: セッションを始めたら Cookie が残るブラウザか
+  const serve = (keeps: boolean) => {
+    let session = false;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === '/api/session') {
+        session = keeps;
+        return new Response('{}', { status: 200 });
+      }
+      if (session) {
+        return url === '/api/chat' ? Response.json({ reply: 'AI の説明' }) : Response.json({ result: { ...analysis, aiEvaluation: { evaluatedCount: 1 } } });
+      }
+      if (url === '/api/chat' && JSON.parse(String(init?.body)).ruleBased === true) return Response.json({ reply: 'ルールの説明' });
+      return Response.json({ error: 'ブラウザの確認が必要です。', verify: { siteKey: 'site-key' } }, { status: 401 });
+    }) as typeof fetch;
+  };
+  try {
+    // Cookie が残るブラウザ：今までどおり確認して、AI の評価が届く
+    serve(true);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    const ok = await fetchAIAnalysis(analysis);
+    assert.ok(ok.result?.aiEvaluation);
+    assert.deepStrictEqual(calls, ['/api/analyze', '/api/session', '/api/analyze']);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    // 同時の2要求（片方は、もう片方の確認の後で頼み直す）：Cookie が残るなら旗を立てない
+    serve(true);
+    const both = await Promise.all([apiFetch('/api/analyze', { method: 'POST', body: '{}' }), apiFetch('/api/analyze', { method: 'POST', body: '{}' })]);
+    assert.deepStrictEqual(both.map((r) => r.status), [200, 200]);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    // 確認を求めない 401（サイトキーの無い 401）では旗を立てない
+    globalThis.fetch = (async () => Response.json({ error: 'x' }, { status: 401 })) as typeof fetch;
+    assert.strictEqual((await apiFetch('/api/analyze', { method: 'POST', body: '{}' })).status, 401);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    // 確認できた後の頼み直しが、確認を求めない 401 だった：Cookie のせいではないので旗を立てない
+    let asked = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/session') return new Response('{}', { status: 200 });
+      asked++;
+      return asked === 1 ? Response.json({ verify: { siteKey: 'site-key' } }, { status: 401 }) : Response.json({ error: 'x' }, { status: 401 });
+    }) as typeof fetch;
+    assert.deepStrictEqual(await (await apiFetch('/api/analyze', { method: 'POST', body: '{}' })).json(), { error: 'x' });
+    assert.strictEqual(sessionCookieUnavailable(), false);
+
+    // Cookie が残らないブラウザ：確認できたのに、また確認を求められた。その場で、Cookie が要ることを伝える
+    serve(false);
+    assert.deepStrictEqual(await (await apiFetch('/api/lineup', { method: 'POST', body: '{}' })).json(), { error: COOKIES_NEEDED_MESSAGE });
+    assert.strictEqual(sessionCookieUnavailable(), true);
+    resetSessionCookieStateForTests();
+    // AI の評価のカードは、1回目から使えないことを伝える
+    calls.length = 0;
+    solved = 0;
+    const first = await fetchAIAnalysis(analysis);
+    assert.deepStrictEqual(first, { result: null, retry: false, error: AI_NEEDS_COOKIES_MESSAGE, rejected: true });
+    assert.deepStrictEqual(calls, ['/api/analyze', '/api/session', '/api/analyze']);
+    assert.strictEqual(sessionCookieUnavailable(), true);
+    // それからは何も送らず、確認も出さない
+    calls.length = 0;
+    assert.deepStrictEqual(await fetchAIAnalysis(analysis), first);
+    assert.deepStrictEqual(calls, []);
+    // ほかの機能（写真の読み取り・チャット）にも「確認が必要です」ではなく、Cookie が要ることを伝える
+    const direct = await apiFetch('/api/label/read', { method: 'POST', body: '{}' });
+    assert.strictEqual(direct.status, 401);
+    assert.deepStrictEqual(await direct.json(), { error: COOKIES_NEEDED_MESSAGE });
+    assert.deepStrictEqual(calls, ['/api/label/read'], 'No second check');
+    assert.strictEqual(solved, 1);
+    assert.deepStrictEqual(await postChat({ message: 'エタノールって何？' }), { ok: false, status: 401, message: COOKIES_NEEDED_MESSAGE });
+    // 5分たったら（Cookie を許可したかもしれない）、確認を1回だけ出し直す
+    const realNow = Date.now;
+    try {
+      const later = realNow() + 5 * 60_000 + 1;
+      Date.now = () => later;
+      assert.strictEqual(sessionCookieUnavailable(), false);
+      serve(true);
+      calls.length = 0;
+      solved = 0;
+      assert.ok((await fetchAIAnalysis(analysis)).result?.aiEvaluation);
+      assert.strictEqual(solved, 1);
+    } finally {
+      Date.now = realNow;
+    }
+    resetSessionCookieStateForTests();
+    serve(false);
+    await fetchAIAnalysis(analysis);
+    assert.strictEqual(sessionCookieUnavailable(), true);
+    // 原因さがしは、最初からルールだけで頼む
+    serve(false);
+    calls.length = 0;
+    assert.deepStrictEqual(await postChat({ action: 'differential', routine: { badProducts: [], safeProducts: [], currentlyUsing: [] } }), { ok: true, data: { reply: 'ルールの説明' } });
+    assert.deepStrictEqual(calls, ['/api/chat']);
+
+    // Cookie を使えない設定のブラウザ：最初から送らない
+    resetSessionCookieStateForTests();
+    Object.defineProperty(globalThis, 'navigator', { value: { cookieEnabled: false }, configurable: true });
+    calls.length = 0;
+    solved = 0;
+    assert.deepStrictEqual(await fetchAIAnalysis(analysis), first);
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(solved, 0);
+
+    // 説明の画面のコード：成分の AI 解説も、同じ文を出して送らない
+    const explainSource = (await import('node:fs')).readFileSync('src/components/chat/useIngredientExplanation.ts', 'utf8');
+    assert.match(explainSource, /if \(sessionCookieUnavailable\(\)\) \{\s*setExplainError\(\{ name: ingredientName, text: AI_NEEDS_COOKIES_MESSAGE \}\);\s*return;/);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+    if (savedDocument === undefined) delete g.document;
+    else g.document = savedDocument;
+    browser.uninstall();
+    resetConsentForTests();
+    resetSessionCookieStateForTests();
   }
 });

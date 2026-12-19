@@ -5,6 +5,8 @@ import type { CurrentUseCheckResult, DifferentialAnalysisResult, ProductAnalysis
 import { LiveSearchCandidateTray } from '@/components/search/LiveSearchCandidateTray';
 import { ProductSuggestionCard } from '@/components/chat/ProductSuggestionCard';
 import { IngredientAnalysisCard } from '@/components/chat/IngredientAnalysisCard';
+import { AIStatusNotices } from '@/components/chat/AIStatusNotices';
+import { AI_NEEDS_COOKIES_MESSAGE } from '@/lib/client/api-fetch';
 import { DifferentialResultCard } from '@/components/chat/DifferentialResultCard';
 import { CurrentUseResultCard } from '@/components/chat/CurrentUseResultCard';
 import { PriceResultCard } from '@/components/chat/PriceResultCard';
@@ -304,6 +306,25 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => (
         <Bubble>
           <IngredientAnalysisCard analysis={r.analysisAI} onAddToBadRoutine={noop} onAddToUsableRoutine={noop} />
+        </Bubble>
+      ),
+    },
+    {
+      id: 'analysis-ai-needs-cookies',
+      title: 'AI の評価の案内（Cookie を使えないブラウザ）',
+      layout: 'chat',
+      render: () => (
+        <Bubble>
+          <div className="space-y-3">
+            <AIStatusNotices
+              analysis={r.analysisAI}
+              aiStatus="failed"
+              aiError={AI_NEEDS_COOKIES_MESSAGE}
+              aiRejected
+              retryAIAnalysis={noop}
+              explainStatus=""
+            />
+          </div>
         </Bubble>
       ),
     },
