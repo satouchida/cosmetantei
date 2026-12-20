@@ -29,7 +29,6 @@
       "lastReviewed": null,
       "reviewIntervalDays": 90,
       "repoPaths": [
-        "docs/PROGRESS.md",
         "README.md",
         "src/app/",
         "src/components/"
@@ -103,8 +102,7 @@
         "wrangler.toml",
         "public/_headers",
         "src/app/robots.ts",
-        "src/app/sitemap.ts",
-        "docs/walkthroughs/2026-10-19-prelaunch-audit.md"
+        "src/app/sitemap.ts"
       ],
       "legacyLocalRefs": [
         "launch-todo.md"

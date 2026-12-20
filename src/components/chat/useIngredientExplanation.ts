@@ -2,7 +2,7 @@
 
 import { useState, type RefObject } from 'react';
 import { ProductAnalysisResult, AnalyzedIngredient, KnownIngredient } from '@/lib/types';
-import { apiFetch } from '@/lib/client/api-fetch';
+import { AI_NEEDS_COOKIES_MESSAGE, apiFetch, sessionCookieUnavailable } from '@/lib/client/api-fetch';
 import { NETWORK_MESSAGE, TIMEOUT_MESSAGE } from '@/lib/client/chat-request';
 import { AI_REQUEST_TIMEOUT_MS, isTimeout } from './useAIAnalysis';
 
@@ -60,6 +60,11 @@ export function useIngredientExplanation(
 
   const handleExplainWithAI = async (ingredientName: string) => {
     if (!ingredientName || explainingName) return;
+    // Cookie を持てないブラウザは、確認を出さずに、使えないことを伝える
+    if (sessionCookieUnavailable()) {
+      setExplainError({ name: ingredientName, text: AI_NEEDS_COOKIES_MESSAGE });
+      return;
+    }
     setExplainingName(ingredientName);
     setExplainError(null);
     setExplainStatus(`${ingredientName}をAIで調べています`);
@@ -116,7 +121,8 @@ export function useIngredientExplanation(
         }
       } else {
         const data = await res.json().catch(() => null);
-        setExplainError({ name: ingredientName, text: data?.error || 'AI解説を取得できませんでした。しばらくしてからお試しください。' });
+        const text = res.status === 401 && sessionCookieUnavailable() ? AI_NEEDS_COOKIES_MESSAGE : data?.error;
+        setExplainError({ name: ingredientName, text: text || 'AI解説を取得できませんでした。しばらくしてからお試しください。' });
       }
     } catch (err) {
       console.error('Failed to explain ingredient with AI:', err);

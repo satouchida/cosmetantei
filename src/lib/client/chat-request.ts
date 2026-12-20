@@ -1,4 +1,4 @@
-import { apiFetch } from './api-fetch';
+import { apiFetch, sessionCookieUnavailable } from './api-fetch';
 
 /**
  * POST /api/chat を呼び、応答を「返答」か「利用者に見せる失敗の文」のどちらかにする。
@@ -48,9 +48,6 @@ export async function toChatResult(res: Response): Promise<ChatResult> {
   return { ok: false, status: res.status, message };
 }
 
-/** Cookie を使えないブラウザか（ブラウザの確認をしてもセッションを持てない） */
-const cookiesDisabled = () => typeof navigator !== 'undefined' && navigator.cookieEnabled === false;
-
 /**
  * signal: 利用者が「中止」を押したときに中断する。
  * 差分分析（原因をさがす）は、ブラウザの確認ができない・Cookie を使えないときは、AI の説明文なしで頼み直す
@@ -65,7 +62,7 @@ export async function postChat(body: Record<string, unknown>, signal?: AbortSign
     );
   const differential = body.action === 'differential';
   try {
-    const first = differential && cookiesDisabled() ? { ...body, ruleBased: true } : body;
+    const first = differential && sessionCookieUnavailable() ? { ...body, ruleBased: true } : body;
     let res = await send(first);
     if (res.status === 401 && differential && first.ruleBased !== true) res = await send({ ...body, ruleBased: true });
     return await toChatResult(res);

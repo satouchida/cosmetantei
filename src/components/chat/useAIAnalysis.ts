@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type RefObject } from 'react';
 import { ProductAnalysisResult } from '@/lib/types';
-import { apiFetch } from '@/lib/client/api-fetch';
+import { AI_NEEDS_COOKIES_MESSAGE, apiFetch, sessionCookieUnavailable } from '@/lib/client/api-fetch';
 import { isShopListingProduct, isUserLabelProduct } from '@/lib/product-source';
 import { TIMEOUT_MESSAGE } from '@/lib/client/chat-request';
 
@@ -29,7 +29,13 @@ type AIFetch = { result: ProductAnalysisResult | null; retry: boolean; error?: s
 /** rejected: サーバーが断った（回数・予算の上限など 4xx）。押して頼み直しても同じなので「もう一度調べる」を出さない */
 type AIOutcome = { result: ProductAnalysisResult | null; error?: string; rejected?: boolean };
 
-async function fetchAIAnalysis(a: ProductAnalysisResult): Promise<AIFetch> {
+/** Cookie を持てないブラウザへの答え（頼まない。「もう一度調べる」も出さない） */
+const NEEDS_COOKIES: AIFetch = { result: null, retry: false, error: AI_NEEDS_COOKIES_MESSAGE, rejected: true };
+
+/** 1回頼む（テストからも呼ぶ） */
+export async function fetchAIAnalysis(a: ProductAnalysisResult): Promise<AIFetch> {
+  // Cookie を持てないブラウザは、確認を出して失敗させずに、使えないことを先に伝える
+  if (sessionCookieUnavailable()) return NEEDS_COOKIES;
   try {
     const res = await apiFetch(
       '/api/analyze',
@@ -40,6 +46,7 @@ async function fetchAIAnalysis(a: ProductAnalysisResult): Promise<AIFetch> {
       },
       { timeoutMs: AI_REQUEST_TIMEOUT_MS }
     );
+    if (res.status === 401 && sessionCookieUnavailable()) return NEEDS_COOKIES;
     if (res.status >= 400 && res.status < 500) {
       const data = await res.json().catch(() => null);
       const error = typeof data?.error === 'string' && data.error ? data.error : undefined;

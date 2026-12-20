@@ -239,8 +239,8 @@ depend on the Next runtime.
 ## Security and abuse limits
 
 There is no login, so the app limits what one visitor can spend. Details are in
-[`docs/walkthroughs/2026-10-14-cost-tracking.md`](docs/walkthroughs/2026-10-14-cost-tracking.md)
-and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
+`docs/walkthroughs/2026-10-14-cost-tracking.md` (in the private docs repo, see [Docs](#docs))
+and `docs/plans/ai-call-limits.md`.
 
 - **Same-origin only** (`src/lib/server/api-route.ts`): API routes refuse cross-site calls
   (`Sec-Fetch-Site`, `Origin`) and POSTs that aren't `application/json`. Each route caps its body
@@ -305,8 +305,11 @@ pnpm run deploy
 
 ## Docs
 
-- [`docs/PROGRESS.md`](docs/PROGRESS.md): the status page: what's done and what's next.
+The project docs live in a separate private repo, `satouchida/cosmetantei-docs`, with the same
+`docs/` layout. Paths like `docs/walkthroughs/...` in code comments refer to that repo.
+
 - [`docs/notion-alignment.md`](docs/notion-alignment.md) and [`docs/notion-alignment.json`](docs/notion-alignment.json): canonical Notion project hub layout, `Composio` sharing checklist, and alignment manifest (validated offline in `pnpm test` and via `pnpm exec tsx scripts/check-notion-alignment.mts`).
+- `docs/PROGRESS.md`: the status page: what's done and what's next.
 - `docs/review/`: the original review findings.
-- `docs/plans/`: implementation plans.
+- `docs/plans/`: implementation plans (kept locally, not in either repo).
 - `docs/walkthroughs/`: notes on finished changes.

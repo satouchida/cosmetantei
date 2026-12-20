@@ -15,10 +15,10 @@ This document defines the canonical Notion hub, the sharing checklist for the `C
 Create a single parent hub page in `cosmetantei's Space` so all child pages and databases inherit integration read access automatically:
 
 - **Parent Hub:** `CosmeTantei Project Hub`
-  1. **Roadmap (`roadmap`)** — `CosmeTantei Roadmap`: prioritized milestones, shipped summaries, and upcoming work mapped to `docs/PROGRESS.md`, `README.md`, `src/app/`, and `src/components/`.
+  1. **Roadmap (`roadmap`)** — `CosmeTantei Roadmap`: prioritized milestones, shipped summaries, and upcoming work mapped to `README.md`, `src/app/`, and `src/components/`.
   2. **Feature Specs (`specs`)** — `CosmeTantei Feature Specs`: canonical design specs replacing local `docs/plans/*.md` notes, mapped to `src/lib/analyzer/`, `src/lib/services/`, `src/lib/data/`, `src/lib/server/`, and routine sharing.
   3. **Legal & Compliance Summaries (`legal-summary`)** — `CosmeTantei Legal & Compliance Summary`: non-privileged compliance checklist and wording commitments (not raw legal advice), mapped to `src/app/terms/`, `src/app/privacy/`, `src/lib/consent.ts`, `src/lib/site.ts`, and `src/lib/wording.ts`.
-  4. **Launch Checklists (`launch`)** — `CosmeTantei Launch Checklist`: release readiness and operational tasks replacing local `docs/launch-todo.md`, mapped to `wrangler.toml`, `public/_headers`, `src/app/robots.ts`, `src/app/sitemap.ts`, and `docs/walkthroughs/2026-10-19-prelaunch-audit.md`.
+  4. **Launch Checklists (`launch`)** — `CosmeTantei Launch Checklist`: release readiness and operational tasks replacing local `docs/launch-todo.md`, mapped to `wrangler.toml`, `public/_headers`, `src/app/robots.ts`, and `src/app/sitemap.ts`.
 
 ## One-Time Owner Setup in Notion
 
