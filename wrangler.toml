@@ -167,8 +167,9 @@ SEARCH_FILTER_MODE = "off"
 # 2026-11-13 の評価（scripts/eval-brand-decisions.mts）：Clef が決められなかったのは 336 語のうち 6、Gemini はそのうち 5 を正しく決めた
 BRAND_SECOND_OPINION = "gemini"
 # Web の製品を全員で共有するのは、信頼するサイト（src/lib/data/trusted-sites.ts）のものだけにする。
-# shadow: 今までどおり動き、出典のホスト名と判定だけを [trusted-sites] のログに出す / enforce: 共有を絞る / off
-TRUSTED_SITES_MODE = "shadow"
+# enforce（既定）: 共有を絞る。信頼しないサイトの製品は調べた本人にだけ返し、信頼するサイトのページとは別々に読む。
+# 出典のホスト名と判定は [trusted-sites] のログに出す。shadow（ログだけ）/ off は、ローカルでの確認・緊急の切り戻しのときだけ
+TRUSTED_SITES_MODE = "enforce"
 # アフィリエイト（docs/plans/shop-prices.md）。ID を取得したら設定する。未設定ならリンクは商品ページそのもの
 RAKUTEN_AFFILIATE_ID = "3ce8fce4.34db538d.3ce8fce5.5c648f7b"
 # Yahoo!ショッピング：バリューコマースの MyLink（{url} に商品ページの URL が入る）

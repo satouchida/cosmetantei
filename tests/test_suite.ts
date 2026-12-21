@@ -25,6 +25,10 @@ function clearGatewayEnv(): void {
 
 globalThis.fetch = (async () => new Response('offline in tests', { status: 503 })) as typeof fetch;
 
+// 信頼するサイトの絞り込み（既定・本番は enforce）は、テスト 104・321 などで確かめる。ほかのテストの製品は作り物の
+// ホスト（example.com など）なので、絞らない off をはっきり設定しておく（未設定だと enforce になる）
+process.env.TRUSTED_SITES_MODE = 'off';
+
 // 有料の呼び出しの上限（メモリ版）は、テストごとに数え直す（テスト 78・79 で上限そのものを確かめる）
 beforeEach(async () => {
   const { resetSpendCap } = await import('../src/lib/server/spend-cap');
@@ -6247,8 +6251,19 @@ test('104. Trusted sites: hosts match by domain over https; in enforce, other si
   };
   setGatewayEnv();
   try {
-    // off（既定）：今までどおり、どのサイトの製品も共有する
-    delete process.env.TRUSTED_SITES_MODE;
+    // 未設定・空・知らない値は enforce（書き忘れても共有を絞る）。off・shadow ははっきり設定したときだけ
+    for (const value of [undefined, '', '  ', 'enfroce', 'true', 'on']) {
+      if (value === undefined) delete process.env.TRUSTED_SITES_MODE;
+      else process.env.TRUSTED_SITES_MODE = value;
+      assert.strictEqual(trust.trustedSitesMode(), 'enforce', String(value));
+    }
+    for (const [value, mode] of [['off', 'off'], [' OFF ', 'off'], ['shadow', 'shadow'], ['Enforce', 'enforce']] as const) {
+      process.env.TRUSTED_SITES_MODE = value;
+      assert.strictEqual(trust.trustedSitesMode(), mode, value);
+    }
+
+    // off（はっきり設定したとき）：どのサイトの製品も共有する
+    process.env.TRUSTED_SITES_MODE = 'off';
     const anySite = { id: 'web_any', name: 'x', brand: 'y', country: 'JP' as const, category: 'other' as const, ingredients: ['水'], ingredientSource: 'web_page' as const, sourceUrl: blog };
     assert.ok(isShareable(anySite));
     // サーバーが「共有しない」と決めた印は、どのモードでも守る（バーコードを特定したページが信頼しないサイトだったとき等）
@@ -19015,4 +19030,412 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetConsentForTests();
     resetSessionCookieStateForTests();
   }
+});
+
+test('321. Trusted sites fail closed: production sets TRUSTED_SITES_MODE = "enforce", and with the variable unset a page from a site outside the list stays with the requester (sharedSource: false). It is never written to the shared research cache (webfacts:v2) or the verified-product index (verified-products:v2), and it is read in its own Gemini batch, apart from an official page (owner 2026-12-21)', async () => {
+  const fs = await import('node:fs');
+  // 本番の設定（[vars]）は enforce。shadow・off に戻すときは、ここを直す（緊急の切り戻し）
+  const vars = fs.readFileSync('wrangler.toml', 'utf8');
+  assert.deepStrictEqual(vars.match(/^TRUSTED_SITES_MODE\s*=.*$/gm), ['TRUSTED_SITES_MODE = "enforce"']);
+
+  const { researchProducts } = await import('../src/lib/services/web-research');
+  const { readPagesWithSources } = await import('../src/lib/services/page-reader');
+  const { trustedSitesMode } = await import('../src/lib/data/trusted-sites');
+  const official = 'https://www.kao.co.jp/curel/products/t321-lotion/';
+  const untrusted = 'https://untrusted-example.invalid/cosmetic-marker';
+  const item = (sourceUrl: string, name: string) => ({
+    sourceUrl, brand: 'キュレル', name, category: 'toner', ingredients: ['水', 'グリセリン', 'BG'], ingredientsFoundOnPage: true,
+  });
+  const kv = new Map<string, string>();
+  const APP_CACHE = {
+    async get(key: string) { return kv.has(key) ? JSON.parse(kv.get(key)!) : null; },
+    async put(key: string, value: string) { kv.set(key, value); },
+    async delete(key: string) { kv.delete(key); },
+  };
+  const saved = process.env.TRUSTED_SITES_MODE;
+  const originalFetch = globalThis.fetch;
+  setGatewayEnv();
+  try {
+    delete process.env.TRUSTED_SITES_MODE;
+    assert.strictEqual(trustedSitesMode(), 'enforce');
+
+    // 信頼しないサイトだけの結果：本人には返すが、共有の KV に入れない
+    const onlyUntrusted = fakeWebSearchAI(() => [{ url: untrusted }]);
+    globalThis.fetch = fakeGeminiPageReader([item(untrusted, 'テスト321 化粧水 marker')], [untrusted]).fetchFn;
+    const first = await withCloudflareEnv({ AI: onlyUntrusted.AI, APP_CACHE }, () => researchProducts('キュレル テスト321化粧水 marker', 4));
+    assert.deepStrictEqual(first.map((p) => [p.sourceUrl, p.sharedSource]), [[untrusted, false]]);
+
+    // 信頼するサイトと混ざった結果：信頼するサイトの製品だけが共有される
+    const mixed = fakeWebSearchAI(() => [{ url: official }, { url: untrusted }]);
+    globalThis.fetch = fakeGeminiPageReader([item(official, 'テスト321 化粧水 本物'), item(untrusted, 'テスト321 化粧水 偽物')], [official, untrusted]).fetchFn;
+    const second = await withCloudflareEnv({ AI: mixed.AI, APP_CACHE }, () => researchProducts('キュレル テスト321化粧水 mixed', 4));
+    assert.deepStrictEqual(second.map((p) => [p.sourceUrl, p.sharedSource]), [[official, undefined], [untrusted, false]]);
+
+    const shared = [...kv.entries()].filter(([k]) => k.startsWith('webfacts:v2:') && !/:(running|untrusted|fail)$/.test(k));
+    assert.ok(shared.length > 0, 'The trusted result is cached');
+    assert.ok(shared.every(([, v]) => !v.includes(untrusted)), 'webfacts:v2 has no untrusted page');
+    // 確認済み製品の一覧は、応答の後に書く（runAfterResponse）。信頼するページの製品が入るのを待ってから確かめる（空振りにしない）
+    for (let i = 0; i < 100 && !(kv.get(VERIFIED_INDEX_KEY) ?? '').includes(official); i++) await new Promise((r) => setTimeout(r, 10));
+    const index = kv.get(VERIFIED_INDEX_KEY) ?? '';
+    assert.ok(index.includes(official), 'The trusted page is in verified-products:v2');
+    assert.ok(!index.includes(untrusted), 'verified-products:v2 has no untrusted page');
+    assert.ok(!COSMETICS_DATABASE.some((p) => p.sourceUrl === untrusted), 'Not in the shared memory either');
+
+    // Gemini では別々に読む（信頼しないページが、信頼するページの URL を出典にした製品を答えさせないように）
+    const reader = fakeGeminiPageReader([], [official, untrusted]);
+    globalThis.fetch = reader.fetchFn;
+    await readPagesWithSources([official, untrusted], (urls) => urls.join('\n'), 1024, { skipCache: true });
+    const prompts = reader.prompts.map((p) => String(p.body.contents[0].parts[0].text));
+    assert.strictEqual(prompts.length, 2);
+    assert.ok(prompts.every((p) => !(p.includes(official) && p.includes(untrusted))));
+
+    // 毎日の一覧づくり（seedProduct）：信頼しないサイトでしか見つからない製品は「取れた」にせず、14日は有料で調べ直さない
+    // （code-improver review：enforce では一覧に入らないのに web_research と数え、毎日費用をかけていた）
+    const { seedProduct } = await import('../src/lib/services/seeding');
+    const { withUsageRoute } = await import('../src/lib/server/usage');
+    const { searchKey } = await import('../src/lib/search/product-match');
+    const ttls = new Map<string, number>();
+    const SEED_CACHE = { ...APP_CACHE, async put(key: string, value: string, opts?: { expirationTtl?: number }) {
+      kv.set(key, value);
+      if (opts?.expirationTtl) ttls.set(key, opts.expirationTtl);
+    } };
+    const seedSearch = fakeWebSearchAI(() => [{ url: untrusted }]);
+    globalThis.fetch = fakeGeminiPageReader([item(untrusted, 'シード321 ローション')], [untrusted]).fetchFn;
+    const outcome = await withCloudflareEnv({ AI: seedSearch.AI, APP_CACHE: SEED_CACHE }, () =>
+      withUsageRoute('seed', () => seedProduct('キュレル シード321 ローション', Date.UTC(2026, 11, 21, 18)))());
+    assert.deepStrictEqual(outcome, { result: 'not_found', paid: true });
+    assert.strictEqual(ttls.get(`seed:miss:${searchKey('キュレル シード321 ローション')}`), 14 * 24 * 60 * 60);
+    assert.ok(!COSMETICS_DATABASE.some((p) => p.sourceUrl === untrusted));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    if (saved === undefined) delete process.env.TRUSTED_SITES_MODE;
+    else process.env.TRUSTED_SITES_MODE = saved;
+  }
+});
+
+test('322. Official sites and trusted retailers come from site-groups.ts (docs/plans/site-trust-from-scratch.md, owner 2026-12-21). Plan A: an official page is trusted only for its own group\'s listed brands, and a domain the registry marks failed is not trusted. C2C flea markets and auctions (メルカリ, ラクマ, PayPayフリマ, Yahoo!オークション, ジモティー) and メルカリShops are never trusted, never read and never compared. Qoo10 (a BtoC mall) is an ordinary unlisted site: read, kept with the requester, and compared. Plan B: [source-agreement] logs only host, agreed yes/no and basis. The offline registry tools parse JPRS WHOIS and gBizINFO answers and only fail a domain on clear contradictions', async () => {
+  const { SITE_GROUPS, SITE_RETAILERS } = await import('../src/lib/data/site-groups');
+  const { BRANDS_JP } = await import('../src/lib/data/brands-jp');
+  const { withoutFailed, brandGroupOf } = await import('../src/lib/data/site-registry');
+  const trusted = await import('../src/lib/data/trusted-sites');
+  const { pickPagesToRead } = await import('../src/lib/services/page-search');
+  const { ingredientListsAgree, isJapaneseIngredientList } = await import('../src/lib/search/ingredient-agreement');
+  const { logSourceAgreement } = await import('../src/lib/services/source-agreement');
+  const records = await import('../scripts/site-trust/records');
+  const { assessDomain } = await import('../scripts/site-trust/assess');
+  const { readAgreementLines, rateByHost } = await import('../scripts/site-trust/agreement');
+  const fs = await import('node:fs');
+  const registryJson = JSON.parse(fs.readFileSync('src/lib/data/site-registry.json', 'utf8')) as { domains: Record<string, { status: string; group: string }> };
+
+  // --- the lists ---
+  const brandNames = new Set(BRANDS_JP.map((b) => b.name));
+  const seenDomain = new Map<string, string>();
+  const seenBrand = new Map<string, string>();
+  for (const g of SITE_GROUPS) {
+    assert.match(g.id, /^[a-z0-9-]+$/);
+    for (const d of g.domains) {
+      assert.ok(!seenDomain.has(d), `${d} is in ${seenDomain.get(d)} and ${g.id}`);
+      seenDomain.set(d, g.id);
+      assert.strictEqual(trusted.isNeverTrustedHost(d), false, d);
+    }
+    for (const b of g.brands) {
+      assert.ok(brandNames.has(b), `${g.id}: ${b} is not a brands-jp.ts name`);
+      assert.ok(!seenBrand.has(b), `${b} is in ${seenBrand.get(b)} and ${g.id}`);
+      seenBrand.set(b, g.id);
+    }
+    for (const d of Object.keys(g.linkedFrom ?? {})) assert.ok(g.domains.includes(d), `${g.id}: linkedFrom ${d}`);
+  }
+  for (const r of SITE_RETAILERS) {
+    assert.ok(!seenDomain.has(r.domain) && !trusted.isNeverTrustedHost(r.domain), r.domain);
+    assert.strictEqual(typeof r.productPath, 'function');
+  }
+  const listed = [...seenDomain.keys(), ...SITE_RETAILERS.map((r) => r.domain)];
+  for (const [d, e] of Object.entries(registryJson.domains)) {
+    assert.ok(listed.includes(d), `registry has ${d}, which is not listed`);
+    assert.ok(['verified', 'unproven', 'failed'].includes(e.status), d);
+  }
+  // 一覧の中身は前と同じ（64 のドメイン。LIPS・@cosme は製品ページだけ）
+  // 記録で failed のドメインは信頼しない（それ以外の数は前と同じ）
+  const failedDomains = Object.entries(registryJson.domains).filter(([, e]) => e.status === 'failed').map(([d]) => d);
+  assert.strictEqual(trusted.TRUSTED_DOMAINS.length, 64 - failedDomains.length);
+  for (const d of failedDomains) {
+    assert.ok(!trusted.TRUSTED_DOMAINS.includes(d), d);
+    assert.strictEqual(trusted.isTrustedSource(`https://www.${d}/`), false, d);
+  }
+  assert.deepStrictEqual(Object.keys(trusted.TRUSTED_PATHS).sort(), ['cosme.com', 'lipscosme.com']);
+  assert.strictEqual(trusted.isTrustedSource('https://lipscosme.com/posts/1'), false);
+  assert.strictEqual(trusted.isTrustedSource('https://lipscosme.com/products/123'), true);
+
+  // --- Plan A: a failed domain is dropped; brand scope ---
+  const fake = { version: 1 as const, generatedAt: null, domains: { 'kao.co.jp': { group: 'kao', status: 'failed' as const, checked: '2026-12-21' }, 'kose.co.jp': { group: 'kose', status: 'unproven' as const, checked: '2026-12-21' } } };
+  assert.deepStrictEqual(withoutFailed(['kao.co.jp', 'kose.co.jp', 'pola.co.jp'], fake), ['kose.co.jp', 'pola.co.jp']);
+  assert.strictEqual(brandGroupOf('キュレル'), 'kao');
+  assert.strictEqual(brandGroupOf('花王 / キュレル'), 'kao');
+  assert.strictEqual(brandGroupOf('Curel'), 'kao');
+  assert.strictEqual(brandGroupOf('ELIXIR'), 'shiseido');
+  assert.strictEqual(brandGroupOf('知らないブランド'), undefined);
+  const web = (sourceUrl: string, brand: string) => ({ id: 'web_t322', sourceUrl, brand, ingredientSource: 'web_page' as const });
+  assert.strictEqual(trusted.isTrustedProductSource(web('https://www.kao.co.jp/curel/a/', 'キュレル')), true);
+  assert.strictEqual(trusted.isTrustedProductSource(web('https://www.kao.co.jp/a/', 'エリクシール')), false);
+  assert.strictEqual(trusted.isTrustedProductSource(web('https://www.kao.co.jp/a/', '新しいブランド')), true);
+  // お店は会社に縛らない
+  assert.strictEqual(trusted.isTrustedProductSource(web('https://www.cosme.com/products/detail.php?product_id=1', 'エリクシール')), true);
+  const saved = process.env.TRUSTED_SITES_MODE;
+  try {
+    process.env.TRUSTED_SITES_MODE = 'enforce';
+    assert.strictEqual(trusted.mayShareWebProduct(web('https://www.kao.co.jp/a/', 'エリクシール')), false);
+    assert.strictEqual(trusted.mayShareWebProduct(web('https://www.shiseido.co.jp/elixir/a/', 'エリクシール')), true);
+
+    // --- never trusted: C2C and malls ---
+    const never = [
+      'https://jp.mercari.com/item/m1', 'https://item.fril.jp/abc', 'https://paypayfleamarket.yahoo.co.jp/item/z1',
+      'https://auctions.yahoo.co.jp/jp/auction/x1', 'https://jmty.jp/tokyo/sale/1', 'https://mercari-shops.com/products/1',
+      'https://fril.jp/item/1',
+    ];
+    for (const u of never) {
+      assert.strictEqual(trusted.isNeverTrustedSource(u), true, u);
+      assert.strictEqual(trusted.mayShareWebProduct(web(u, 'キュレル')), false, u);
+    }
+    assert.deepStrictEqual(pickPagesToRead([...never, 'https://www.kao.co.jp/curel/a/'].map((url) => ({ url, title: '', description: '' }))), ['https://www.kao.co.jp/curel/a/']);
+    // Qoo10（BtoC のモール。オーナーの判断 2026-12-21）：読むが、一覧に無いので共有しない
+    const qoo10 = 'https://www.qoo10.jp/g/123456789';
+    assert.strictEqual(trusted.isNeverTrustedSource(qoo10), false);
+    assert.strictEqual(trusted.isTrustedSource(qoo10), false);
+    assert.strictEqual(trusted.mayShareWebProduct(web(qoo10, 'キュレル')), false);
+    assert.deepStrictEqual(pickPagesToRead([{ url: qoo10, title: '', description: '' }]), [qoo10]);
+
+    // --- Plan B: ingredient agreement ---
+    assert.strictEqual(ingredientListsAgree(['水', 'ＢＧ', 'グリセリン', 'セラミドＮＰ'], ['水', '1,3-ブチレングリコール', 'グリセリン', 'セラミド NP']), true);
+    assert.strictEqual(ingredientListsAgree(['水', 'BG', 'グリセリン', 'セラミドNP'], ['水', 'BG', 'グリセリン']), false);
+    assert.strictEqual(ingredientListsAgree(['水', 'BG', 'グリセリン'], ['水', 'BG', 'グリセリン', 'エタノール']), false);
+    assert.strictEqual(ingredientListsAgree(['水', 'BG'], ['水', 'BG']), false);
+    assert.strictEqual(ingredientListsAgree(['グリセリン', '水', 'BG'], ['水', 'BG', 'グリセリン']), true);
+    assert.strictEqual(isJapaneseIngredientList(['Water', 'Glycerin', 'Butylene Glycol']), false);
+    assert.strictEqual(isJapaneseIngredientList(['水', 'グリセリン', 'BG']), true);
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => { lines.push(a.join(' ')); };
+    const product = (id: string, sourceUrl: string, ingredients: string[], barcode?: string) =>
+      ({ id, sourceUrl, brand: 'キュレル', name: '潤浸保湿 化粧水 T322', category: 'toner', country: 'JP', ingredients, ingredientSource: 'web_page', barcode }) as unknown as Parameters<typeof logSourceAgreement>[0][number];
+    const list = ['水', 'グリセリン', 'BG', 'セラミドNP'];
+    try {
+      logSourceAgreement([
+        product('web_a', 'https://www.kao.co.jp/curel/t322/', list),
+        product('web_b', 'https://shop-a.example.jp/item/1', ['水', 'グリセリン', 'ＢＧ', 'セラミド NP']),
+        product('web_c', 'https://shop-b.example.jp/item/1', ['水', 'グリセリン', 'BG']),
+        product('web_d', 'https://jp.mercari.com/item/m1', list),
+        product('web_e', 'https://shop-c.example.jp/item/1', ['Water', 'Glycerin', 'Butylene Glycol', 'Ceramide NP']),
+        product('web_f', 'https://www.qoo10.jp/g/123456789', list),
+      ]);
+      // お店どうし（同じ JAN、SITE_RETAILERS の別のお店。信頼するページは無い）
+      const retailers = [
+        { domain: 'shop-x.example.jp', label: 'X', productPath: () => true, vetted: false },
+        { domain: 'shop-y.example.jp', label: 'Y', productPath: () => true, vetted: false },
+      ];
+      logSourceAgreement([
+        product('web_x', 'https://www.shop-x.example.jp/p/1', list, '4901301000001'),
+        product('web_y', 'https://shop-y.example.jp/p/9', list, '4901301000001'),
+        product('web_z', 'https://shop-z.example.jp/p/9', list, '4901301000001'),
+      ], retailers);
+      process.env.TRUSTED_SITES_MODE = 'off';
+      logSourceAgreement([product('web_a', 'https://www.kao.co.jp/curel/t322/', list), product('web_b', 'https://shop-a.example.jp/item/1', list)]);
+    } finally {
+      console.log = log;
+    }
+    const agreement = lines.filter((l) => l.startsWith('[source-agreement]')).map((l) => JSON.parse(l.slice('[source-agreement] '.length)));
+    assert.deepStrictEqual(agreement, [
+      { agreement: true, host: 'shop-a.example.jp', basis: 'trusted' },
+      { agreement: false, host: 'shop-b.example.jp', basis: 'trusted' },
+      { agreement: true, host: 'www.qoo10.jp', basis: 'trusted' },
+      { agreement: true, host: 'www.shop-x.example.jp', basis: 'retailer' },
+      { agreement: true, host: 'shop-y.example.jp', basis: 'retailer' },
+    ]);
+  } finally {
+    if (saved === undefined) delete process.env.TRUSTED_SITES_MODE;
+    else process.env.TRUSTED_SITES_MODE = saved;
+  }
+  // 同じ製品を1つにする前に数える
+  const research = fs.readFileSync('src/lib/services/web-research.ts', 'utf8');
+  assert.match(research, /logSourceAgreement\(real\);[\s\S]{0,200}uniqueProducts\(real\)/);
+
+  // --- offline registry tools ---
+  const coJp = [
+    'Domain Information: [ドメイン情報]',
+    'a. [ドメイン名]                 KAO.CO.JP',
+    'e. [そしきめい]                 かおうかぶしきがいしゃ',
+    'f. [組織名]                     花王株式会社',
+    'g. [Organization]               Kao Corporation',
+    '[状態]                          Connected (2027/03/31)',
+    '[登録年月日]                    1990/08/01',
+  ].join('\n');
+  assert.deepStrictEqual(records.parseJprsWhois(coJp), { domain: 'KAO.CO.JP', organization: '花王株式会社', state: 'Connected (2027/03/31)', registered: '1990/08/01' });
+  const general = '[Domain Name]                   NATURIE-NET.JP\n[登録者名]                      イミュ株式会社\n[Registrant]                    imju Co.,Ltd.\n';
+  assert.strictEqual(records.whoisHolder(records.parseJprsWhois(general)), 'イミュ株式会社');
+  assert.deepStrictEqual(records.parseJprsWhois('No match!!\n'), {});
+  // 答えは UTF-8（以前は ISO-2022-JP）
+  assert.strictEqual(records.parseJprsWhois(records.decodeWhois(new TextEncoder().encode(coJp))).organization, '花王株式会社');
+  assert.strictEqual(records.decodeWhois(Uint8Array.from([0x1b, 0x24, 0x42, 0x32, 0x26, 0x1b, 0x28, 0x42])), '王');
+  assert.deepStrictEqual(
+    records.parseHojinInfos({ 'hojin-infos': [
+      { corporate_number: '1234567890123', name: '花王株式会社', company_url: 'https://www.kao.com/jp/', close_date: 'Null' },
+      { corporate_number: '12', name: '短い' },
+      { name: '番号なし' },
+    ] }),
+    [{ corporateNumber: '1234567890123', name: '花王株式会社', kana: undefined, nameEn: undefined, location: undefined, companyUrl: 'https://www.kao.com/jp/', closeDate: undefined }]
+  );
+  assert.deepStrictEqual(records.parseHojinInfos(null), []);
+  assert.strictEqual(records.sameCompanyName('花王株式会社', '花王（株）'), true);
+  assert.strictEqual(records.sameCompanyName('株式会社 資生堂', '資生堂株式会社'), true);
+  assert.strictEqual(records.sameCompanyName('花王株式会社', 'ニベア花王株式会社'), false);
+  assert.strictEqual(records.sameCompanyName('株式会社', '株式会社'), false);
+  assert.deepStrictEqual(
+    [...records.linkedHosts('<a href="https://www.kao.com/jp/">a</a><a href=\'/x\'>b</a><a href=http://insecure.example>c</a><a href="mailto:x@y">d</a>', 'https://www.kao.co.jp/')].sort(),
+    ['www.kao.co.jp', 'www.kao.com']
+  );
+  const listedForLooks = ['kao.co.jp', 'kao.com', 'lipscosme.com'];
+  for (const [host, expected] of [
+    ['kao.co.jp.evil.example', 'kao.co.jp'], ['kao-co.jp', 'kao.co.jp'], ['kaoo.co.jp', 'kao.co.jp'], ['kao.jp', 'kao.co.jp'],
+    ['lips-cosme.com', 'lipscosme.com'], ['www.kao.co.jp', undefined], ['curel.kao.com', undefined], ['shiseido.co.jp', undefined],
+  ] as const) assert.strictEqual(records.lookAlikeOf(host, listedForLooks), expected, host);
+  const robots = 'User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /private/\nAllow: /private/brands/\n';
+  assert.strictEqual(records.robotsAllows(robots, '/'), true);
+  assert.strictEqual(records.robotsAllows(robots, '/private/x'), false);
+  assert.strictEqual(records.robotsAllows(robots, '/private/brands/'), true);
+  assert.strictEqual(records.robotsAllows('User-agent: *\nDisallow: /\n', '/'), false);
+  assert.strictEqual(records.robotsAllows(null, '/'), true);
+
+  // gBizINFO の作り物：検索は法人名の部分一致で、答えに company_url・close_date が無い（API v2 の仕様）。法人番号で読むとある
+  type FakeCorp = { corporate_number: string; name: string; company_url?: string; close_date?: string };
+  const searched: string[] = [];
+  const deps = (o: { whois?: Record<string, string>; corps?: FakeCorp[]; pages?: Record<string, { finalUrl: string; html: string }> }) => ({
+    whois: async (d: string) => o.whois?.[d] ?? 'No match!!',
+    corporations: o.corps
+      ? {
+          search: async (n: string) => {
+            searched.push(n);
+            return records.parseHojinInfos({ 'hojin-infos': o.corps!.filter((c) => c.name.includes(n)).map(({ corporate_number, name }) => ({ corporate_number, name })) });
+          },
+          get: async (cn: string) => records.parseHojinInfos({ 'hojin-infos': o.corps!.filter((c) => c.corporate_number === cn) })[0],
+        }
+      : null,
+    open: async (u: string) => o.pages?.[u] ?? null,
+    today: '2026-12-21',
+  });
+  const kaoPage = { 'https://kao.co.jp/': { finalUrl: 'https://www.kao.co.jp/', html: '' } };
+  const allListed = ['kao.co.jp', 'kao.com', 'kao-kirei.com'];
+  assert.deepStrictEqual(
+    await assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ whois: { 'kao.co.jp': coJp }, corps: [{ corporate_number: '1234567890123', name: '花王株式会社', company_url: 'www.kao.co.jp' }, { corporate_number: '5555555555555', name: '花王グループカスタマーマーケティング株式会社' }], pages: kaoPage })),
+    { group: 'kao', checked: '2026-12-21', status: 'verified', proof: 'jprs+gbizinfo-url', organization: '花王株式会社', corporateNumber: '1234567890123' }
+  );
+  // 検索は法人の種類と空白を除いた名前で（WHOIS の「花王 株式会社」と登記の「花王株式会社」の空白の違いで外さない）
+  assert.strictEqual(searched.at(-1), '花王');
+  assert.strictEqual(records.corporationSearchName('株式会社 資生堂'), '資生堂');
+  assert.strictEqual(records.corporationSearchName('（株）Ｂ＆Ｃラボラトリーズ'), 'Ｂ＆Ｃラボラトリーズ');
+  // 登記が閉じた法人は使わない（閉鎖の日は法人番号で読んだときだけわかる）
+  const closed = await assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ whois: { 'kao.co.jp': coJp }, corps: [{ corporate_number: '1234567890123', name: '花王株式会社', company_url: 'www.kao.co.jp', close_date: '2020-04-01' }], pages: kaoPage }));
+  assert.deepStrictEqual([closed.status, closed.proof, closed.corporateNumber], ['verified', 'jprs', undefined]);
+  const kaoTarget = { domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed };
+  // 合併・解散した前の会社が同じ名前で残っていても、今ある1つを選ぶ
+  const predecessor = await assessDomain(kaoTarget, deps({ whois: { 'kao.co.jp': coJp }, corps: [{ corporate_number: '9999999999999', name: '花王株式会社', close_date: '2001-04-01' }, { corporate_number: '1234567890123', name: '花王株式会社', company_url: 'https://www.kao.co.jp/' }], pages: kaoPage }));
+  assert.deepStrictEqual([predecessor.proof, predecessor.corporateNumber], ['jprs+gbizinfo-url', '1234567890123']);
+  // 法人の種類が違えば別の会社（花王有限会社は花王株式会社ではない）
+  assert.strictEqual(records.sameCorporation('花王有限会社', '花王株式会社'), false);
+  assert.strictEqual(records.sameCorporation('花王（株）', '花王株式会社'), true);
+  assert.strictEqual(records.sameCorporation('花王株式会社', 'KAO'), false);
+  const otherForm = await assessDomain(kaoTarget, deps({ whois: { 'kao.co.jp': coJp }, corps: [{ corporate_number: '7777777777777', name: '花王有限会社', company_url: 'https://www.kao.co.jp/' }], pages: kaoPage }));
+  assert.deepStrictEqual([otherForm.proof, otherForm.corporateNumber], ['jprs', undefined]);
+  // 法人番号で読めなかった（404）：法人番号は決めない
+  const missing = await assessDomain(kaoTarget, { ...deps({ whois: { 'kao.co.jp': coJp }, pages: kaoPage }), corporations: { search: async () => records.parseHojinInfos({ 'hojin-infos': [{ corporate_number: '1234567890123', name: '花王株式会社' }] }), get: async () => undefined } });
+  assert.deepStrictEqual([missing.status, missing.proof, missing.corporateNumber], ['verified', 'jprs', undefined]);
+  // gBizINFO のエラー（429 など）は assessDomain が失敗する（呼び出し側が前の結果を残す。failed にしない）
+  await assert.rejects(
+    assessDomain(kaoTarget, { ...deps({ whois: { 'kao.co.jp': coJp }, pages: kaoPage }), corporations: { search: async () => { throw new Error('gBizINFO 429'); }, get: async () => undefined } }),
+    /429/
+  );
+  // トークンが無い：前の法人番号を残す
+  const noToken = await assessDomain({ ...kaoTarget, previous: { group: 'kao', status: 'verified', organization: '花王株式会社', corporateNumber: '1111111111111', checked: '2026-11-21' } }, deps({ whois: { 'kao.co.jp': coJp }, pages: kaoPage }));
+  assert.deepStrictEqual([noToken.status, noToken.proof, noToken.corporateNumber], ['verified', 'jprs', '1111111111111']);
+  // 法人の種類だけの名前は探さない
+  assert.strictEqual(records.corporationSearchName('株式会社'), '');
+  // 同じ名前の会社が2つ：法人番号は決めない
+  const twins = await assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ whois: { 'kao.co.jp': coJp }, corps: [{ corporate_number: '1234567890123', name: '花王株式会社' }, { corporate_number: '9234567890123', name: '花王株式会社' }], pages: kaoPage }));
+  assert.strictEqual(twins.status, 'verified');
+  assert.strictEqual(twins.corporateNumber, undefined);
+  // 組織名が前の確認と変わった
+  const changed = await assessDomain(
+    { domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed, previous: { group: 'kao', status: 'verified', organization: '別の会社株式会社', checked: '2026-11-21' } },
+    deps({ whois: { 'kao.co.jp': coJp }, pages: kaoPage })
+  );
+  assert.strictEqual(changed.status, 'failed');
+  assert.match(changed.reason!, /組織名が変わった/);
+  // 基準（前に確かめた組織名）は残す。次の確認でも failed のまま（オーナーが JSON を直すまで）
+  assert.strictEqual(changed.organization, '別の会社株式会社');
+  const stillFailed = await assessDomain(
+    { domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed, previous: changed },
+    deps({ whois: { 'kao.co.jp': coJp }, pages: kaoPage })
+  );
+  assert.deepStrictEqual([stillFailed.status, stillFailed.organization, stillFailed.reason], ['failed', '別の会社株式会社', changed.reason]);
+  // 法人番号が変わった
+  const renumbered = await assessDomain(
+    { domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed, previous: { group: 'kao', status: 'verified', organization: '花王株式会社', corporateNumber: '1111111111111', checked: '2026-11-21' } },
+    deps({ whois: { 'kao.co.jp': coJp }, corps: [{ corporate_number: '1234567890123', name: '花王株式会社' }], pages: kaoPage })
+  );
+  assert.strictEqual(renumbered.status, 'failed');
+  assert.strictEqual(renumbered.corporateNumber, '1111111111111');
+  // 登録が無い（「No match」と答えた）・ほかのグループのドメインへ転送される
+  assert.strictEqual((await assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ pages: kaoPage }))).status, 'failed');
+  // 空・制限の答えは「登録が無い」ではない：調べられなかった（throw して、前の結果を残す）
+  for (const answer of ['', 'Too many connections. Please try again later.\n']) {
+    await assert.rejects(
+      assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ whois: { 'kao.co.jp': answer }, pages: kaoPage })),
+      /読めない/
+    );
+  }
+  const toOtherGroup = await assessDomain(
+    { domain: 'kao.co.jp', group: 'kao', listed: [...allListed, 'shiseido.co.jp'], groupDomains: allListed },
+    deps({ whois: { 'kao.co.jp': coJp }, pages: { 'https://kao.co.jp/': { finalUrl: 'https://www.shiseido.co.jp/', html: '' } } })
+  );
+  assert.strictEqual(toOtherGroup.status, 'failed');
+  // 基準の無い failed（転送で失敗した）も、記録と転送が元に戻っただけでは verified に戻らない
+  const afterRedirect = await assessDomain(
+    { domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed, previous: toOtherGroup },
+    deps({ whois: { 'kao.co.jp': coJp }, pages: kaoPage })
+  );
+  assert.deepStrictEqual([afterRedirect.status, afterRedirect.reason, afterRedirect.checked], ['failed', toOtherGroup.reason, '2026-12-21']);
+  const redirected = await assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ whois: { 'kao.co.jp': coJp }, pages: { 'https://kao.co.jp/': { finalUrl: 'https://parked.example/', html: '' } } }));
+  assert.strictEqual(redirected.status, 'failed');
+  // 開けなかった：一時的かもしれないので、記録が合えば verified のまま
+  const offline = await assessDomain({ domain: 'kao.co.jp', group: 'kao', listed: allListed, groupDomains: allListed }, deps({ whois: { 'kao.co.jp': coJp } }));
+  assert.strictEqual(offline.status, 'verified');
+  // .jp でない：会社の .jp のページのリンクで確かめる。無ければ unproven（信頼は外さない）
+  const linked = await assessDomain(
+    { domain: 'kao-kirei.com', group: 'kao', listed: allListed, groupDomains: allListed, linkedFrom: 'https://www.kao.co.jp/' },
+    deps({ whois: { 'kao.co.jp': coJp }, pages: { 'https://kao-kirei.com/': { finalUrl: 'https://www.kao-kirei.com/', html: '' }, 'https://www.kao.co.jp/': { finalUrl: 'https://www.kao.co.jp/', html: '<a href="https://www.kao-kirei.com/ja/">My Kao Mall</a>' } } })
+  );
+  assert.deepStrictEqual([linked.status, linked.proof, linked.organization], ['verified', 'link:https://www.kao.co.jp/', '花王株式会社']);
+  const unlinked = await assessDomain({ domain: 'kao.com', group: 'kao', listed: allListed, groupDomains: allListed, linkedFrom: 'https://www.kao.co.jp/' }, deps({ whois: { 'kao.co.jp': coJp }, pages: { 'https://www.kao.co.jp/': { finalUrl: 'https://www.kao.co.jp/', html: '' } } }));
+  assert.strictEqual(unlinked.status, 'unproven');
+
+  // --- retailer rates from exported logs ---
+  const exported = JSON.stringify([
+    { timestamp: 1, logs: [{ message: ['[source-agreement] {"agreement":true,"host":"www.cosme.com","basis":"trusted"}'] }] },
+    { timestamp: 1, logs: [{ message: ['[source-agreement] {"agreement":true,"host":"www.cosme.com","basis":"trusted"}'] }] },
+    { timestamp: 2, logs: [{ message: ['[source-agreement] {"agreement":false,"host":"shop.example.jp","basis":"trusted"}'] }] },
+    { timestamp: 3, logs: [{ message: ['[source-agreement] {"agreement":true,"host":"lips-cosme.com","basis":"trusted"}'] }] },
+    { timestamp: 4, logs: [{ message: ['[trusted-sites] {"trusted":false,"host":"x","task":"research"}'] }] },
+  ]);
+  const parsed = readAgreementLines(exported);
+  assert.strictEqual(parsed.length, 3);
+  assert.deepStrictEqual(readAgreementLines('[source-agreement] {"agreement":true,"host":"a.example","basis":"retailer"}\nnoise'), [{ agreement: true, host: 'a.example', basis: 'retailer' }]);
+  const rates = rateByHost(
+    [...Array.from({ length: 49 }, () => ({ agreement: true, host: 'www.cosme.com', basis: 'trusted' as const })), { agreement: false, host: 'cosme.com', basis: 'trusted' as const }, ...parsed],
+    ['cosme.com', 'lipscosme.com'],
+    ['kao.co.jp']
+  );
+  const cosme = rates.find((r) => r.site === 'cosme.com')!;
+  assert.deepStrictEqual([cosme.total, cosme.agreed, cosme.listed, cosme.meetsBar], [51, 50, true, true]);
+  assert.strictEqual(rates.find((r) => r.site === 'lips-cosme.com')!.lookAlikeOf, 'lipscosme.com');
+  assert.strictEqual(rates.find((r) => r.site === 'shop.example.jp')!.meetsBar, false);
 });

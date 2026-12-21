@@ -1,122 +1,55 @@
 import { Product } from '../types';
+import { brandGroupOf, officialGroupOf, OFFICIAL_DOMAINS, VETTED_RETAILERS } from './site-registry';
 
 /**
  * 全員で共有してよい Web の製品情報の出典（docs/plans/trusted-sites.md）
  * - Web のページから読んだ製品（ID が web_ で始まる）は、ここに載ったサイトのページのときだけ、
  *   共有のキャッシュ（KV の検索結果・メモリ・確認済み製品の一覧・バーコードの結果）に入れ、代わりの商品にも使う
- * - 載っていないサイトの製品は、調べた本人にだけ返す（「ほかのサイトの情報」と表示）
- * - TRUSTED_SITES_MODE: off（今までどおり）/ shadow（今までどおり動き、出典のホスト名と判定だけをログに出す）/
- *   enforce（上のとおり共有を絞る）。既定は off
+ * - 載っていないサイトの製品は、調べた本人にだけ返す（「ほかのサイトの情報」と表示）。載っていないサイトだけの結果は保存せず、
+ *   10分の印（:untrusted、UNTRUSTED_ONLY_TTL_SECONDS）の間は、同じ検索語・バーコードを調べ直さない（費用を抑える）。その間に
+ *   聞かれると、本人でも見つからなかった扱いになる
+ * - TRUSTED_SITES_MODE: enforce（上のとおり共有を絞る。既定で、本番もこれ）/ shadow（絞らずに、出典のホスト名と判定だけをログに出す）/
+ *   off（絞らず、ログも出さない）。shadow・off は、はっきり設定したときだけ（ローカルでの確認・緊急の切り戻し）。
+ *   未設定・空・知らない値は enforce（設定を書き忘れても、信頼しないサイトの製品を共有のキャッシュに入れない）
  * - 判定はホスト名（TRUSTED_PATHS のサイトは URL のパスと問い合わせも）。https で、ドメインそのものか、そのサブドメイン（look-alike の kao.co.jp.evil.example は通さない）
+ * - 公式サイトのページは、そのグループのブランドの製品のときだけ信頼する（isTrustedProductSource。site-groups.ts）。
+ *   ほかのグループの一覧のブランドの製品は信頼しない（docs/plans/site-trust-from-scratch.md「Plan A」）
  */
 
 /**
- * ブランドの会社の公式サイト（ドメイン）。会社ごと。src/lib/data/brands-jp.ts のブランドの会社のうち、
- * 公式サイトのドメインを確かめたものだけ。お店（ドラッグストアの通販など）は shadow のログを見て、
- * 全成分を載せているか確かめてから足す
+ * 信頼するドメイン：ブランドの会社の公式サイト（site-groups.ts の SITE_GROUPS）と、製品ページを信頼するお店（SITE_RETAILERS の
+ * vetted）。site-registry.json で確かめられなかった（failed）ドメインは除く
  */
-export const TRUSTED_DOMAINS: readonly string[] = [
-  // 資生堂（エリクシール・アネッサ・dプログラム・HAKU・マキアージュほか）
-  'shiseido.co.jp',
-  'ipsa.co.jp',
-  'cledepeau-beaute.com',
-  // 花王・カネボウ（キュレル・ビオレ・ソフィーナ・エストほか）
-  'kao.co.jp',
-  'kao.com',
-  // 花王の公式ショップ（My Kao Mall。docs/plans/small-data-fixes.md「Step 2」）
-  'kao-kirei.com',
-  'kanebo-cosmetics.co.jp',
-  'nivea.co.jp',
-  // コーセー（雪肌精・コスメデコルテ・ヴィセほか）
-  'kose.co.jp',
-  'decorte.com',
-  // ポーラ・オルビスグループ
-  'pola.co.jp',
-  'orbis.co.jp',
-  'decencia.co.jp',
-  // ロート製薬（肌ラボ・メラノCC・スキンアクアほか）
-  'rohto.co.jp',
-  // マンダム・第一三共ヘルスケア（ミノン・トランシーノ）・小林製薬・ライオン・富士フイルム（アスタリフト）・クラシエ（肌美精）
-  'mandom.co.jp',
-  'daiichisankyo-hc.co.jp',
-  'kobayashi.co.jp',
-  'lion.co.jp',
-  'fujifilm.com',
-  'kracie.co.jp',
-  // 手頃なスキンケア・メイク
-  'meishoku.co.jp',
-  'bcl-company.co.jp',
-  'lululun.com',
-  'yuskin.co.jp',
-  'chifure.co.jp',
-  'cezanne.co.jp',
-  'canmake.com',
-  'isehan.co.jp',
-  'muji.com',
-  'cow-soap.co.jp',
-  // 松山油脂（Mマーク・リーフ&ボタニクス。製品は store.matsuyama.co.jp）・イミュ（ナチュリエ）。2026-12-06 に確かめた
-  'matsuyama.co.jp',
-  'naturie-net.jp',
-  // 通販・専門のブランド
-  'dhc.co.jp',
-  'fancl.co.jp',
-  'attenir.co.jp',
-  'ci-labo.com',
-  'haba.co.jp',
-  'etvos.com',
-  'shiro-shiro.jp',
-  'ayura.co.jp',
-  'noevir.co.jp',
-  'menard.co.jp',
-  'cbon.co.jp',
-  'saishunkan.co.jp',
-  'albion.co.jp',
-  'naris.co.jp',
-  // 海外ブランドの日本の公式サイト
-  'rmkrmk.com',
-  'shuuemura.jp',
-  'lancome.jp',
-  'esteelauder.jp',
-  'clinique.jp',
-  'yslb.jp',
-  'narscosmetics.jp',
-  'maccosmetics.jp',
-  'bobbibrown.jp',
-  'kiehls.jp',
-  'larocheposay.jp',
-  'unilever.co.jp',
-  // 2026-12-06 に確かめたブランドの公式サイト（docs/plans/trusted-sites.md「Brand domains checked for Package 1.5」）
-  // ガルデルマ（セタフィル）・NAOS JAPAN（ビオデルマ）・ピエール ファーブル ジャポン（アベンヌ）・日本ロレアル（メイベリン）
-  'cetaphil.jp',
-  'bioderma.jp',
-  'avene.co.jp',
-  'maybelline.co.jp',
-  // 化粧品の情報・通販のサイト（製品ページに全成分を載せている。オーナーの判断 2026-11-03）
-  'lipscosme.com',
-  'cosme.com',
-];
+export const TRUSTED_DOMAINS: readonly string[] = [...OFFICIAL_DOMAINS, ...VETTED_RETAILERS.map((r) => r.domain)];
 
 /**
  * ドメインの一部のページだけを信頼するサイト。ドメイン（とサブドメイン）のページは、この判定に合う URL のときだけ信頼する。
- * 製品ページだけを信頼し、投稿・まとめ・特集など、ほかのページは信頼しない
+ * お店は製品ページだけを信頼し、投稿・まとめ・特集など、ほかのページは信頼しない
  */
-export const TRUSTED_PATHS: Readonly<Record<string, (u: URL) => boolean>> = {
-  // LIPS：製品・色の製品ページ（投稿・まとめは利用者が書く）
-  'lipscosme.com': (u) => /^\/(?:products|product_patterns)\/\d+\/?$/.test(u.pathname),
-  // @cosme SHOPPING：商品のページ（products/detail.php?product_id=数字）
-  'cosme.com': (u) => u.pathname === '/products/detail.php' && /^\d+$/.test(u.searchParams.get('product_id') ?? ''),
-};
+export const TRUSTED_PATHS: Readonly<Record<string, (u: URL) => boolean>> = Object.fromEntries(
+  VETTED_RETAILERS.map((r) => [r.domain, r.productPath])
+);
 
 /**
  * 載っていても信頼しないホスト（出品者が書く商品ページ・個人の投稿・情報の提供を断っているサイト）。
- * 上の一覧のサブドメインに当たっても、こちらが優先
+ * 上の一覧のサブドメインに当たっても、こちらが優先。ページも読まない（page-search.ts）
  */
 export const NEVER_TRUSTED_DOMAINS: readonly string[] = [
+  // モール（お店が書く商品ページ。運営の会社はページを書かない）。Qoo10 は載せない（会社のお店が売る BtoC のモール。
+  // オーナーの判断 2026-12-21）：ほかの一覧に無いサイトと同じく、読んで調べた本人にだけ返し、一致率を数える
   'amazon.co.jp',
   'rakuten.co.jp',
   'shopping.yahoo.co.jp',
-  'chiebukuro.yahoo.co.jp',
+  'mercari-shops.com',
+  // フリマ・オークション（個人が出品する。使いかけ・期限切れ・小分け・偽物・別の版のこともあり、出品の文・写真・成分は
+  // その1点のことで、製品のことではない。売れると消える。オーナーの判断 2026-12-21。ラクマは rakuten.co.jp と fril.jp）
   'mercari.com',
+  'fril.jp',
+  'paypayfleamarket.yahoo.co.jp',
+  'auctions.yahoo.co.jp',
+  'jmty.jp',
+  // 個人の投稿・情報の提供を断っているサイト
+  'chiebukuro.yahoo.co.jp',
   'cosmetic-info.jp',
   'ameblo.jp',
   'note.com',
@@ -126,7 +59,7 @@ export type TrustedSitesMode = 'off' | 'shadow' | 'enforce';
 
 export function trustedSitesMode(): TrustedSitesMode {
   const mode = (process.env.TRUSTED_SITES_MODE || '').trim().toLowerCase();
-  return mode === 'shadow' || mode === 'enforce' ? mode : 'off';
+  return mode === 'shadow' || mode === 'off' ? mode : 'enforce';
 }
 
 const matchesDomain = (host: string, domain: string): boolean => host === domain || host.endsWith(`.${domain}`);
@@ -173,7 +106,32 @@ export function isTrustedSource(url: string | undefined): boolean {
   return !path || path(new URL(url!));
 }
 
-type SourceFields = Pick<Product, 'id'> & Partial<Pick<Product, 'sourceUrl' | 'ingredientSource' | 'sharedSource'>>;
+/** 一覧のドメインのうち、host が当たるもの（そのものか、そのサブドメイン） */
+function listedDomainOf(host: string, domains: readonly string[]): string | undefined {
+  return domains.find((d) => matchesDomain(host, d));
+}
+
+/**
+ * 公式サイトのページの製品が、ほかのグループのブランドの製品か（site-groups.ts の SITE_GROUPS）。
+ * そのときは信頼しない（乗っ取られた・失効して買われたドメインが、ほかの会社の製品を書き換えないように）。
+ * お店・ブランドが一覧に無い製品は当たらない（公式サイトのまま信頼する。新しいブランドのページを止めないため。
+ * オーナーの判断 2026-12-21）
+ */
+export function isOtherGroupsBrand(url: string | undefined, brandField: string | undefined): boolean {
+  const host = sourceHost(url);
+  if (!host) return false;
+  const domain = listedDomainOf(host, OFFICIAL_DOMAINS);
+  const group = domain ? officialGroupOf(domain) : undefined;
+  const brandGroup = brandGroupOf(brandField);
+  return !!group && !!brandGroup && brandGroup !== group;
+}
+
+type SourceFields = Pick<Product, 'id'> & Partial<Pick<Product, 'sourceUrl' | 'ingredientSource' | 'sharedSource' | 'brand'>>;
+
+/** 製品の出典を信頼するか（URL が信頼するサイトで、公式サイトなら自分のグループのブランドの製品） */
+export function isTrustedProductSource(p: SourceFields): boolean {
+  return isTrustedSource(p.sourceUrl) && !isOtherGroupsBrand(p.sourceUrl, p.brand);
+}
 
 /**
  * Web のページから読んだ製品か（web-research.ts の toProduct が ID の頭に web_ を付ける）。
@@ -197,7 +155,7 @@ export function mayShareWebProduct(p: SourceFields): boolean {
   // Web 検索で読んだ出品者の店のページ・個人の投稿は、shadow でも共有しない（楽天の API の商品説明と同じく、確かめた成分表示ではない）。
   // お店の API で作る製品（Yahoo! の商品説明の shop_yahoo。出典は販売ページ）は、それぞれの決まりのまま
   if (isReadWebPage(p) && isNeverTrustedSource(p.sourceUrl)) return false;
-  return !isWebPageProduct(p) || trustedSitesMode() !== 'enforce' || isTrustedSource(p.sourceUrl);
+  return !isWebPageProduct(p) || trustedSitesMode() !== 'enforce' || isTrustedProductSource(p);
 }
 
 /**
@@ -209,6 +167,6 @@ export function logSourceTrust(products: SourceFields[], task: string): void {
   for (const p of products) {
     if (!isWebPageProduct(p)) continue;
     const host = sourceHost(p.sourceUrl) ?? 'unknown';
-    console.log(`[trusted-sites] ${JSON.stringify({ trusted: isTrustedSource(p.sourceUrl), host, task })}`);
+    console.log(`[trusted-sites] ${JSON.stringify({ trusted: isTrustedProductSource(p), host, task })}`);
   }
 }
