@@ -22,6 +22,7 @@ import { usePageChrome } from './usePageChrome';
 import { useChatRequests } from './useChatRequests';
 import { ChatLiveRegions } from './ChatLiveRegions';
 import { ChatHeader } from './ChatHeader';
+import { InAppBrowserBanner } from './InAppBrowserBanner';
 import { RoutineSummaryBar } from './RoutineSummaryBar';
 import { MessageList } from './MessageList';
 import { ChatInputBar } from './ChatInputBar';
@@ -288,6 +289,14 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
         onOpenScanner={() => setIsScannerOpen(true)}
         onOpenLabelInput={() => setIsLabelInputOpen(true)}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+      />
+
+      <InAppBrowserBanner
+        badProducts={badProducts}
+        usable={usable}
+        listsKey={listsKey}
+        onExportImage={handleExportImage}
+        inert={isDrawerModal}
       />
 
       {/* Main Content Area */}

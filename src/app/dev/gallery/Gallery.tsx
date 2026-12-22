@@ -21,6 +21,7 @@ import { ExportReminderDialog } from '@/components/routine/ExportReminderDialog'
 import { LabelInputModal } from '@/components/label/LabelInputModal';
 import { BarcodeScannerModal } from '@/components/scanner/BarcodeScannerModal';
 import { ConsentDialog } from '@/components/legal/ConsentDialog';
+import { InAppBrowserBanner } from '@/components/chat/InAppBrowserBanner';
 import { withHiddenEmoji } from '@/components/ui/emoji';
 import { NO_SYMPTOMS, type SymptomTags } from '@/lib/symptom-tags';
 import {
@@ -504,6 +505,37 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       title: 'バーコードの読み取り（カメラが無いときの表示）',
       layout: 'full',
       render: () => <BarcodeScannerModal isOpen onClose={noop} onScanSuccess={() => true} />,
+    },
+    {
+      id: 'in-app-banner',
+      title: 'アプリ内ブラウザの案内バナー',
+      layout: 'full',
+      render: () => (
+        <div className="space-y-4">
+          <InAppBrowserBanner
+            badProducts={[]}
+            usable={[]}
+            listsKey="empty"
+            onExportImage={noop}
+            browserInfoOverride={{
+              kind: 'instagram',
+              label: 'Instagram',
+              openExternalHint: 'メニュー（…）や共有から「Safariで開く」を選んでください。',
+            }}
+          />
+          <InAppBrowserBanner
+            badProducts={snapshot.badProducts}
+            usable={snapshot.usable}
+            listsKey="populated"
+            onExportImage={noop}
+            browserInfoOverride={{
+              kind: 'threads',
+              label: 'Threads',
+              openExternalHint: 'メニュー（…）や共有から「Safariで開く」を選んでください。',
+            }}
+          />
+        </div>
+      ),
     },
   ];
 }

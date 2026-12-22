@@ -7,6 +7,7 @@ import { buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from 
 import { isPersistable } from '@/lib/usable-products';
 import { encodeShareLink, excludedCount, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
 import { renderRoutineImage } from '@/lib/client/routine-image';
+import { type InAppBrowserInfo, useInAppBrowser } from '@/lib/client/in-app-browser';
 import { SITE_URL } from '@/lib/site';
 
 interface RoutineExportDialogProps {
@@ -15,6 +16,8 @@ interface RoutineExportDialogProps {
   culprits: string[];
   onClose: () => void;
   fallbackFocus?: () => HTMLElement | null;
+  /** ギャラリーやテスト用のアプリ内ブラウザ上書き */
+  inAppBrowserOverride?: InAppBrowserInfo | null;
 }
 
 interface Rendered {
@@ -32,21 +35,32 @@ type Result = { includeData: boolean } & ({ rendered: Rendered } | { error: stri
 const fileName = (d: Date) =>
   `cosmetantei-routine-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.png`;
 
-/** マイルーティンを1枚の画像にして、保存・共有する（docs/plans/routine-image.md） */
-export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus }: RoutineExportDialogProps) {
+/** 比較リストを1枚の画像にして、保存・共有する（docs/plans/routine-image.md） */
+export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus, inAppBrowserOverride }: RoutineExportDialogProps) {
   const [includeData, setIncludeData] = useState(true);
   const [result, setResult] = useState<Result | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   // 「もう一度作る」を押した回数（作り直す）
   const [attempt, setAttempt] = useState(0);
   // 共有の画面を開いている間に、もう一度押されても開き直さない（InvalidStateError になる）
   const sharingRef = useRef(false);
   // 「もう一度作る」は押すと消えるので、押したらこのチェックボックスへフォーカスを移す
   const dataToggleRef = useRef<HTMLInputElement | null>(null);
+  const manualCopyInputRef = useRef<HTMLInputElement | null>(null);
+  const detectedInApp = useInAppBrowser();
+  const inAppBrowser = inAppBrowserOverride !== undefined ? inAppBrowserOverride : detectedInApp;
   const skipped = excludedCount(snapshot);
   const current = result?.includeData === includeData ? result : null;
   const rendered = current && 'rendered' in current ? current.rendered : null;
   const error = current && 'error' in current ? current.error : null;
+  const activeManualCopyUrl = manualCopyUrl && manualCopyUrl === rendered?.shareUrl ? manualCopyUrl : null;
+
+  useEffect(() => {
+    if (!activeManualCopyUrl) return;
+    manualCopyInputRef.current?.focus();
+    manualCopyInputRef.current?.select();
+  }, [activeManualCopyUrl]);
 
   // 開いたときの内容で作る（snapshot・culprits は開くときに親が決めたもの）。設定を切り替えたら作り直す
   useEffect(() => {
@@ -108,15 +122,26 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
   const copyLink = async () => {
     if (!rendered?.shareUrl) return;
     try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(rendered.shareUrl);
+      setManualCopyUrl(null);
       setStatus('共有リンクをコピーしました');
     } catch {
+      setManualCopyUrl(rendered.shareUrl);
       setStatus('コピーできませんでした。');
     }
   };
 
   const save = () => {
     if (!rendered || !file) return;
+    if (inAppBrowser) {
+      setStatus(
+        canShare
+          ? 'アプリ内ブラウザでは自動保存できないことがあります。上の画像を長押しして保存するか、「共有する」をお試しください。'
+          : 'アプリ内ブラウザでは自動保存できないことがあります。上の画像を長押しして保存してください。'
+      );
+      return;
+    }
     const a = document.createElement('a');
     a.href = rendered.url;
     a.download = file.name;
@@ -168,7 +193,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
               alt={`マイ成分比較メモの画像（使えるコスメ ${snapshot.usable.filter((e) => isPersistable(e.product)).length}点${
                 culprits.length > 0 ? `、気をつけたい成分の候補 ${culprits.slice(0, 5).join('、')}` : ''
               }${includeData && !rendered.qrSkipped ? '、読み込み用のQRコードつき' : ''}）`}
-              className="w-full h-full object-contain"
+              className="w-full h-full object-contain select-auto [-webkit-touch-callout:default]"
             />
           ) : error ? (
             <div className="p-4 space-y-3 text-center">
@@ -191,6 +216,11 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
           )}
         </div>
 
+        {inAppBrowser && rendered && (
+          <p className={panel('caution', 'small')}>
+            アプリ内ブラウザではダウンロードできないことがあります。上の画像を長押しして保存{canShare ? 'するか、「共有する」を使って' : 'して'}ください。
+          </p>
+        )}
         {rendered?.qrSkipped && (
           <p className={panel('notice', 'small')}>
             リストが多く、QRコードに入りきりませんでした。読み込み用のデータは画像ファイルの中にだけ入れました（SNSに投稿した画像からは読み込めません）。
@@ -225,6 +255,23 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             </button>
           )}
         </div>
+        {activeManualCopyUrl && (
+          <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <label htmlFor="routine-export-manual-url" className="block text-xs font-semibold text-amber-950">
+              下のリンクを選択してコピーしてください
+            </label>
+            <input
+              ref={manualCopyInputRef}
+              id="routine-export-manual-url"
+              type="text"
+              readOnly
+              value={activeManualCopyUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              onClick={(e) => e.currentTarget.select()}
+              className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs text-ink font-mono select-all"
+            />
+          </div>
+        )}
         <p role="status" className="text-xs text-ink-muted min-h-4">
           {status ?? (rendered || error ? null : '画像を作っています…')}
         </p>

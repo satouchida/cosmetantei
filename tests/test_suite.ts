@@ -19016,3 +19016,181 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetSessionCookieStateForTests();
   }
 });
+
+test('314. In-app browser detection, handoff banner states, RoutineExportDialog WebView/clipboard fallbacks, and BugReportLink copyable email fallback', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    countPersistableProducts,
+    createHandoffLink,
+    detectInAppBrowser,
+    dismissBannerInSession,
+    IN_APP_BANNER_DISMISSED_KEY,
+    isBannerDismissedInSession,
+    isInAppBrowser,
+  } = await import('../src/lib/client/in-app-browser');
+  const { decodeShareFragment, shareFragment } = await import('../src/lib/routine-share');
+  const { SITE_URL } = await import('../src/lib/site');
+
+  // 1. User-Agent 判定（Instagram, Threads, LINE, Facebook, iOS/Android WebView vs 通常ブラウザ・SSR）
+  const igIos =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22A3354 Instagram 350.0.0.28.90';
+  const threadsIos =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22A3354 Barcelona 350.0.0.28.90';
+  const lineAndroid =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36 Line/14.15.0';
+  const fbIos =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22A3354 [FBAN/FBIOS;FBAV/480.0.0.40.109]';
+  const fbAndroid =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 [FBAV/480.0.0.40.109]';
+  const iosWebView =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+  const androidWebView =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36';
+
+  assert.strictEqual(detectInAppBrowser(igIos)?.kind, 'instagram');
+  assert.strictEqual(detectInAppBrowser(threadsIos)?.kind, 'threads');
+  assert.strictEqual(detectInAppBrowser(lineAndroid)?.kind, 'line');
+  assert.strictEqual(detectInAppBrowser(fbIos)?.kind, 'facebook');
+  assert.strictEqual(detectInAppBrowser(fbAndroid)?.kind, 'facebook');
+  assert.strictEqual(detectInAppBrowser(iosWebView)?.kind, 'webview');
+  assert.strictEqual(detectInAppBrowser(androidWebView)?.kind, 'webview');
+  assert.strictEqual(isInAppBrowser(igIos), true);
+  assert.match(detectInAppBrowser(igIos)!.openExternalHint, /Safariで開く/);
+  assert.match(detectInAppBrowser(lineAndroid)!.openExternalHint, /Chromeで開く/);
+
+  const normalBrowsers = [
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.0.0 Mobile/15E148 Safari/604.1',
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    '',
+  ];
+  for (const ua of normalBrowsers) {
+    assert.strictEqual(detectInAppBrowser(ua), null, ua);
+    assert.strictEqual(isInAppBrowser(ua), false, ua);
+  }
+
+  // SSR 環境（navigator が undefined）でも例外を投げない
+  const savedNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true });
+    assert.strictEqual(detectInAppBrowser(), null);
+    assert.strictEqual(isInAppBrowser(), false);
+  } finally {
+    if (savedNav) Object.defineProperty(globalThis, 'navigator', savedNav);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+
+  // 2. バナー引き継ぎ状態：空・非保存品のみ・通常リスト・上限超過
+  const now = Date.now();
+  const mkProduct = (id: string, brand: string, name: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    brand,
+    name,
+    country: 'JP' as const,
+    category: 'toner' as const,
+    ingredients: ['水', 'グリセリン'],
+    ...extra,
+  });
+
+  assert.deepStrictEqual(await createHandoffLink({ badProducts: [], usable: [] }), { kind: 'empty' });
+
+  // user_label・お店の商品説明・サンプル・sessionOnly は除外される
+  const nonPersistable = {
+    badProducts: [
+      mkProduct('label_1', 'テスト', '入力商品', { ingredientSource: 'user_label' }),
+      mkProduct('sample_bad_1', 'テスト', 'サンプル肌荒れ'),
+      mkProduct('shop_1', 'テスト', '楽天説明', { ingredientSource: 'shop_listing' }),
+      mkProduct('shop_2', 'テスト', 'Yahoo説明', { ingredientSource: 'shop_yahoo' }),
+    ],
+    usable: [
+      { product: mkProduct('p_session', 'テスト', '一時商品'), addedAt: now, inUse: true, sessionOnly: true as const },
+    ],
+  };
+  assert.strictEqual(countPersistableProducts(nonPersistable), 0);
+  assert.deepStrictEqual(await createHandoffLink(nonPersistable), { kind: 'empty' });
+
+  // 通常リスト：両リストの保存可能な製品だけが #r=... に入り、decodeShareFragment で復元できる
+  const normalSnapshot = {
+    badProducts: [
+      mkProduct('bad_1', 'ブランドA', '化粧水A'),
+      mkProduct('label_2', '手入力', '除外される品', { ingredientSource: 'user_label' }),
+    ],
+    usable: [
+      { product: mkProduct('ok_1', 'ブランドB', '乳液B'), addedAt: now, inUse: true },
+      { product: mkProduct('sample_ok_1', 'サンプル', '除外されるサンプル'), addedAt: now, inUse: true, sessionOnly: true as const },
+    ],
+  };
+  assert.strictEqual(countPersistableProducts(normalSnapshot), 2);
+  const normalResult = await createHandoffLink(normalSnapshot);
+  assert.strictEqual(normalResult.kind, 'link');
+  assert.ok(normalResult.url.startsWith(`${SITE_URL}/#r=`));
+  const frag = shareFragment(normalResult.url);
+  assert.ok(frag);
+  const decoded = await decodeShareFragment(frag!, now);
+  assert.ok(decoded);
+  assert.deepStrictEqual(decoded!.badProducts.map((p) => p.id), ['bad_1']);
+  assert.deepStrictEqual(decoded!.usable.map((e) => e.product.id), ['ok_1']);
+
+  // 上限超過（MAX_SHARE_URL_BYTES を超える多数の商品）
+  const manyBad = Array.from({ length: 25 }, (_, i) =>
+    mkProduct(`very_long_product_identifier_${i}_${'x'.repeat(20)}`, `とても長いブランド名テスト${i}`, `とても長い商品名化粧水しっとりタイプ${i}`)
+  );
+  const manyUsable = Array.from({ length: 25 }, (_, i) => ({
+    product: mkProduct(`very_long_usable_identifier_${i}_${'y'.repeat(20)}`, `別の長いブランド名テスト${i}`, `別の長い商品名クリーム保湿タイプ${i}`),
+    addedAt: now,
+    inUse: true,
+  }));
+  assert.deepStrictEqual(await createHandoffLink({ badProducts: manyBad, usable: manyUsable }), { kind: 'oversized' });
+
+  // 3. 閉じる状態は sessionStorage のみ（localStorage は触らない）
+  const g = globalThis as { sessionStorage?: Storage };
+  const savedSession = g.sessionStorage;
+  const sessionMap = new Map<string, string>();
+  g.sessionStorage = {
+    get length() {
+      return sessionMap.size;
+    },
+    clear: () => sessionMap.clear(),
+    getItem: (k: string) => sessionMap.get(k) ?? null,
+    key: (i: number) => Array.from(sessionMap.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      sessionMap.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      sessionMap.set(k, v);
+    },
+  };
+  try {
+    assert.strictEqual(isBannerDismissedInSession(), false);
+    dismissBannerInSession();
+    assert.strictEqual(sessionMap.get(IN_APP_BANNER_DISMISSED_KEY), '1');
+    assert.strictEqual(isBannerDismissedInSession(), true);
+  } finally {
+    if (savedSession === undefined) delete g.sessionStorage;
+    else g.sessionStorage = savedSession;
+  }
+
+  // 4. バナー・エクスポート・不具合報告の実装チェック
+  const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const bannerSrc = readFileSync('src/components/chat/InAppBrowserBanner.tsx', 'utf8');
+  const helperSrc = readFileSync('src/lib/client/in-app-browser.ts', 'utf8');
+  assert.ok(!stripComments(bannerSrc).includes('localStorage') && !stripComments(helperSrc).includes('localStorage'), 'no new localStorage writes');
+  assert.ok(bannerSrc.includes('readOnly') && bannerSrc.includes('onExportImage'));
+  const containerSrc = readFileSync('src/components/chat/ChatContainer.tsx', 'utf8');
+  assert.ok(containerSrc.indexOf('<ChatHeader') < containerSrc.indexOf('<InAppBrowserBanner'));
+
+  const exportSrc = readFileSync('src/components/routine/RoutineExportDialog.tsx', 'utf8');
+  assert.match(exportSrc, /if \(inAppBrowser\) \{[\s\S]*?長押しして保存[\s\S]*?return;/);
+  assert.ok(exportSrc.includes('[-webkit-touch-callout:default]'));
+  assert.ok(exportSrc.includes('id="routine-export-manual-url"') && exportSrc.includes('value={activeManualCopyUrl}'));
+
+  // 5. BugReportLink：SSR（!inBrowser）では contactEmail() を呼ばず /terms#contact だけ返し、ハイドレーション後にコピー・表示フォールバックを持つこと
+  const contactSrc = readFileSync('src/components/legal/ContactEmail.tsx', 'utf8');
+  const bugSection = contactSrc.slice(contactSrc.indexOf('export const BugReportLink'));
+  assert.match(bugSection, /if \(!inBrowser\) \{\s*return \(\s*<a href=\{inBrowser \? bugReportMailto\(\) : '\/terms#contact'\} className=\{className\}>/);
+  assert.ok(bugSection.indexOf('if (!inBrowser)') < bugSection.indexOf('const email = contactEmail()'));
+  assert.ok(contactSrc.includes('navigator.clipboard?.writeText') && contactSrc.includes('アドレスをコピー'));
+  assert.ok(contactSrc.includes('aria-label="不具合報告用メールアドレス"') && contactSrc.includes('readOnly'));
+});
+
