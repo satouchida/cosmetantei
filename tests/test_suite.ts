@@ -19016,3 +19016,37 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetSessionCookieStateForTests();
   }
 });
+
+test('314. ModalDialog splits into a fixed shrink-0 header and dedicated overflow-y-auto body when header is provided, preventing sticky header focus obscuration in BarcodeScannerModal while keeping non-header modals unchanged', async () => {
+  const { readFileSync } = await import('node:fs');
+  const modalSrc = readFileSync('src/components/ui/ModalDialog.tsx', 'utf8');
+  const scannerSrc = readFileSync('src/components/scanner/BarcodeScannerModal.tsx', 'utf8');
+  const labelSrc = readFileSync('src/components/label/LabelInputModal.tsx', 'utf8');
+
+  // 1. ModalDialog: optional header prop, flex column + overflow-hidden when header is provided, overflow-y-auto when omitted
+  assert.match(modalSrc, /header\?:\s*React\.ReactNode;/);
+  assert.ok(modalSrc.includes("hasHeader ? 'open:flex flex-col overflow-hidden' : 'overflow-y-auto'"));
+  assert.ok(modalSrc.includes('<div className="shrink-0">{header}</div>'));
+  assert.match(modalSrc, /<div className="flex-1 min-h-0 overflow-y-auto[^"]*">\{children\}<\/div>/);
+  // 既存の aria-labelledby・showModal・closedby・isOnBackdrop・fallbackFocus を保持
+  assert.ok(modalSrc.includes('aria-labelledby={labelledBy}'));
+  assert.ok(modalSrc.includes('dialog.showModal()'));
+  assert.ok(modalSrc.includes("closedby={canLightDismiss ? 'any' : undefined}"));
+  assert.ok(modalSrc.includes('e.target !== e.currentTarget'));
+  assert.ok(modalSrc.includes('fallbackRef.current?.()'));
+
+  // 2. BarcodeScannerModal: header prop に見出しを渡し、sticky top-0 を使わない
+  assert.match(scannerSrc, /<ModalDialog[\s\S]*?labelledBy="barcode-scanner-title"[\s\S]*?header=\{/);
+  assert.ok(!scannerSrc.includes('sticky top-0'), 'BarcodeScannerModal must not pin a sticky header inside the scrollport');
+  assert.ok(!scannerSrc.includes('sticky '), 'BarcodeScannerModal must not use sticky positioning');
+  const headerPropPos = scannerSrc.indexOf('header={');
+  const titlePos = scannerSrc.indexOf('id="barcode-scanner-title"');
+  const bodyPos = scannerSrc.indexOf('/* Scanner Viewport */');
+  const formPos = scannerSrc.indexOf('<form onSubmit={handleManualSubmit}');
+  assert.ok(headerPropPos >= 0 && titlePos > headerPropPos && bodyPos > titlePos && formPos > bodyPos);
+
+  // 3. LabelInputModal: header を使わず既存の <form> レイアウトを維持
+  assert.match(labelSrc, /<ModalDialog labelledBy="label-input-title" onClose=\{close\} sheet fallbackFocus=\{fallbackFocus\} lightDismiss=\{false\}>/);
+  assert.ok(!labelSrc.includes('header={'));
+});
+
