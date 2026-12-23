@@ -365,10 +365,13 @@ pnpm run deploy
 - **Gemini key:** the Gemini API key used through AI Gateway must belong to a Google project with
   billing turned on (paid tier). The privacy policy says the data sent to Gemini isn't used for
   training, which is true only on the paid tier. Check this whenever the key is replaced.
-- **Terms changes:** changing the terms or the privacy policy means setting `LEGAL_VERSION` in
-  `src/lib/site.ts` to the release date. Every user then sees the consent dialog again. Pass
-  `revisedOn={formatLegalDate(LEGAL_VERSION)}` on each page that changed, so it shows 最終改定日.
-  `LEGAL_ENACTED` (the 制定日) never changes.
+- **Terms changes:** each legal page shows its own revision date (`最終改定日`) from
+  `src/lib/site.ts`: `TERMS_REVISED` on `/terms` and `PRIVACY_REVISED` on `/privacy`.
+  `LEGAL_ENACTED` (the `制定日`) never changes. Update `TERMS_REVISED` whenever `/terms` changes,
+  and also bump `LEGAL_VERSION` so every user sees the consent dialog again (Terms Art. 12(2)).
+  Update `PRIVACY_REVISED` whenever `/privacy` changes, and also bump `LEGAL_VERSION` for material
+  changes such as new purposes or external data recipients (Privacy Policy Art. 10); non-material
+  privacy edits update `PRIVACY_REVISED` only.
 - **Rollback:** use Wrangler's `rollback` command (`pnpm exec wrangler rollback --help`).
 - **CI** (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests:
   `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`.

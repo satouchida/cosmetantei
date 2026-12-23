@@ -4026,13 +4026,28 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
 
   // Durable Object：合計金額はストレージに残る（作り直しても続きから数える）。不正な依頼は 400
   const storage = new Map<string, unknown>();
+  const getFromStorage = async <T>(keyOrKeys: string | string[]): Promise<T | undefined | Map<string, T>> => {
+    if (Array.isArray(keyOrKeys)) {
+      const found = new Map<string, T>();
+      for (const k of keyOrKeys) if (storage.has(k)) found.set(k, storage.get(k) as T);
+      return found;
+    }
+    return storage.get(keyOrKeys) as T | undefined;
+  };
+  const putToStorage = async <T>(keyOrEntries: string | Record<string, T>, value?: T): Promise<void> => {
+    if (typeof keyOrEntries === 'string') storage.set(keyOrEntries, value);
+    else for (const [k, v] of Object.entries(keyOrEntries)) storage.set(k, v);
+  };
+  let scheduledAlarm: number | Date | null = null;
   const state = {
     storage: {
-      async get<T>(key: string) {
-        return storage.get(key) as T | undefined;
+      get: getFromStorage as {
+        <T>(key: string): Promise<T | undefined>;
+        <T>(keys: string[]): Promise<Map<string, T>>;
       },
-      async put<T>(key: string, value: T) {
-        storage.set(key, value);
+      put: putToStorage as {
+        <T>(key: string, value: T): Promise<void>;
+        <T>(entries: Record<string, T>): Promise<void>;
       },
       async list<T>({ prefix, limit }: { prefix: string; limit: number }) {
         const keys = [...storage.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit);
@@ -4041,6 +4056,9 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
       async delete(keys: string[]) {
         keys.forEach((k) => storage.delete(k));
         return keys.length;
+      },
+      async setAlarm(scheduledTime: number | Date) {
+        scheduledAlarm = scheduledTime;
       },
     },
   };
@@ -4066,14 +4084,18 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
   const clients = [{ key: 'ip:203.0.113.7', dayMicros: 15 }];
   const c1 = new SpendCapObject(state);
   assert.strictEqual((await (await ask(c1, '/consume', { bucket: 'gemini', limits: clientLimit, costMicros: 10, clients })).json()).allowed, true);
-  // 前の日の利用者の合計（日が変わった最初の呼び出しで消す）
+  // 前の日の利用者の合計（日が変わった最初の呼び出しで alarm を予約し、alarm() で消す）
   storage.set('client:2000-01-01:ip:198.51.100.1', 5);
+  scheduledAlarm = null;
   const c2 = new SpendCapObject(state);
   const overClient = await (await ask(c2, '/consume', { bucket: 'gemini', limits: clientLimit, costMicros: 10, clients })).json();
   assert.strictEqual(overClient.allowed, false);
   assert.strictEqual(overClient.reason, 'client');
   assert.ok([...storage.keys()].some((k) => k.startsWith('client:')));
-  assert.ok(!storage.has('client:2000-01-01:ip:198.51.100.1'), 'Old days are cleaned up');
+  assert.ok(scheduledAlarm !== null, 'Day rollover schedules cleanup alarm');
+  assert.ok(storage.has('client:2000-01-01:ip:198.51.100.1'), 'Consume does not delete old keys inline');
+  await c2.alarm();
+  assert.ok(!storage.has('client:2000-01-01:ip:198.51.100.1'), 'Old days are cleaned up by alarm()');
   // 利用者の一覧の形が違えば断る（多すぎる・キーが重なる）
   const many = Array.from({ length: 5 }, (_, i) => ({ key: `ip:203.0.113.${i}`, dayMicros: 15 }));
   assert.strictEqual((await ask(c2, '/consume', { bucket: 'gemini', limits: clientLimit, costMicros: 1, clients: many })).status, 400);
@@ -6825,20 +6847,29 @@ test('109. Terms and privacy pages: required notices, and the facts they state m
   // 同意の確認画面：同意の保存先はポリシーに書いたもの。同意する前は Turnstile もセッションの Cookie も始めない
   const { CONSENT_STORAGE_KEY } = await import('../src/lib/consent');
   assert.ok(privacy.includes(CONSENT_STORAGE_KEY));
-  // 同意の版は LEGAL_VERSION、ページに出す最終改定日は LEGAL_REVISED（同意をお願いしない改定では日付だけ変える。
-  // 同意をお願いする改定では同じ日）。同意する前の動きは test 111
+  // 同意の版は LEGAL_VERSION、各ページの最終改定日は TERMS_REVISED / PRIVACY_REVISED。
+  // 利用規約第12条第2項は変更のたびに再同意を求めるため TERMS_REVISED <= LEGAL_VERSION を保つ。
+  // プライバシーポリシー第10条は重要な変更のみ再同意を求めるため、重要でない改定では PRIVACY_REVISED のみ進められる。同意する前の動きは test 111
   const { CONSENT_VERSION } = await import('../src/lib/consent');
-  const { LEGAL_VERSION, LEGAL_REVISED, formatLegalDate } = await import('../src/lib/site');
+  const site = await import('../src/lib/site');
+  const { LEGAL_ENACTED, LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED, formatLegalDate } = site;
+  assert.strictEqual('LEGAL_REVISED' in site, false, 'Shared LEGAL_REVISED is removed in favor of per-document dates');
   assert.strictEqual(CONSENT_VERSION, LEGAL_VERSION);
-  assert.ok(LEGAL_REVISED.slice(0, 10) >= LEGAL_VERSION.slice(0, 10), 'The shown revision date is never before the consent version');
+  assert.ok(TERMS_REVISED.slice(0, 10) >= LEGAL_ENACTED && PRIVACY_REVISED.slice(0, 10) >= LEGAL_ENACTED);
+  assert.ok(terms.includes('確認画面で、変更後の本規約への同意を改めてお願いします'), 'Terms Art. 12(2) promises re-consent on every Terms change');
+  assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10), 'Every Terms revision bumps LEGAL_VERSION (Terms Art. 12(2))');
+  assert.ok(
+    [TERMS_REVISED, PRIVACY_REVISED].some((d) => d.slice(0, 10) >= LEGAL_VERSION.slice(0, 10)),
+    'At least one legal page revision date is at or after the consent version',
+  );
   assert.strictEqual(formatLegalDate('2026-10-20'), '2026年10月20日');
   assert.strictEqual(formatLegalDate('2027-01-05'), '2027年1月5日');
   for (const page of [terms, privacy]) {
     assert.ok(page.includes('enactedOn={formatLegalDate(LEGAL_ENACTED)}'), 'The enactment date comes from LEGAL_ENACTED');
     assert.doesNotMatch(page, /(?:enactedOn|revisedOn)="/);
   }
-  // 両方とも改定した（2026-11-09 に2つのリスト。docs/plans/two-lists.md）
-  for (const page of [terms, privacy]) assert.ok(page.includes('revisedOn={formatLegalDate(LEGAL_REVISED)}'));
+  assert.ok(terms.includes('revisedOn={formatLegalDate(TERMS_REVISED)}'));
+  assert.ok(privacy.includes('revisedOn={formatLegalDate(PRIVACY_REVISED)}'));
   // 価格を調べるお店（shops.ts）は、規約の外部サービス・リンク先のモールに載せる
   assert.ok(read('src/lib/services/shops.ts').includes("label: '@cosme SHOPPING'"));
   assert.strictEqual(terms.split('@cosme SHOPPING').length - 1, 2);
@@ -7245,7 +7276,10 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
+    'ui/LiveRegion': 'shared persistent live region primitive',
+    'ui/FormField': 'shared form field accessibility primitive',
     'ui/ManualCopyField': 'inside InAppBrowserBanner, RoutineExportDialog and BugReportLink when copying fails (checked in /dev/gallery)',
+    'ui/ScrollRegion': 'shared keyboard-focusable scroll container (used in MessageList, RoutineSidebar, ScrollWithFade)',
     'ui/emoji': 'helper',
   };
   const components = readdirSync('src/components', { recursive: true, encoding: 'utf8' })
@@ -13898,8 +13932,8 @@ test('215. Alternative cards get a 「Yahoo!ショッピングで探す」 searc
   // プライバシーポリシー：バリューコマースの利用目的に Yahoo!ショッピングの検索結果のページ（同意の版は据え置き、最終改定日だけ）
   assert.ok(read('src/app/privacy/page.tsx').includes('Yahoo!ショッピングの販売ページ・検索結果のページおよびQoo10の検索結果のページの提示'));
   const site = await import('../src/lib/site');
-  // この改定の後の改定（2026-12-03 の SudachiDict のクレジット。test 260）で、日付はこれより後になりうる
-  assert.ok(site.LEGAL_REVISED >= '2026-11-23');
+  // この改定の後のプライバシーポリシー改定で、日付はこれより後になりうる
+  assert.ok(site.PRIVACY_REVISED >= '2026-11-23');
   // 同意の版は据え置き（後の 2026-12-08-2 の @cosme SHOPPING の改定で上がった。test 299）
   assert.ok(site.LEGAL_VERSION >= '2026-10-30-2');
 });
@@ -16022,8 +16056,8 @@ test('260. The same phrase matches in kanji, katakana, hiragana or romaji: kanji
   const terms = fs.readFileSync('src/app/terms/page.tsx', 'utf-8');
   assert.ok(terms.includes('SudachiDict ライセンスクレジット') && terms.includes('Apache License 2.0') && terms.includes('UniDic'));
   const site = await import('../src/lib/site');
-  // この後の改定（2026-12-08 の Amazon の場所ごとのトラッキングID。test 298）で、日付はこれより後になりうる
-  assert.ok(site.LEGAL_REVISED >= '2026-12-03');
+  // この後の利用規約改定（2026-12-08 の @cosme SHOPPING。test 299）で、日付はこれより後になりうる
+  assert.ok(site.TERMS_REVISED >= '2026-12-03');
   assert.ok(site.LEGAL_VERSION >= '2026-10-30-2');
 });
 
@@ -17339,7 +17373,7 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   assert.match(dialog, /\{rendered\?\.shareUrl && \(\s*<button type="button" onClick=\{copyLink\} className=\{`col-span-2 \$\{buttonSecondaryCompact\}`\}>/);
   assert.ok(dialog.includes('<span>共有リンクを<wbr />コピー</span>'));
   // 結果は role="status" の行に出る（読み上げられる）
-  assert.ok(dialog.includes('<p role="status" className="text-xs text-ink-muted min-h-4">'));
+  assert.ok(dialog.includes('<LiveRegion as="p" mode="polite" className="text-xs text-ink-muted min-h-4">'));
   assert.ok(dialog.includes('text: `コスメ探偵のマイ成分比較メモ ${SITE_URL} #コスメ探偵`'));
   assert.strictEqual(SITE_URL, 'https://cosmetantei.app');
   // 規約に共有リンクが書いてある（同意の版は変えない）
@@ -18180,11 +18214,13 @@ test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, i
   assert.ok(privacy.includes('https://jp.linkshare.com/privacy'));
   assert.ok(readFileSync('src/app/terms/page.tsx', 'utf8').includes('<li><strong>リンクシェア アフィリエイト</strong>：リンクシェア・ジャパン株式会社</li>'));
   assert.ok(readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8').includes('Qoo10・@cosme SHOPPING）へのリンク'));
-  const { AFFILIATE_DISCLOSURE, LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  const { AFFILIATE_DISCLOSURE, LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
   assert.ok(AFFILIATE_DISCLOSURE.includes('リンクシェア（@cosme SHOPPING）'));
   // 新しい送信先なので、同意をもう一度お願いする
   const { CONSENT_VERSION } = await import('../src/lib/consent');
-  assert.ok(LEGAL_VERSION >= '2026-12-08-2' && LEGAL_REVISED >= LEGAL_VERSION);
+  assert.ok(LEGAL_VERSION >= '2026-12-08-2');
+  assert.ok(TERMS_REVISED >= '2026-12-08' && TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
+  assert.ok(PRIVACY_REVISED >= '2026-12-08');
   assert.strictEqual(CONSENT_VERSION, LEGAL_VERSION);
 });
 
@@ -18328,10 +18364,11 @@ test('302. The privacy policy matches the code: Workers Logs purposes and fields
   // 言い方の決まり
   const { hasProhibitedClaim } = await import('../src/lib/wording');
   assert.ok(!hasProhibitedClaim(privacy));
-  // 新しい送信先・利用目的は無いので同意の版は据え置き、改定日だけ進める
-  const { LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  // 新しい送信先・利用目的は無いので同意の版は据え置き、プライバシーポリシーの改定日だけ進める
+  const { LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
   assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
-  assert.ok(LEGAL_REVISED >= '2026-12-09' && LEGAL_REVISED >= LEGAL_VERSION);
+  assert.ok(PRIVACY_REVISED >= '2026-12-10' && PRIVACY_REVISED.slice(0, 10) >= LEGAL_VERSION.slice(0, 10));
+  assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
 });
 
 test('303. Shop cards read a clean product name aloud and name the price button for what it shows: the alternatives card speaks the brand + cleaned name (no seller tags) in all four new-tab notes and the price button, both cards read 「楽天・Yahoo!の価格一覧を見る」, and the price card still names only Rakuten and Yahoo! (prices come only from their APIs) (docs/plans/japanese-ui-copy-and-a11y-polish.md, Part 1)', async () => {
@@ -20276,9 +20313,10 @@ test('316. Just-in-time consent: the top page and the offline sample work before
   assert.ok(privacy.includes('同意をいただく前は、ローカルストレージに新たに書き込みません'));
   assert.ok(privacy.includes('以前に同意して保存したリストの変更・削除は、そのまま反映します'));
   assert.ok(!privacy.includes('初めてご利用いただく際に表示する確認画面で、利用規約および本ポリシー（Cookieの使用を含みます。）への同意をいただいてから利用を開始します。'));
-  const { LEGAL_VERSION, LEGAL_REVISED } = await import('../src/lib/site');
+  const { LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
   assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
-  assert.ok(LEGAL_REVISED >= '2026-12-19');
+  assert.ok(PRIVACY_REVISED >= '2026-12-19');
+  assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
 });
 
 test('317. The browser bundle does not carry the ingredient database: the four server modules start with import \'server-only\', no \'use client\' file reaches a server-only module through its imports, and the browser\'s registered-product check (ingredient names compared as written) agrees with the server\'s for ID, JAN, brand and name, and katakana/English names; ingredient lists written differently (English and Japanese, BG and ブチレングリコール) are the documented difference', async () => {
@@ -20715,6 +20753,325 @@ test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European 
   }
 });
 
+test('336. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP requests, normalizes www in one hop, and passes through HTTPS and local requests (pnpm preview shows the production host, so only requests with cf-ray are redirected)', async () => {
+  const { redirectHttpToHttps } = await import('../src/worker/https-redirect');
+  const { readFileSync } = await import('node:fs');
+  /** Cloudflare のネットワークを通ったリクエスト（cf-ray が付く） */
+  const edge = (url: string, method = 'GET') => new Request(url, { method, headers: { 'cf-ray': '230b030023ae2822-NRT' } });
+
+  // 本番の http://cosmetantei.app はパス・クエリを保って 308 で https へ転送する
+  const rootRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/'));
+  assert.ok(rootRedirect);
+  assert.strictEqual(rootRedirect.status, 308);
+  assert.strictEqual(rootRedirect.headers.get('location'), 'https://cosmetantei.app/');
+
+  const pathQueryRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/privacy?tab=4&ref=ig'));
+  assert.ok(pathQueryRedirect);
+  assert.strictEqual(pathQueryRedirect.status, 308);
+  assert.strictEqual(pathQueryRedirect.headers.get('location'), 'https://cosmetantei.app/privacy?tab=4&ref=ig');
+
+  // http のポート（8080 など）は https に引き継がない
+  assert.strictEqual(redirectHttpToHttps(edge('http://cosmetantei.app:8080/privacy'))?.headers.get('location'), 'https://cosmetantei.app/privacy');
+
+  // 非 GET（POST）でも 308 を返す（メソッドと本文を保つ）
+  const postRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/api/analyze', 'POST'));
+  assert.ok(postRedirect);
+  assert.strictEqual(postRedirect.status, 308);
+  assert.strictEqual(postRedirect.headers.get('location'), 'https://cosmetantei.app/api/analyze');
+
+  // http://www.cosmetantei.app は二重リダイレクトを避けて1回で https://cosmetantei.app へ正規化する
+  const wwwRoot = redirectHttpToHttps(edge('http://www.cosmetantei.app/'));
+  assert.ok(wwwRoot);
+  assert.strictEqual(wwwRoot.status, 308);
+  assert.strictEqual(wwwRoot.headers.get('location'), 'https://cosmetantei.app/');
+
+  const wwwPathQuery = redirectHttpToHttps(edge('http://www.cosmetantei.app/terms?from=bio'));
+  assert.ok(wwwPathQuery);
+  assert.strictEqual(wwwPathQuery.status, 308);
+  assert.strictEqual(wwwPathQuery.headers.get('location'), 'https://cosmetantei.app/terms?from=bio');
+
+  const wwwUpper = redirectHttpToHttps(edge('http://WWW.COSMETANTEI.APP/privacy'));
+  assert.ok(wwwUpper);
+  assert.strictEqual(wwwUpper.status, 308);
+  assert.strictEqual(wwwUpper.headers.get('location'), 'https://cosmetantei.app/privacy');
+
+  // そのほかの本番系 HTTP ホスト（workers.dev など）も https へ転送する
+  const workersDev = redirectHttpToHttps(edge('http://cosmetantei.satoruchid.workers.dev/privacy'));
+  assert.ok(workersDev);
+  assert.strictEqual(workersDev.status, 308);
+  assert.strictEqual(workersDev.headers.get('location'), 'https://cosmetantei.satoruchid.workers.dev/privacy');
+
+  // HTTPS のリクエストはそのまま通す（www の正規化は next.config.mjs が行う）
+  assert.strictEqual(redirectHttpToHttps(edge('https://cosmetantei.app/')), null);
+  assert.strictEqual(redirectHttpToHttps(edge('https://cosmetantei.app/api/internal/seed', 'POST')), null);
+  assert.strictEqual(redirectHttpToHttps(edge('https://www.cosmetantei.app/')), null);
+
+  // ローカル開発ホスト（localhost・127.0.0.1・[::1]）は HTTP のまま通す
+  assert.strictEqual(redirectHttpToHttps(new Request('http://localhost:3001/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://localhost/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://127.0.0.1:8787/api/analyze')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://[::1]:3001/privacy')), null);
+
+  // 手元の wrangler dev・pnpm preview は、routes のホストを http のまま request.url に入れる。転送すると自分自身への転送を
+  // 繰り返すため、cf-ray が無いリクエストは転送しない
+  assert.strictEqual(redirectHttpToHttps(new Request('http://cosmetantei.app/', { headers: { 'cf-connecting-ip': '127.0.0.1' } })), null);
+
+  // worker.ts の fetch が handler.fetch の前に redirectHttpToHttps を呼ぶことを確かめる
+  const workerSource = readFileSync('worker.ts', 'utf8');
+  assert.ok(workerSource.includes("import { redirectHttpToHttps } from './src/worker/https-redirect';"));
+  assert.ok(workerSource.includes('if (redirect) return redirect;'));
+  const redirectIdx = workerSource.indexOf('redirectHttpToHttps(request)');
+  const handlerIdx = workerSource.indexOf('return handler.fetch(request, env, ctx);');
+  assert.ok(redirectIdx > -1 && handlerIdx > redirectIdx, 'worker.ts should invoke redirectHttpToHttps(request) before handler.fetch');
+});
+
+test('315. SpendCap optimization: cached totals, batched reads/writes, zero-cost fast path, per-bucket DO routing, deferred alarm cleanup, and fail-closed write-error invalidation', async () => {
+  const { SpendCounter, clientKey, utcDay } = await import('../src/lib/server/spend-cap-core');
+  const { SpendCapObject } = await import('../src/worker/spend-cap-object');
+  const { reserveSpend, spendCapObjectName, resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { currentSpendLimit, withUsageRoute } = await import('../src/lib/server/usage');
+
+  // 1-4. Counting mock SpendStore: cold consume, warm consume, warm settle, and zero-cost fast path
+  const backingTotals = new Map<string, import('../src/lib/server/spend-cap-core').SpentTotals>();
+  const backingClients = new Map<string, number>();
+  const counts = { get: 0, getClients: 0, getClientsKeys: [] as string[][], putBatch: 0, scheduleCleanup: 0 };
+  const resetCounts = () => {
+    counts.get = 0;
+    counts.getClients = 0;
+    counts.getClientsKeys = [];
+    counts.putBatch = 0;
+    counts.scheduleCleanup = 0;
+  };
+  const countingStore: import('../src/lib/server/spend-cap-core').SpendStore = {
+    async get(key) {
+      counts.get++;
+      return backingTotals.get(key);
+    },
+    async getClients(keys) {
+      counts.getClients++;
+      counts.getClientsKeys.push([...keys]);
+      const result = new Map<string, number>();
+      for (const k of keys) {
+        const v = backingClients.get(k);
+        if (v !== undefined) result.set(k, v);
+      }
+      return result;
+    },
+    async putBatch(entries) {
+      counts.putBatch++;
+      for (const [k, v] of Object.entries(entries)) {
+        if (typeof v === 'number') backingClients.set(k, v);
+        else backingTotals.set(k, v);
+      }
+    },
+    async scheduleCleanup() {
+      counts.scheduleCleanup++;
+    },
+  };
+
+  const counter = new SpendCounter(countingStore);
+  const limits = { perMinute: 10, dayMicros: 1_000_000, monthMicros: 10_000_000 };
+  const fourClients = [
+    { key: 'ip:203.0.113.1', dayMicros: 500_000 },
+    { key: 'net:203.0.113.0/24', dayMicros: 500_000 },
+    { key: 'asn:14061', dayMicros: 500_000 },
+    { key: 'sess:abc', dayMicros: 500_000 },
+  ];
+  const fourKeys = fourClients.map((c) => c.key);
+  const t0 = Date.UTC(2026, 9, 14, 12, 0, 0);
+
+  // Cold paid consume with 4 uncached clients: 1 get, 1 getClients (all 4 keys), 1 putBatch
+  resetCounts();
+  const cold = await counter.consume('gemini', limits, 10_000, t0, fourClients);
+  assert.strictEqual(cold.allowed, true);
+  assert.strictEqual(counts.get, 1, 'Cold paid consume executes 1 totals get');
+  assert.strictEqual(counts.getClients, 1, 'Cold paid consume executes 1 batched getClients');
+  assert.strictEqual(counts.getClientsKeys[0].length, 4, 'Batched getClients requests all 4 client keys');
+  assert.strictEqual(counts.putBatch, 1, 'Cold paid consume executes 1 atomic putBatch');
+
+  // Warm paid consume with 4 cached clients: 0 get, 0 getClients, 1 putBatch
+  resetCounts();
+  const warm = await counter.consume('gemini', limits, 10_000, t0 + 1000, fourClients);
+  assert.strictEqual(warm.allowed, true);
+  assert.strictEqual(warm.dayMicros, 20_000);
+  assert.strictEqual(counts.get, 0, 'Warm paid consume executes 0 totals gets');
+  assert.strictEqual(counts.getClients, 0, 'Warm paid consume executes 0 client gets');
+  assert.strictEqual(counts.putBatch, 1, 'Warm paid consume executes 1 putBatch');
+
+  // Warm settle with 4 cached clients: 0 reads, 1 putBatch
+  resetCounts();
+  const settled = await counter.settle(-5_000, warm.period, t0 + 2000, fourKeys);
+  assert.strictEqual(settled.dayMicros, 15_000);
+  assert.strictEqual(counts.get, 0, 'Warm settle executes 0 totals gets');
+  assert.strictEqual(counts.getClients, 0, 'Warm settle executes 0 client gets');
+  assert.strictEqual(counts.putBatch, 1, 'Warm settle executes 1 putBatch');
+
+  // Zero-cost call: 0 reads and 0 writes while enforcing perMinute limits
+  const freeCounter = new SpendCounter(countingStore);
+  const freeLimits = { perMinute: 2, dayMicros: 0, monthMicros: 0 };
+  resetCounts();
+  assert.strictEqual((await freeCounter.consume('rakuten_api', freeLimits, 0, t0)).allowed, true);
+  assert.strictEqual((await freeCounter.consume('rakuten_api', freeLimits, 0, t0 + 1)).allowed, true);
+  const freeRefused = await freeCounter.consume('rakuten_api', freeLimits, 0, t0 + 2);
+  assert.strictEqual(freeRefused.allowed, false);
+  assert.strictEqual(freeRefused.reason, 'minute');
+  assert.strictEqual(counts.get, 0, 'Zero-cost calls execute 0 totals gets');
+  assert.strictEqual(counts.getClients, 0, 'Zero-cost calls execute 0 client gets');
+  assert.strictEqual(counts.putBatch, 0, 'Zero-cost calls execute 0 writes');
+  assert.strictEqual(counts.scheduleCleanup, 0, 'Zero-cost calls do not schedule cleanup');
+
+  // 5. capTarget routes zero-cost rate-limited buckets to per-bucket DO IDs and paid buckets to 'global'
+  assert.strictEqual(spendCapObjectName('rakuten_api'), 'rate:rakuten_api');
+  assert.strictEqual(spendCapObjectName('yahoo_api'), 'rate:yahoo_api');
+  assert.strictEqual(spendCapObjectName('open_beauty_facts'), 'rate:open_beauty_facts');
+  assert.strictEqual(spendCapObjectName('gemini'), 'global');
+  assert.strictEqual(spendCapObjectName('web_search'), 'global');
+  assert.strictEqual(spendCapObjectName('workers_ai'), 'global');
+  assert.strictEqual(spendCapObjectName(), 'global');
+
+  const routedNames: string[] = [];
+  const routingSpendCap = {
+    idFromName(name: string) {
+      routedNames.push(name);
+      return name;
+    },
+    get() {
+      return {
+        async fetch() {
+          return Response.json({
+            allowed: true,
+            minuteCount: 1,
+            dayMicros: 0,
+            monthMicros: 0,
+            period: { day: '2026-10-14', month: '2026-10' },
+          });
+        },
+      };
+    },
+  };
+  await withCloudflareEnv({ SPEND_CAP: routingSpendCap }, async () => {
+    await reserveSpend('rakuten_api', 0);
+    await reserveSpend('yahoo_api', 0);
+    await reserveSpend('open_beauty_facts', 0);
+    await reserveSpend('gemini', 1_000);
+    await reserveSpend('web_search', 1_000);
+    await reserveSpend('workers_ai', 1_000);
+  });
+  assert.deepStrictEqual(routedNames, [
+    'rate:rakuten_api',
+    'rate:yahoo_api',
+    'rate:open_beauty_facts',
+    'global',
+    'global',
+    'global',
+  ]);
+
+  // 6. UTC day rollover schedules alarm without inline list/delete, and alarm() deletes expired client: keys in batches of 128
+  const doStore = new Map<string, unknown>();
+  const today = utcDay(Date.now());
+  for (let i = 0; i < 260; i++) {
+    doStore.set(`client:2000-01-01:ip:198.51.100.${String(i).padStart(3, '0')}`, 100);
+  }
+  doStore.set(clientKey(today, 'ip:keep1'), 50);
+  doStore.set(clientKey(today, 'ip:keep2'), 60);
+  const doOps = { list: 0, delete: 0, deleteCounts: [] as number[], setAlarm: 0, get: 0, put: 0 };
+  let failDoPut = false;
+  const doStorage: import('../src/worker/spend-cap-object').DurableObjectStorageLike = {
+    get: (async <T>(keyOrKeys: string | string[]) => {
+      doOps.get++;
+      if (Array.isArray(keyOrKeys)) {
+        const res = new Map<string, T>();
+        for (const k of keyOrKeys) if (doStore.has(k)) res.set(k, doStore.get(k) as T);
+        return res;
+      }
+      return doStore.get(keyOrKeys) as T | undefined;
+    }) as import('../src/worker/spend-cap-object').DurableObjectStorageLike['get'],
+    put: (async <T>(keyOrEntries: string | Record<string, T>, value?: T) => {
+      doOps.put++;
+      if (failDoPut) throw new Error('disk full');
+      if (typeof keyOrEntries === 'string') doStore.set(keyOrEntries, value);
+      else for (const [k, v] of Object.entries(keyOrEntries)) doStore.set(k, v);
+    }) as import('../src/worker/spend-cap-object').DurableObjectStorageLike['put'],
+    async list<T>({ prefix, limit }: { prefix: string; limit: number }) {
+      doOps.list++;
+      const keys = [...doStore.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit);
+      return new Map(keys.map((k) => [k, doStore.get(k) as T]));
+    },
+    async delete(keys: string[]) {
+      doOps.delete++;
+      doOps.deleteCounts.push(keys.length);
+      for (const k of keys) doStore.delete(k);
+      return keys.length;
+    },
+    async setAlarm() {
+      doOps.setAlarm++;
+    },
+  };
+  const doObj = new SpendCapObject({ storage: doStorage });
+  const doConsumeRes = await doObj.fetch(
+    new Request('https://spend-cap/consume', {
+      method: 'POST',
+      body: JSON.stringify({ bucket: 'gemini', limits, costMicros: 1_000, clients: [{ key: 'ip:keep1', dayMicros: 500_000 }] }),
+    })
+  );
+  assert.strictEqual(doConsumeRes.status, 200);
+  assert.strictEqual(doOps.list, 0, 'consume never calls storage.list');
+  assert.strictEqual(doOps.delete, 0, 'consume never calls storage.delete');
+  assert.strictEqual(doOps.setAlarm, 1, 'day rollover schedules Durable Object alarm');
+
+  // Run alarm() in batches of 128 until no expired keys remain (260 = 128 + 128 + 4)
+  await doObj.alarm();
+  assert.deepStrictEqual(doOps.deleteCounts, [128]);
+  assert.strictEqual(doOps.setAlarm, 2, 'alarm reschedules itself when more expired keys remain');
+  await doObj.alarm();
+  assert.deepStrictEqual(doOps.deleteCounts, [128, 128]);
+  assert.strictEqual(doOps.setAlarm, 3, 'alarm reschedules itself again for the final 4 keys');
+  await doObj.alarm();
+  assert.deepStrictEqual(doOps.deleteCounts, [128, 128, 4]);
+  assert.strictEqual(doOps.setAlarm, 3, 'alarm stops rescheduling once no expired keys remain');
+  assert.strictEqual(
+    [...doStore.keys()].filter((k) => k.startsWith('client:2000-01-01:')).length,
+    0,
+    'All expired client keys were deleted'
+  );
+  assert.ok(doStore.has(clientKey(today, 'ip:keep1')), 'Today client key 1 preserved');
+  assert.ok(doStore.has(clientKey(today, 'ip:keep2')), 'Today client key 2 preserved');
+
+  // 7. Simulated putBatch error invalidates cached state and returns 500 -> reserveSpend fails closed with 'unavailable'
+  const prevGets = doOps.get;
+  failDoPut = true;
+  const failingCap = {
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: (url: string, init?: RequestInit) => doObj.fetch(new Request(url, init)) }),
+  };
+  let limitReason: string | null = null;
+  let ticket: unknown = 'not-null';
+  await withCloudflareEnv({ SPEND_CAP: failingCap }, async () => {
+    await withUsageRoute('test', async () => {
+      ticket = await reserveSpend('gemini', 1_000);
+      limitReason = currentSpendLimit();
+    })();
+  });
+  assert.strictEqual(ticket, null, 'reserveSpend fails closed on DO 500');
+  assert.strictEqual(limitReason, 'unavailable', 'Refusal reason is unavailable on storage failure');
+
+  // Subsequent successful call must re-hydrate from storage (proving cache was invalidated on putBatch failure)
+  failDoPut = false;
+  const recoveredRes = await doObj.fetch(
+    new Request('https://spend-cap/consume', {
+      method: 'POST',
+      body: JSON.stringify({ bucket: 'gemini', limits, costMicros: 1_000, clients: [{ key: 'ip:keep1', dayMicros: 500_000 }] }),
+    })
+  );
+  assert.strictEqual(recoveredRes.status, 200);
+  const recoveredJson = (await recoveredRes.json()) as { allowed: boolean; dayMicros: number };
+  assert.strictEqual(recoveredJson.allowed, true);
+  assert.strictEqual(recoveredJson.dayMicros, 2_000, 'Failed write did not leak into cached totals');
+  assert.ok(doOps.get > prevGets, 'Cache was invalidated on putBatch failure so totals were re-hydrated from storage');
+
+  resetSpendCap();
+});
+
 test('324. Stitch sync: usage rows are priced like the spend cap (Gemini cached input at the cached price, thought tokens as output, the 2027-01-01 price step), capped and cache_hit cost nothing, web searches count ok and error, and the spend snapshot gives the share of SPEND_BUDGET_USD', async () => {
   const { estimateCostMicros, spendSnapshot, parseBudget, usageSql, utcPeriodStarts } = await import('../scripts/stitch-sync-lib');
   const row = (over: Record<string, unknown>) => ({
@@ -21094,8 +21451,116 @@ test('335. The privacy policy names the cookie Cloudflare sets on page open (cf_
   }
   assert.ok(article(5).includes('JavaScript Detections'));
   assert.ok(article(8).includes('同意をいただく前でも、ページを開いた時点で発行します'));
-  const { LEGAL_REVISED, LEGAL_VERSION } = await import('../src/lib/site');
-  assert.ok(LEGAL_REVISED >= '2026-12-23' && LEGAL_REVISED >= LEGAL_VERSION);
+  const { PRIVACY_REVISED } = await import('../src/lib/site');
+  assert.ok(PRIVACY_REVISED >= '2026-12-23');
+});
+
+test('329. ModalDialog splits into a fixed shrink-0 header and dedicated overflow-y-auto body when header is provided, preventing sticky header focus obscuration in BarcodeScannerModal while keeping non-header modals unchanged', async () => {
+  const { readFileSync } = await import('node:fs');
+  const modalSrc = readFileSync('src/components/ui/ModalDialog.tsx', 'utf8');
+  const scannerSrc = readFileSync('src/components/scanner/BarcodeScannerModal.tsx', 'utf8');
+  const labelSrc = readFileSync('src/components/label/LabelInputModal.tsx', 'utf8');
+
+  // 1. ModalDialog: optional header prop, flex column + overflow-hidden when header is provided, overflow-y-auto when omitted
+  assert.match(modalSrc, /header\?:\s*React\.ReactNode;/);
+  assert.ok(modalSrc.includes("hasHeader ? 'open:flex flex-col overflow-hidden' : 'overflow-y-auto'"));
+  assert.ok(modalSrc.includes('<div className="shrink-0">{header}</div>'));
+  assert.match(modalSrc, /<div className="flex-1 min-h-0 overflow-y-auto[^"]*">\{children\}<\/div>/);
+  // 既存の aria-labelledby・showModal・closedby・isOnBackdrop・fallbackFocus を保持
+  assert.ok(modalSrc.includes('aria-labelledby={labelledBy}'));
+  assert.ok(modalSrc.includes('dialog.showModal()'));
+  assert.ok(modalSrc.includes("closedby={canLightDismiss ? 'any' : undefined}"));
+  assert.ok(modalSrc.includes('e.target !== e.currentTarget'));
+  assert.ok(modalSrc.includes('fallbackRef.current?.()'));
+
+  // 2. BarcodeScannerModal: header prop に見出しを渡し、sticky top-0 を使わない
+  assert.match(scannerSrc, /<ModalDialog[\s\S]*?labelledBy="barcode-scanner-title"[\s\S]*?header=\{/);
+  assert.ok(!scannerSrc.includes('sticky top-0'), 'BarcodeScannerModal must not pin a sticky header inside the scrollport');
+  assert.ok(!scannerSrc.includes('sticky '), 'BarcodeScannerModal must not use sticky positioning');
+  const headerPropPos = scannerSrc.indexOf('header={');
+  const titlePos = scannerSrc.indexOf('id="barcode-scanner-title"');
+  const bodyPos = scannerSrc.indexOf('/* Scanner Viewport */');
+  const formPos = scannerSrc.indexOf('<form onSubmit={handleManualSubmit}');
+  assert.ok(headerPropPos >= 0 && titlePos > headerPropPos && bodyPos > titlePos && formPos > bodyPos);
+
+  // 3. LabelInputModal: header を使わず既存の <form> レイアウトを維持
+  assert.match(labelSrc, /<ModalDialog labelledBy="label-input-title" onClose=\{close\} sheet fallbackFocus=\{fallbackFocus\} lightDismiss=\{false\}>/);
+  assert.ok(!labelSrc.includes('header={'));
+});
+
+test('329. ScrollRegion: shared keyboard-focusable scroll container is adopted across chat, routine sidebar, and search tray with :focus-visible outline', async () => {
+  const { readFileSync } = await import('node:fs');
+  const scrollRegion = readFileSync('src/components/ui/ScrollRegion.tsx', 'utf8');
+  assert.match(scrollRegion, /role="region"/);
+  assert.match(scrollRegion, /tabIndex=\{tabIndex\}/);
+  assert.match(scrollRegion, /relative overflow-y-auto/);
+  assert.match(scrollRegion, /ResizeObserver/);
+
+  const messageList = readFileSync('src/components/chat/MessageList.tsx', 'utf8');
+  assert.match(messageList, /<ScrollRegion\b[^>]*aria-label="会話の履歴"/);
+
+  const routineSidebar = readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8');
+  assert.match(routineSidebar, /<ScrollRegion\b[^>]*aria-label="比較リストの内容"/);
+
+  const scrollWithFade = readFileSync('src/components/search/ScrollWithFade.tsx', 'utf8');
+  assert.match(scrollWithFade, /<ScrollRegion\b/);
+  assert.match(scrollWithFade, /検索候補の一覧/);
+
+  const globalsCss = readFileSync('src/app/globals.css', 'utf8');
+  assert.match(
+    globalsCss,
+    /:where\(\[tabindex=['"]0['"]\]\):focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--color-primary\);[\s\S]*?outline-offset:\s*-2px;/,
+  );
+});
+
+test('Accessibility primitives: persistent LiveRegion and FormField semantics across OwnerForm, BarcodeScannerModal, ChatInputBar/SpendLimitNotice, RoutineExportDialog, and LabelInputModal', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+
+  // Shared LiveRegion primitive keeps node mounted, maps polite->status and assertive->alert, and collapses empty spacing without display:none
+  const liveRegion = read('src/components/ui/LiveRegion.tsx');
+  assert.ok(liveRegion.includes("const role = mode === 'assertive' ? 'alert' : 'status';"));
+  assert.ok(liveRegion.includes('empty:m-0 empty:p-0 empty:min-h-0'));
+  assert.ok(!liveRegion.includes('empty:hidden'), 'must not use display:none on empty live regions');
+
+  // Shared FormField primitive binds stable IDs, required, aria-invalid, and aria-describedby
+  const formField = read('src/components/ui/FormField.tsx');
+  assert.ok(formField.includes('useId()'));
+  assert.ok(formField.includes('required: required || undefined'));
+  assert.ok(formField.includes("'aria-invalid': invalid ? true : undefined"));
+  assert.ok(formField.includes("'aria-describedby': describedByIds"));
+
+  // OwnerForm: persistent status and alert LiveRegions + useFormField on owner-key input, clears error on edit
+  const ownerForm = read('src/components/owner/OwnerForm.tsx');
+  assert.ok(ownerForm.includes("useFormField({ id: 'owner-key', required: true, invalid: isError })"));
+  assert.ok(ownerForm.includes('<LiveRegion mode="polite" as="p"'));
+  assert.ok(ownerForm.includes('<LiveRegion mode="assertive" as="p" id={keyField.errorId}'));
+  assert.ok(ownerForm.includes('if (isError) setMessage(null);'));
+
+  // BarcodeScannerModal: persistent alert LiveRegion inside ModalDialog + useFormField on manual input, clears error on edit
+  const scanner = read('src/components/scanner/BarcodeScannerModal.tsx');
+  assert.ok(scanner.includes('useFormField({ required: true, invalid: isManualError })'));
+  assert.ok(scanner.includes('<LiveRegion mode="assertive" id={barcodeField.errorId}>'));
+  assert.ok(scanner.includes('{...barcodeField.inputProps}'));
+  assert.ok(scanner.includes('if (manualInvalid) {'));
+
+  // ChatInputBar + SpendLimitNotice: persistent LiveRegion wraps SpendLimitNotice, no role="status" on conditionally mounted banner
+  const chatInput = read('src/components/chat/ChatInputBar.tsx');
+  const spendNotice = read('src/components/chat/SpendLimitNotice.tsx');
+  assert.match(chatInput, /<LiveRegion mode="polite">\s*\{spendLimit && <SpendLimitNotice/);
+  assert.ok(!spendNotice.includes('role="status"'), 'SpendLimitNotice must not mount role="status" conditionally');
+
+  // RoutineExportDialog: qrSkipped warning and status line both live inside persistent LiveRegions inside ModalDialog
+  const routineExport = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.match(routineExport, /<LiveRegion mode="polite">\s*\{rendered\?\.qrSkipped && \(/);
+  assert.ok(routineExport.includes('<LiveRegion as="p" mode="polite" className="text-xs text-ink-muted min-h-4">'));
+
+  // LabelInputModal: ingredient textarea wired with useFormField to persistent alert LiveRegion, clears error on edit
+  const labelModal = read('src/components/label/LabelInputModal.tsx');
+  assert.ok(labelModal.includes('useFormField({ required: true, invalid: isError })'));
+  assert.ok(labelModal.includes('<LiveRegion mode="assertive" id={ingredientsField.errorId}>'));
+  assert.ok(labelModal.includes('{...ingredientsField.inputProps}'));
+  assert.ok(labelModal.includes('if (isError) clearError();'));
 });
 
 test('329. Result card share CTA and visual summary export: non-sample DifferentialResultCard exposes onExportImage above MedicalNotice; isSummaryEligible includes user_label, shop_yahoo and shop_listing for ExportReminderDialog and 1080x1350 PNG summary while serializeRoutine, encodeShareLink and QR/iTXt stay restricted to isPersistable products', async () => {
