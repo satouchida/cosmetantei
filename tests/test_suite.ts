@@ -19044,6 +19044,135 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
   }
 });
 
+test('319. Per-ingredient rule and standard evaluations are cached without changing results: getOrGenerateIngredientExplanation keeps the rule result per normalized name without the caller\'s spelling and returns each caller\'s own spelling (nameJa, aliases, and nameEn for unrated names), long names are not kept; findStandardEntry answers from an exact-name index and a bounded cache with the same first match as the linear scan (exact names before name patterns, EXCEPT exclusions); alternativeGateReason gives the same reasons for standards, quasi-drugs, abbreviated names and avoided names', async () => {
+  const service = await import('../src/lib/services/dynamic-ingredient-service');
+  const rules = await import('../src/lib/analyzer/ingredient-rules');
+  const standards = await import('../src/lib/analyzer/jp-standards');
+  const { COSMETIC_STANDARD } = await import('../src/lib/data/cosmetic-standards-jp');
+  const { alternativeGateReason } = await import('../src/lib/analyzer/alternative-gate');
+  const { normalizeIngredientName, abbreviateIngredientName } = await import('../src/lib/utils/ingredient-name');
+
+  // 1. Layer 2: two spellings of one name share one cache entry, and each gets its own spelling back
+  service.clearRuleTemplateCacheForTests();
+  for (const [first, second] of [
+    ['Foo Unknownium', 'foo unknownium'], // どのルールにも当たらない：英語名も表記のまま
+    ['ローズ水', 'ローズ 水'], // ルールに当たる（植物の蒸留水）
+  ]) {
+    assert.strictEqual(normalizeIngredientName(first), normalizeIngredientName(second));
+    const before = service.ruleTemplateCacheSizeForTests();
+    for (const raw of [first, second, first]) {
+      const got = service.getOrGenerateIngredientExplanation(raw);
+      // 同じ項目・同じ順（JSON が同じ）
+      assert.strictEqual(JSON.stringify(got), JSON.stringify(rules.generateIngredientExplanation(raw)), raw);
+      assert.strictEqual(got.nameJa, raw);
+      assert.deepStrictEqual(got.aliases, [raw]);
+    }
+    assert.strictEqual(service.ruleTemplateCacheSizeForTests(), before + 1, `${first}: one entry per normalized name`);
+  }
+  // main（キャッシュの前）の出力そのもの（項目の順も JSON で比べる）
+  const unrated = '刺激性や肌との相性を判断できないため、気になる場合は「AIでさらに詳しく調べる」で確認するか、腕の内側などの目立たない部分で試してから使用してください。';
+  const snapshots: Record<string, object> = {
+    dimethoxane: { id: 'dyn_dimethoxane', nameJa: 'dimethoxane', aliases: ['dimethoxane'], nameEn: 'dimethoxane', category: 'other', riskLevel: 'unknown', reasonJa: 'この成分はコスメ探偵の成分データに登録がなく、刺激性を評価できていません。', sensitiveSkinAdviceJa: unrated },
+    DIMETHOXANE: { id: 'dyn_dimethoxane', nameJa: 'DIMETHOXANE', aliases: ['DIMETHOXANE'], nameEn: 'DIMETHOXANE', category: 'other', riskLevel: 'unknown', reasonJa: 'この成分はコスメ探偵の成分データに登録がなく、刺激性を評価できていません。', sensitiveSkinAdviceJa: unrated },
+    ローズ水: { id: 'dyn_ローズ水', nameJa: 'ローズ水', aliases: ['ローズ水'], nameEn: 'Botanical Water / Hydrosol', category: 'other', riskLevel: 'low_caution', reasonJa: '植物を水蒸気蒸留したときに得られる芳香蒸留水（花水）などで、植物の香りの成分を微量に含みます。', sensitiveSkinAdviceJa: '精油と同じ香りの成分を微量に含むため、香料や精油で肌荒れしやすい方は、気にしておくとよいでしょう。' },
+  };
+  for (const pass of ['cold', 'warm']) {
+    for (const [raw, expected] of Object.entries(snapshots)) {
+      assert.strictEqual(JSON.stringify(service.getOrGenerateIngredientExplanation(raw)), JSON.stringify(expected), `${pass} ${raw}`);
+    }
+  }
+  assert.strictEqual(service.getOrGenerateIngredientExplanation('foo unknownium').nameEn, 'foo unknownium');
+  assert.strictEqual(service.getOrGenerateIngredientExplanation('Foo Unknownium').nameEn, 'Foo Unknownium');
+  // 共有して覚える部分には、送った人の表記が入らない（正規化で変わらない名前で、id 以外のどの項目にも入っていないこと）
+  const plain = 'zzqxunknownium';
+  assert.strictEqual(normalizeIngredientName(plain), plain);
+  const template = rules.ruleTemplate(plain);
+  assert.strictEqual(template.nameEn, undefined);
+  assert.ok(!Object.entries(template).some(([key, value]) => key !== 'id' && JSON.stringify(value)?.includes(plain)));
+  // 返した結果を書き換えても、覚えた結果は変わらない
+  const mutated = service.getOrGenerateIngredientExplanation('ローズ水');
+  mutated.aliases.push('x');
+  (mutated as { reasonJa: string }).reasonJa = 'changed';
+  assert.notStrictEqual(service.getOrGenerateIngredientExplanation('ローズ水').reasonJa, 'changed');
+  assert.deepStrictEqual(service.getOrGenerateIngredientExplanation('ローズ水').aliases, ['ローズ水']);
+  // 長い名前は覚えない（よく出る成分を追い出さない）
+  const size = service.ruleTemplateCacheSizeForTests();
+  const long = 'ほにゃ'.repeat(100);
+  assert.strictEqual(service.getOrGenerateIngredientExplanation(long).nameJa, long);
+  assert.strictEqual(service.ruleTemplateCacheSizeForTests(), size);
+  // 成分DBの成分は Layer 1（ルールのキャッシュには入らない）
+  assert.strictEqual(service.getOrGenerateIngredientExplanation('グリセリン').id, findMatchingKnownIngredient('グリセリン')?.id);
+  assert.strictEqual(service.ruleTemplateCacheSizeForTests(), size);
+
+  // 2. findStandardEntry: same answer as the linear scan it replaces, cold and warm
+  const except = /オキシ塩化ビスマス|ビスマスオキシクロリド|bismuthoxy(de)?chloride|bismuthoxidechloride/;
+  const linear = (norm: string, abbreviated: string) => {
+    if (!norm) return undefined;
+    const named = COSMETIC_STANDARD.find((entry) =>
+      entry.names.some((n) => {
+        const key = normalizeIngredientName(n);
+        return !!key && [key, abbreviateIngredientName(key)].some((k) => k === norm || k === abbreviated);
+      })
+    );
+    if (named) return named;
+    return COSMETIC_STANDARD.find(
+      (entry) => entry.namePattern?.test(norm) && !(entry.nameJa === 'オキシ塩化ビスマス以外のビスマス化合物' && except.test(norm))
+    );
+  };
+  const names = [
+    ...COSMETIC_STANDARD.flatMap((entry) => entry.names),
+    'ピリチオンZn', 'ラウロイルサルコシンNa', 'メチルパラベン', 'プロピルパラベンNa', 'パラオキシ安息香酸エチル', '酸化ビスマス', 'オキシ塩化ビスマス',
+    'ビスマスオキシクロリド', 'チメロサール', '感光素201号', 'セレン化硫黄', '水', 'グリセリン', '', 'x'.repeat(250),
+  ];
+  standards.clearStandardCacheForTests();
+  for (const pass of ['cold', 'warm']) {
+    for (const name of names) {
+      const norm = normalizeIngredientName(name);
+      for (const [a, b] of [[norm, abbreviateIngredientName(norm)], [norm, norm], [abbreviateIngredientName(norm), norm]]) {
+        assert.strictEqual(standards.findStandardEntry(a, b), linear(a, b), `${pass} ${a} / ${b}`);
+      }
+    }
+  }
+  assert.strictEqual(standards.findStandardEntry(normalizeIngredientName('オキシ塩化ビスマス')), undefined, 'EXCEPT keeps bismuth oxychloride out');
+  assert.strictEqual(standards.findStandardEntry(normalizeIngredientName('酸化ビスマス'))?.nameJa, 'オキシ塩化ビスマス以外のビスマス化合物');
+  // 照合は覚えておく（同じ名前で2回目は増えない）。長い名前は覚えない
+  standards.clearStandardCacheForTests();
+  standards.findStandardEntry('ホウ酸');
+  standards.findStandardEntry('ホウ酸');
+  standards.findStandardEntry('ほにゃら');
+  standards.findStandardEntry('ほにゃら');
+  standards.findStandardEntry('x'.repeat(250));
+  assert.strictEqual(standards.standardCacheSizeForTests(), 2);
+
+  // 3. alternativeGateReason: the same reasons as before the caches (checked against main on 432,000 product checks)
+  const cream = (extra: string, overrides: Partial<Product> = {}) =>
+    verifiedProduct({ brand: 'キュレル', ingredients: ['水', 'グリセリン', 'BG', 'スクワラン', 'トコフェロール', extra], ...overrides });
+  const reason = (avoid: { nameJa: string }[], product: Product) => alternativeGateReason(avoid)(product);
+  assert.strictEqual(reason([], cream('ホウ酸')), 'standard');
+  assert.strictEqual(reason([], cream('ホウ酸', { isQuasiDrug: true })), 'ok', 'quasi-drugs are outside the cosmetic standard');
+  assert.strictEqual(reason([], cream('酸化ビスマス')), 'standard', 'name pattern');
+  assert.strictEqual(reason([], cream('オキシ塩化ビスマス')), 'ok', 'EXCEPT');
+  assert.strictEqual(reason([], cream('ラウロイルサルコシンNa')), 'standard', 'abbreviated name');
+  assert.strictEqual(reason([], cream('ラウロイルサルコシンNa', { name: '洗顔フォーム', category: 'cleanser' })), 'ok', 'allowed in rinse-off');
+  assert.strictEqual(reason([], cream('メチルパラベン')), 'ok');
+  assert.strictEqual(reason([{ nameJa: 'エタノール' }], cream('フェノキシエタノール')), 'ok', 'a known ingredient is not matched by part of its name');
+  assert.strictEqual(reason([{ nameJa: 'エタノール' }], cream('エタノール')), 'suspect');
+  assert.strictEqual(reason([{ nameJa: 'エタノール' }], cream('ほにゃエタノールエキス')), 'suspect', 'an unknown name is matched by part of its name');
+  assert.strictEqual(reason([{ nameJa: 'Phenoxyethanol' }], cream('フェノキシエタノール')), 'suspect', 'English name');
+  assert.strictEqual(reason([{ nameJa: 'ほにゃら成分' }], cream('ほにゃら成分')), 'suspect', 'exact unknown name');
+  assert.strictEqual(reason([{ nameJa: 'グリセ' }], cream('グリセリン')), 'ok');
+  // 同じ確認の関数で何度呼んでも期待した理由のまま（成分名ごとに覚えた結果を、製品ごとの確認に使っても変わらない）
+  const gate = alternativeGateReason([{ nameJa: 'エタノール' }]);
+  const expected: [Product, string][] = [
+    [cream('ホウ酸', { isQuasiDrug: true }), 'ok'], // 医薬部外品が先：基準の照合はまだしていない
+    [cream('ほにゃエタノールエキス'), 'suspect'],
+    [cream('フェノキシエタノール'), 'ok'],
+    [cream('ホウ酸'), 'standard'], // 同じ名前でも、化粧品なら基準で外す
+    [cream('ホウ酸', { isQuasiDrug: true }), 'ok'], // 照合を覚えたあとも、医薬部外品は対象外
+  ];
+  for (let pass = 0; pass < 2; pass++) for (const [product, reason] of expected) assert.strictEqual(gate(product), reason, `${pass} ${product.ingredients.at(-1)}`);
+});
+
 test('316. Just-in-time consent: the top page and the offline sample work before consent; server actions, typeahead, PR links, label photos and list imports ask first and resume on consent; nothing is written to localStorage before consent; ?sample=1 and ?q= campaign links (privacy policy Art. 8, 2026-12-19)', async () => {
   const { readFileSync } = await import('node:fs');
   const read = (path: string) => readFileSync(path, 'utf8');
