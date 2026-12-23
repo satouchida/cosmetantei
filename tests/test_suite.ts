@@ -507,7 +507,7 @@ test('13. Dynamic ingredient explanation generation & caching on uncataloged raw
 
   for (const ing of analysis.ingredients) {
     assert.ok(ing.matchedKnown, `Ingredient ${ing.rawName} must have matchedKnown`);
-    assert.ok(ing.matchedKnown.reasonJa, `Ingredient ${ing.rawName} must have reasonJa`);
+    assert.ok(ing.reasonJa, `Ingredient ${ing.rawName} must have reasonJa`);
     assert.ok(ing.matchedKnown.sensitiveSkinAdviceJa, `Ingredient ${ing.rawName} must have sensitiveSkinAdviceJa`);
   }
 });
@@ -4873,7 +4873,8 @@ test('87. Unrated ingredients are evaluated by AI one per call, shared, capped a
   assert.strictEqual(level('テスト油エー').riskLevel, 'safe');
   assert.strictEqual(level('テスト油エー').aiEvaluated, true);
   assert.strictEqual(level('テスト油エー').matchedKnown?.evidenceJa, 'CIR の安全性評価による。');
-  assert.deepStrictEqual(level('テスト油エー').matchedKnown?.aliases, ['テスト油エー']);
+  assert.strictEqual(level('テスト油エー').matchedKnown?.id, 'ai_x');
+  assert.strictEqual(level('テスト油エー').normalizedJa, 'テスト油エー');
   assert.strictEqual(level('香料').riskLevel, 'high_irritant');
   assert.strictEqual(level('香料').aiEvaluated, undefined);
   assert.strictEqual(level('ココ硫酸Na').riskLevel, 'moderate_irritant');
@@ -6930,6 +6931,10 @@ test('110. Usable products: the browser store (lazy read, other tabs, failed sav
   const browser = fakeBrowser();
   browser.install();
   resetUsableForTests();
+  // 同意した後の保存（同意の前に保存しないことは test 316）
+  const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+  resetConsentForTests();
+  giveConsent();
   try {
     // 最初に読むときだけ保存先を読み、同じ配列を返し続ける（useSyncExternalStore が再描画を繰り返さない）
     browser.data.set(KEY, JSON.stringify([entry(p('E'))]));
@@ -7020,6 +7025,7 @@ test('110. Usable products: the browser store (lazy read, other tabs, failed sav
   } finally {
     browser.uninstall();
     resetUsableForTests();
+    resetConsentForTests();
   }
 });
 
@@ -7229,9 +7235,11 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'search/ScrollWithFade': 'inside LiveSearchCandidateTray (scroll area, no layout of its own)',
     'legal/LegalPage': 'checked at /terms and /privacy',
     'legal/ContactEmail': 'inside LegalLinks and the contact sections of /terms and /privacy',
+    'legal/useConsentGate': 'hook that opens ConsentDialog (shown in /dev/gallery) when a server action or a PR link needs consent',
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
+    'ui/ManualCopyField': 'inside InAppBrowserBanner, RoutineExportDialog and BugReportLink when copying fails (checked in /dev/gallery)',
     'ui/emoji': 'helper',
   };
   const components = readdirSync('src/components', { recursive: true, encoding: 'utf8' })
@@ -8020,7 +8028,7 @@ test('128. Spend limits reach the screen: the route says which limit refused, th
 
     // ブラウザ：apiFetch がヘッダーを読む。画面は入力欄の上に出す。写真の読み取りの上限は専用の文
     const { readFileSync } = await import('node:fs');
-    assert.match(readFileSync('src/lib/client/api-fetch.ts', 'utf8'), /noticeSpendLimit\(await fetch/);
+    assert.match(readFileSync('src/lib/client/api-fetch.ts', 'utf8'), /const retried = await fetch\([^;]*;[\s\S]*?return noticeSpendLimit\(retried\);/);
     assert.match(readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8'), /<SpendLimitNotice reason=\{spendLimit\.reason\}/);
     assert.match(readFileSync('src/app/api/label/read/route.ts', 'utf8'), /error: spendLimitMessage\(limit\)/);
     // チャット：上限で Web を調べられなかったときは「見つかりませんでした」と言わない（2か所）
@@ -8063,7 +8071,9 @@ test('129. Launch readiness: terms and privacy state the β, the limits, bug rep
   assert.match(contact, /^'use client';/);
   assert.match(contact, /useSyncExternalStore\(\s*noSubscribe,\s*\(\) => true,\s*\(\) => false\s*\)/);
   assert.ok(contact.includes("if (!inBrowser) return <span>{CONTACT_EMAIL_TEXT}</span>;"));
-  assert.ok(contact.includes("href={inBrowser ? bugReportMailto() : '/terms#contact'}"));
+  // 不具合の報告：描画の前は窓口へのリンク、描画の後はメール（test 320：アドレスのコピー）
+  assert.match(contact, /if \(!inBrowser\) \{\s*return \(\s*<a href="\/terms#contact"/);
+  assert.ok(contact.includes('<a href={bugReportMailto()} className={className}>'));
   assert.ok(terms.includes('<h2 id="contact">お問い合わせ窓口</h2>'));
 
   // 利用規約：β版・上限（止まるものと使えるもの）・ご意見等。免責の言葉は足さない（test 109）
@@ -9828,10 +9838,13 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   assert.strictEqual(shouldOfferExport({ ...base, changedSinceExport: false }), false, 'Not again after an export of the same lists');
   assert.strictEqual(shouldOfferExport({ ...base, off: true }), false, '「今後表示しない」');
   assert.strictEqual(shouldOfferExport({ ...base, otherDialogOpen: true }), false, 'Never over another dialog');
-  // 「今後このお知らせを表示しない」は製品の情報を入れずに保存する
+  // 「今後このお知らせを表示しない」は製品の情報を入れずに保存する（同意した後。同意の前は保存しない：test 316）
   const browser = fakeBrowser();
   browser.install();
   resetExportReminderForTests();
+  const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+  resetConsentForTests();
+  giveConsent();
   try {
     assert.strictEqual(isExportReminderOff(), false);
     turnOffExportReminder();
@@ -9840,6 +9853,7 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   } finally {
     browser.uninstall();
     resetExportReminderForTests();
+    resetConsentForTests();
   }
 
   // 画面：登録は2つ（「今使っている」のボタンは無い）。1つの製品は1つのリストだけ。クリアはリストの名前つきで確かめる。
@@ -9867,9 +9881,9 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   const exportDialog = readFileSync('src/components/routine/RoutineExportDialog.tsx', 'utf8');
   assert.match(exportDialog, /usableProducts: snapshot\.usable\s*\.filter\(\(e\) => isPersistable\(e\.product\)\)/);
   assert.match(exportDialog, /badCount: snapshot\.badProducts\.filter\(isPersistable\)\.length/);
-  // おすすめは、画像に入る肌荒れしたコスメがあるときだけ。同意の前は出さない
+  // おすすめは、画像に入る肌荒れしたコスメがあるときだけ。同意の確認画面の上には出さない
   assert.match(chat, /badCount: badProducts\.filter\(isPersistable\)\.length/);
-  assert.match(chat, /consented !== true,\s*\};/);
+  assert.match(chat, /isDrawerModal \|\|\s*isConsentOpen,\s*\};/);
   // 移す先が上限なら、何も消さない（移すことも勧めない）。肌荒れしたコスメは最新の値（badRef）で数える
   assert.ok(!/setBadState\(\(prev\)/.test(chat) && !chat.includes('setBadProducts'), 'The bad list changes only through updateBad');
   assert.match(chat, /const moveToList = [\s\S]*?badRef\.current\.length >= MAX_ROUTINE_PRODUCTS[\s\S]*?return;[\s\S]*?latest\.length >= MAX_USABLE[\s\S]*?return;/);
@@ -10654,7 +10668,7 @@ test('166. Sub-kinds: names → kind and sub-kind, the drop and rank rules, the 
     assert.ok(!cardIds.includes('sub_wash_foam') && !cardIds.includes('sub_cleanser_plain'), JSON.stringify(cardIds));
 
     // 比較リスト：肌荒れしたコスメに多い下位の種類（同数なら無し）
-    const hand1 = saved('bad_hand1', 'ワル ハンドクリーム', 'cream');
+    const hand1 = saved('bad_hand1', 'ワル ハンドクリーム', 'cream', { ingredients: ['水', '香料'] });
     const hand2 = saved('bad_hand2', 'ワル2 ハンドクリーム', 'cream');
     const milk1 = saved('bad_milk', 'ワル 乳液', 'cream');
     assert.strictEqual(mostCommonSubKind([hand1, hand2, milk1, saved('bad_toner', 'ワル 拭き取り化粧水', 'toner')], 'cream'), 'hand');
@@ -10850,7 +10864,7 @@ test('167. Form and use: read from names, rank (never drop) saved and shop candi
     const req = alternativeRequestFromProduct(mist);
     assert.deepStrictEqual(req.profile, { form: 'mist' });
     assert.ok(!JSON.stringify(req.profile).includes('アスリズム'));
-    const bads = [sun('bad1', 'ワルA UVスプレー'), sun('bad2', 'ワルB UVミスト'), sun('bad3', 'ワルC UVジェル')];
+    const bads = [sun('bad1', 'ワルA UVスプレー', { ingredients: ['水', '香料'] }), sun('bad2', 'ワルB UVミスト'), sun('bad3', 'ワルC UVジェル')];
     assert.strictEqual(mostCommonForm(bads, 'sunscreen'), 'mist');
     assert.strictEqual(mostCommonForm(bads.slice(1), 'sunscreen'), undefined, 'A tie gives no form');
     assert.deepStrictEqual(alternativeRequestFromRoutine({ currentlyUsing: [], badProducts: bads, safeProducts: [] })?.profile, { form: 'mist' });
@@ -12941,7 +12955,7 @@ test('194. 「グリセリンフリー」「パラベンフリー」 avoid that 
   assert.match(read('src/components/chat/AnalysisCardHeader.tsx'), /\{brandLine\(product\)\}/);
   // リストの行は shownLabels（お店の商品は listingCardLabels、ほかは brandLine。docs/plans/shop-card-names-day3.md「Step 5」）
   assert.match(read('src/components/routine/ProductRow.tsx'), /const labels = shownLabels\(product\)[\s\S]*\{labels\.brand\}/);
-  assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 2);
+  assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 3);
   for (const f of ['src/components/chat/AnalysisCardHeader.tsx', 'src/components/routine/ProductRow.tsx', 'src/components/chat/DifferentialResultCard.tsx', 'src/components/chat/AmazonAlternativeCard.tsx', 'src/components/search/ShopProductSummary.tsx', 'src/components/chat/ProductSuggestionCard.tsx']) {
     assert.doesNotMatch(read(f), /\{(p|product)\.brand\}/, f);
   }
@@ -15731,7 +15745,7 @@ test('257. Saved kinds: a product saved as 「その他」 gets its kind from it
   assert.notStrictEqual(soundKey('Serum 10'), soundKey('Serum 100'));
 
   // Step 4：メイク用品の肌荒れしたコスメは、その語で探す（種類の語かは AI が確かめる）
-  const powder = P('t257_powder', 'キャンメイク', 'マシュマロフィニッシュパウダー');
+  const powder = { ...P('t257_powder', 'キャンメイク', 'マシュマロフィニッシュパウダー'), ingredients: ['タルク', '香料'] };
   assert.strictEqual(makeupWordIn(powder.name), 'フェイスパウダー');
   const fromList = alternativeRequest('💡 原因候補を含まないアイテムは？', { badProducts: [powder], safeProducts: [], currentlyUsing: [] })!;
   assert.strictEqual(fromList.askedItem, 'フェイスパウダー');
@@ -17313,8 +17327,9 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   const dialog = read('src/components/routine/RoutineExportDialog.tsx');
   assert.ok(dialog.includes('setResult({ includeData, rendered: { blob, url, shareUrl, qrSkipped: includeData && !shareUrl } });'));
   assert.ok(dialog.includes('const shareUrl = includeData ? await encodeShareLink(snapshot) : null;'));
-  assert.ok(dialog.includes('await navigator.clipboard.writeText(rendered.shareUrl);'));
-  assert.ok(dialog.includes("setStatus('共有リンクをコピーしました');") && dialog.includes("setStatus('コピーできませんでした。');"));
+  // コピーできないとき（アプリ内ブラウザなど）は、選んでコピーできる欄にリンクを出す（test 320）
+  assert.ok(dialog.includes('if (await copyText(url)) {'));
+  assert.ok(dialog.includes("setStatus('共有リンクをコピーしました');") && dialog.includes('setManualCopyUrl(url);'));
   assert.match(dialog, /\{rendered\?\.shareUrl && \(\s*<button type="button" onClick=\{copyLink\} className=\{`col-span-2 \$\{buttonSecondaryCompact\}`\}>/);
   assert.ok(dialog.includes('<span>共有リンクを<wbr />コピー</span>'));
   // 結果は role="status" の行に出る（読み上げられる）
@@ -18173,13 +18188,20 @@ test('300. The consent dialog says in one sentence what the site does, right und
   const { readFileSync } = await import('node:fs');
   const dialog = readFileSync('src/components/legal/ConsentDialog.tsx', 'utf8');
   const lead = '肌荒れの原因になりうる成分の候補と、その候補を含まない商品を探せます（登録不要・現在無料）。';
-  // 見出し → 説明の1文 → 注意の箇条書きの順（読み上げもこの順）
-  const order = /<h2 id="consent-title"[^>]*>\s*ご利用の前に\s*<\/h2>\s*<p[^>]*>([^<]+)<\/p>\s*<ul/.exec(dialog);
-  assert.ok(order, 'heading, lead, list in this order');
+  // 見出し（と、同じ行の閉じるボタン）→ 説明の1文 → 注意の箇条書きの順（読み上げもこの順）。
+  // 使うときに開く確認画面（useConsentGate.tsx）は、説明の1文の代わりに、なぜ今同意が要るかを出す
+  const order = /<h2 id="consent-title"[^>]*>\s*ご利用の前に\s*<\/h2>[\s\S]*?<\/div>\s*<p[^>]*>\s*\{reason \?\? '([^']+)'\}\s*<\/p>\s*<ul/.exec(dialog);
+  assert.ok(order, 'heading, lead (or the reason), list in this order');
   assert.strictEqual(order[1], lead);
+  const { CONSENT_REASONS } = await import('../src/components/legal/consent-reasons');
+  for (const reason of Object.values(CONSENT_REASONS)) {
+    // 説明の1文（50字）より短い（スマホの小さい画面で、ボタンが下に押し出されない）
+    assert.ok([...reason].length <= [...lead].length, reason);
+  }
   // 言い方の決まり（安全の保証・診断の言い方をしない）。「現在無料」は利用規約第5条第2項（β版として無料）、「登録不要」は第1項
   const { hasProhibitedClaim } = await import('../src/lib/wording');
   assert.ok(!hasProhibitedClaim(lead));
+  for (const reason of Object.values(CONSENT_REASONS)) assert.ok(!hasProhibitedClaim(reason), reason);
   const terms = readFileSync('src/app/terms/page.tsx', 'utf8');
   assert.ok(terms.includes('現在β版として無料で提供しています') && terms.includes('ユーザー登録、アカウント開設、ログイン等を必要とせず'));
   // 余白を詰めた（収まることは Playwright で測った：375×600 で「同意して利用を始める」の下端が 584px、360×640 で 624px。
@@ -18194,9 +18216,11 @@ test('300. The consent dialog says in one sentence what the site does, right und
     '<a href="/terms" target="_blank" rel="noopener"',
     '<a href="/privacy" target="_blank" rel="noopener"',
     'をご確認のうえ、同意して利用を始めてください。',
-    'onClick={giveConsent}',
+    'onClick={agree}',
     '同意して利用を始める',
   ]) assert.ok(dialog.includes(text), text);
+  assert.match(dialog, /const agree = \(\) => \{\s*giveConsent\(\);\s*onConsent\?\.\(\);\s*\};/);
+  assert.match(dialog, /className=\{`-my-3 -mr-3 \$\{iconButton\}`\} aria-label="同意せずに閉じる"/);
   assert.strictEqual((dialog.match(/<li>/g) ?? []).length, 3);
   assert.doesNotMatch(dialog, /style=\{\{/);
 });
@@ -18251,8 +18275,11 @@ test('301. Sample products (sample_, example ingredients under a real product na
   // 書き出しの画面：サンプルの比較の結果・サンプルの製品を渡さない（「保存しない製品」とも数えない）
   const transfer = readFileSync('src/components/chat/useRoutineTransfer.ts', 'utf8');
   assert.match(transfer, /find\(\(m\) => !m\.sample && m\.differentialAnalysis\)/);
-  assert.match(transfer, /badProducts: badProducts\.filter\(\(p\) => !isSampleProduct\(p\)\)/);
-  assert.match(transfer, /usable: usable\.filter\(\(e\) => !e\.sessionOnly && !isSampleProduct\(e\.product\)\)/);
+  // 書き出すリストは exportableSnapshot（アプリ内ブラウザから移すリンクと同じ。routine-handoff.ts）
+  assert.match(transfer, /snapshot: exportableSnapshot\(badProducts, usable\),/);
+  const handoffSource = readFileSync('src/lib/routine-handoff.ts', 'utf8');
+  assert.match(handoffSource, /badProducts: badProducts\.filter\(\(p\) => !isSampleProduct\(p\)\)/);
+  assert.match(handoffSource, /usable: usable\.filter\(\(e\) => !e\.sessionOnly && !isSampleProduct\(e\.product\)\)/);
   // サンプルだけのときは書き出しのボタンを押せない。読み込みの確認・リストの注記はサンプルを「入力した成分表示」と数えない
   assert.match(readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8'), /const isEmpty = !hasOwnProducts\(badProducts, usable\);/);
   assert.match(readFileSync('src/components/chat/ChatDialogs.tsx', 'utf8'), /filter\(\(p\) => !isSampleProduct\(p\) && !isPersistable\(p\)\)/);
@@ -18601,4 +18628,1739 @@ test('310. Decision cutoffs per judge, from the Decision 2 evaluation (scripts/e
     globalThis.fetch = originalFetch;
     clearGatewayEnv();
   }
+});
+
+test('311. Free routes work without the session cookie (Privacy Policy Art. 8(1), Terms Art. 5(3)): product search and rule-based /api/analyze answer without __Host-session, even when the Turnstile secrets are missing; AI evaluation and every paid route still need a verified session (401 with the site key, 503 when misconfigured); a free route cannot make a paid call until it checks the session, and the checked session joins the spend budget (owner 2026-12-19)', async () => {
+  const { apiRoute, requirePaidSession } = await import('../src/lib/server/api-route');
+  const { createSessionValue, SESSION_COOKIE } = await import('../src/lib/server/session');
+  const { currentClients } = await import('../src/lib/server/usage');
+  const { reserveSpend, resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { GET: SEARCH } = await import('../src/app/api/products/search/route');
+  const { POST: ANALYZE } = await import('../src/app/api/analyze/route');
+  const { POST: CHAT } = await import('../src/app/api/chat/route');
+  const { POST: LABEL } = await import('../src/app/api/label/read/route');
+  const { POST: EXPLAIN } = await import('../src/app/api/ingredients/explain/route');
+  const { GET: BARCODE } = await import('../src/app/api/products/barcode/route');
+  const { GET: LINEUP } = await import('../src/app/api/products/lineup/route');
+  const { NextRequest } = await import('next/server');
+  const envNames = ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'SESSION_SECRET'];
+  const saved = Object.fromEntries(envNames.map((n) => [n, process.env[n]]));
+  const originalFetch = globalThis.fetch;
+  const secret = 'k'.repeat(40);
+  let ipCount = 0;
+  const ip = () => `198.51.100.${200 + (ipCount++ % 50)}`;
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    new NextRequest(`https://app.example${path}`, { headers: { 'cf-connecting-ip': ip(), ...headers } });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    new NextRequest(`https://app.example${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip(), ...headers },
+      body: JSON.stringify(body),
+    });
+  const product = verifiedProduct({ id: `t311_${process.pid}`, name: 'テスト311 化粧水', ingredients: ['水', 'グリセリン', 'BG'] });
+  const other = verifiedProduct({ id: `t311b_${process.pid}`, name: 'テスト311 乳液', ingredients: ['水', 'BG', 'スクワラン'] });
+  try {
+    globalThis.fetch = (async () => new Response('offline in tests', { status: 503 })) as typeof fetch;
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t311';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = secret;
+
+    // 無料：Cookie なしで答える（Turnstile も出さない）
+    const search = await SEARCH(get('/api/products/search?q=%E5%8C%96%E7%B2%A7%E6%B0%B4&limit=6'));
+    assert.strictEqual(search.status, 200);
+    assert.ok(Array.isArray((await search.json()).results));
+    const single = await ANALYZE(post('/api/analyze', { product }));
+    assert.strictEqual(single.status, 200);
+    assert.strictEqual((await single.json()).type, 'single');
+    const diff = await ANALYZE(post('/api/analyze', { badProducts: [product], safeProducts: [other] }));
+    assert.strictEqual(diff.status, 200);
+    assert.strictEqual((await diff.json()).type, 'differential');
+
+    // AI の評価は Cookie が要る（401 とサイトキー）
+    const ai = await ANALYZE(post('/api/analyze', { product, aiEvaluate: true }));
+    assert.strictEqual(ai.status, 401);
+    assert.deepStrictEqual((await ai.json()).verify, { siteKey: '0x4AAAAAAA-t311' });
+    // Cookie があれば AI の評価に進む（確かめで断らない。外への通信は止めてあるので、評価そのものは無いことがある）
+    const sessionHeader = { cookie: `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now())}` };
+    const aiOk = await ANALYZE(post('/api/analyze', { product, aiEvaluate: true }, sessionHeader));
+    assert.ok(![401, 503].includes(aiOk.status), `AI evaluation with a session: ${aiOk.status}`);
+    // 検索の Clef の照合（SEARCH_FILTER_MODE）は、Cookie を見ないので呼ばない（呼ぶのはチャットの検索だけ）
+    const savedFilter = process.env.SEARCH_FILTER_MODE;
+    let aiRuns = 0;
+    const AI = { run: async () => { aiRuns++; return { answers: {} }; } };
+    process.env.SEARCH_FILTER_MODE = 'enforce';
+    const originalError = console.error;
+    const errors: string[] = [];
+    console.error = (...a: unknown[]) => void errors.push(a.map(String).join(' '));
+    try {
+      const filtered = await withCloudflareEnv({ AI }, () => SEARCH(get('/api/products/search?q=%E3%83%8F%E3%83%88%E3%83%A0%E3%82%AE&limit=6', sessionHeader)));
+      assert.strictEqual(filtered.status, 200);
+      // 照合そのもの：セッションを確かめないルートの中では、候補をそのまま返す
+      const { filterSearchResults } = await import('../src/lib/services/search-filter');
+      const inFreeRoute = apiRoute(
+        'test311c',
+        async () => Response.json((await filterSearchResults('テスト311 化粧水', [product, other])).map((p) => p.id)),
+        { requireSession: false }
+      );
+      const kept = await withCloudflareEnv({ AI }, () => inFreeRoute(new Request('https://app.example/api/z', { headers: { 'cf-connecting-ip': '203.0.113.79' } })));
+      assert.deepStrictEqual(await kept.json(), [product.id, other.id]);
+      assert.strictEqual(aiRuns, 0, 'No Clef call from the free search route');
+      // 断られる呼び出しもしない（キーを打つたびにエラーのログを出さない）
+      assert.deepStrictEqual(errors.filter((e) => e.includes('did not check the browser session')), []);
+    } finally {
+      console.error = originalError;
+      if (savedFilter === undefined) delete process.env.SEARCH_FILTER_MODE;
+      else process.env.SEARCH_FILTER_MODE = savedFilter;
+    }
+    // 有料のルートは今までどおり、Cookie が無ければ断る
+    const paid: [string, Response][] = [
+      ['chat', await CHAT(post('/api/chat', { message: 'こんにちは' }))],
+      ['label', await LABEL(post('/api/label/read', {}))],
+      ['explain', await EXPLAIN(post('/api/ingredients/explain', { ingredient: 'グリセリン' }))],
+      ['barcode', await BARCODE(get('/api/products/barcode?code=4901234567894'))],
+      ['lineup', await LINEUP(get('/api/products/lineup?brand=x'))],
+    ];
+    for (const [name, res] of paid) assert.strictEqual(res.status, 401, name);
+    // ほかのサイトからの呼び出しは、無料のルートでも断る
+    assert.strictEqual((await SEARCH(get('/api/products/search?q=a', { 'sec-fetch-site': 'cross-site' }))).status, 403);
+    assert.strictEqual((await ANALYZE(post('/api/analyze', { product }, { origin: 'https://evil.example' }))).status, 403);
+
+    // 秘密情報が足りない設定でも、無料の比較は動く。AI の評価は 503
+    delete process.env.SESSION_SECRET;
+    assert.strictEqual((await ANALYZE(post('/api/analyze', { product }))).status, 200);
+    assert.strictEqual((await SEARCH(get('/api/products/search?q=a'))).status, 200);
+    assert.strictEqual((await ANALYZE(post('/api/analyze', { product, aiEvaluate: true }))).status, 503);
+    assert.strictEqual((await LABEL(post('/api/label/read', {}))).status, 503);
+    process.env.SESSION_SECRET = secret;
+
+    // 無料のルートは、セッションを確かめるまで有料の呼び出し・お店の API をしない（Open Beauty Facts は無料なので通す）。
+    // 確かめたら、セッションの予算のキーが付く
+    const seen: Record<string, unknown>[] = [];
+    const free = apiRoute(
+      'test311',
+      async (request: Request) => {
+        const before = { gemini: !!(await reserveSpend('gemini', 0)), rakuten: !!(await reserveSpend('rakuten_api', 0)), obf: !!(await reserveSpend('open_beauty_facts', 0)) };
+        const unverified = await requirePaidSession(request);
+        if (unverified) return unverified;
+        seen.push({ before, after: !!(await reserveSpend('gemini', 0)), clients: currentClients().map((c) => c.kind).join(',') });
+        return Response.json({ ok: true });
+      },
+      { requireSession: false }
+    );
+    const call = (headers: Record<string, string> = {}) => free(new Request('https://app.example/api/x', { headers: { 'cf-connecting-ip': '203.0.113.77', ...headers } }));
+    assert.strictEqual((await call()).status, 401);
+    const cookie = `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now())}`;
+    assert.strictEqual((await call({ cookie })).status, 200);
+    assert.deepStrictEqual(seen.pop(), { before: { gemini: false, rakuten: false, obf: true }, after: true, clients: 'ip,network,new_session' });
+    // Turnstile を使わない設定なら、確かめるものが無いので、今までどおり IP の予算だけで呼べる
+    for (const n of envNames) delete process.env[n];
+    assert.strictEqual((await call()).status, 200);
+    assert.deepStrictEqual(seen.pop(), { before: { gemini: true, rakuten: true, obf: true }, after: true, clients: 'ip,network' });
+    // 既定は Cookie が要る（新しいルートは断る側から始める）
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t311';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = secret;
+    const strict = apiRoute('test311b', async () => Response.json({ ok: true }));
+    assert.strictEqual((await strict(new Request('https://app.example/api/y', { headers: { 'cf-connecting-ip': '203.0.113.78' } }))).status, 401);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetSpendCap();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test('312. Chat answers its rule-based buttons without the session cookie: typed labels and single products always, and the differential when the browser asks for it rule-based (ruleBased: true; the reply is the rule-based text and Gemini is not called). A plain differential still asks for the browser check (401, also for an expired cookie) and, with a session, gets the AI explanation as before. Free text, barcodes and other buttons still return 401. postChat retries a differential rule-based when the check fails, and asks rule-based from the start when cookies are disabled (owner 2026-12-19)', async () => {
+  const { POST: CHAT } = await import('../src/app/api/chat/route');
+  const { createSessionValue, SESSION_COOKIE } = await import('../src/lib/server/session');
+  const { resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { NextRequest } = await import('next/server');
+  const envNames = ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'SESSION_SECRET', 'CHAT_GATE_MODE'];
+  const saved = Object.fromEntries(envNames.map((n) => [n, process.env[n]]));
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const secret = 'c'.repeat(40);
+  const u = `${process.pid}${Date.now()}`.slice(-8);
+  let ipCount = 0;
+  const geminiCalls: string[] = [];
+  const errors: string[] = [];
+  const chat = (body: unknown, headers: Record<string, string> = {}) =>
+    CHAT(
+      new NextRequest('https://app.example/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${120 + (ipCount++ % 40)}`, ...headers },
+        body: JSON.stringify(body),
+      })
+    );
+  // 説明文のキャッシュに無い組み合わせ（成分名に u を付けた未知の成分＋刺激になりやすい既知の成分）
+  const bad = verifiedProduct({ id: `t312_bad_${u}`, name: `テスト312 化粧水${u}`, ingredients: ['水', 'エタノール', '香料', `ナゾ成分${u}`] });
+  const safe = verifiedProduct({ id: `t312_safe_${u}`, name: `テスト312 乳液${u}`, ingredients: ['水', 'グリセリン', 'BG'] });
+  const routine = { badProducts: [bad], safeProducts: [safe], currentlyUsing: [] };
+  setGatewayEnv();
+  try {
+    globalThis.fetch = (async (url: string) => {
+      geminiCalls.push(String(url));
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    console.error = (...a: unknown[]) => void errors.push(a.map(String).join(' '));
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t312';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = secret;
+    process.env.CHAT_GATE_MODE = 'off';
+    const APP_CACHE = new Map<string, string>();
+    const kv = {
+      async get(key: string, type?: string) {
+        const v = APP_CACHE.get(key);
+        return v === undefined ? null : type === 'json' ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        APP_CACHE.set(key, value);
+      },
+    };
+    await withCloudflareEnv({ APP_CACHE: kv }, async () => {
+      // Cookie なし：ルールだけの操作は答える
+      const label = await chat({ action: 'analyze_label', label: { text: `水、グリセリン、BG、ナゾ成分${u}` } });
+      assert.strictEqual(label.status, 200);
+      assert.ok((await label.json()).singleAnalysis);
+      const single = await chat({ action: 'analyze_single', selectedProduct: bad });
+      assert.strictEqual(single.status, 200);
+      assert.ok((await single.json()).singleAnalysis);
+      const diff = await chat({ action: 'differential', routine, ruleBased: true });
+      assert.strictEqual(diff.status, 200);
+      const diffBody = await diff.json();
+      assert.ok(diffBody.differentialAnalysis);
+      assert.strictEqual(diffBody.reply, diffBody.differentialAnalysis.summaryJa, 'The rule-based explanation');
+      assert.deepStrictEqual(geminiCalls, [], 'No paid call without a session');
+      assert.deepStrictEqual(errors.filter((e) => e.includes('did not check the browser session')), [], 'No refused call either');
+
+      // Cookie なし：ほかは 401（本文を読んでから、製品の読み込みや有料の呼び出しの前に）
+      for (const body of [
+        { message: 'エタノールって何？' },
+        { action: 'barcode_lookup', barcode: '4901234567894' },
+        { action: 'analyze_single', selectedProduct: bad, message: '4901234567894' },
+        { action: 'find_alternatives', routine },
+        { action: 'analyze_label' },
+        { action: 'differential', routine },
+        { action: 'differential', routine, ruleBased: 'true' },
+      ]) {
+        const res = await chat(body);
+        assert.strictEqual(res.status, 401, JSON.stringify(body));
+        assert.deepStrictEqual((await res.json()).verify, { siteKey: '0x4AAAAAAA-t312' });
+      }
+      assert.deepStrictEqual(geminiCalls, []);
+
+      // 期限切れの Cookie：差分は確かめ直しを求める（ブラウザが Turnstile を出して頼み直す）。ルールだけの操作は答える
+      const staleCookie = `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now() - 2 * 24 * 60 * 60 * 1000)}`;
+      assert.strictEqual((await chat({ action: 'differential', routine }, { cookie: staleCookie })).status, 401);
+      assert.strictEqual((await chat({ action: 'analyze_single', selectedProduct: bad }, { cookie: staleCookie })).status, 200);
+      assert.deepStrictEqual(geminiCalls, []);
+
+      // Cookie あり：差分の説明文は今までどおり Gemini に頼む（通信は止めてあるので、返答はルールの文に戻る）
+      const cookie = `${SESSION_COOKIE}=${await createSessionValue(secret, Date.now())}`;
+      const withSession = await chat({ action: 'differential', routine }, { cookie });
+      assert.strictEqual(withSession.status, 200);
+      assert.ok(geminiCalls.length > 0, 'With a session the explanation is generated');
+      // Cookie があれば、ほかの操作も通る
+      assert.notStrictEqual((await chat({ message: 'こんにちは' }, { cookie })).status, 401);
+    });
+
+    // ブラウザ側（postChat）：差分が 401 のまま（確認できない・Cookie を持てない）なら、ルールだけで頼み直す
+    const { postChat } = await import('../src/lib/client/chat-request');
+    const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+    const browser = fakeBrowser();
+    browser.install();
+    resetConsentForTests();
+    giveConsent();
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      sent.push(body);
+      return body.ruleBased === true
+        ? Response.json({ reply: 'ルールの説明' })
+        : Response.json({ error: 'ブラウザの確認が必要です。' }, { status: 401 });
+    }) as typeof fetch;
+    const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    try {
+      const retried = await postChat({ action: 'differential', routine });
+      assert.deepStrictEqual(retried, { ok: true, data: { reply: 'ルールの説明' } });
+      assert.deepStrictEqual(sent.map((b) => b.ruleBased), [undefined, true]);
+      // ほかの操作は頼み直さない（401 の文を出す）
+      sent.length = 0;
+      assert.strictEqual((await postChat({ message: 'x' })).ok, false);
+      assert.strictEqual(sent.length, 1);
+      // Cookie を使えないブラウザは、最初からルールだけで頼む（確認を出さない）
+      Object.defineProperty(globalThis, 'navigator', { value: { cookieEnabled: false }, configurable: true });
+      sent.length = 0;
+      assert.ok((await postChat({ action: 'differential', routine })).ok);
+      assert.deepStrictEqual(sent.map((b) => b.ruleBased), [true]);
+    } finally {
+      if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+      else delete (globalThis as { navigator?: unknown }).navigator;
+      browser.uninstall();
+      resetConsentForTests();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+    clearGatewayEnv();
+    resetSpendCap();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test('313. A browser that cannot keep the session cookie gets a plain notice instead of a failed AI card: apiFetch notices when the cookie is not kept after a passed check (or cookies are disabled) and stops showing the check; the AI evaluation and the per-ingredient explanation then say that AI needs cookies, without sending anything; a browser that keeps the cookie is unaffected (owner 2026-12-19)', async () => {
+  const { apiFetch, sessionCookieUnavailable, resetSessionCookieStateForTests, AI_NEEDS_COOKIES_MESSAGE, COOKIES_NEEDED_MESSAGE } = await import('../src/lib/client/api-fetch');
+  const { fetchAIAnalysis } = await import('../src/components/chat/useAIAnalysis');
+  const { postChat } = await import('../src/lib/client/chat-request');
+  const { giveConsent, resetConsentForTests } = await import('../src/lib/consent');
+  const realFetch = globalThis.fetch;
+  const g = globalThis as { document?: unknown };
+  const savedDocument = g.document;
+  const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const browser = fakeBrowser();
+  browser.install();
+  resetConsentForTests();
+  giveConsent();
+  resetSessionCookieStateForTests();
+  const element = () => ({ style: {}, setAttribute() {}, append() {}, appendChild() {}, remove() {}, isConnected: true, textContent: '' });
+  g.document = { createElement: element, querySelector: () => null, body: { appendChild() {} }, head: { appendChild() {} } };
+  let solved = 0;
+  (globalThis as unknown as { window: { turnstile?: unknown } }).window.turnstile = {
+    render(_slot: unknown, options: { callback: (token: string) => void }) {
+      solved++;
+      options.callback('token');
+      return 'widget';
+    },
+    remove() {},
+  };
+  const analysis = analyzeProduct(verifiedProduct({ id: `t313_${process.pid}`, name: 'テスト313 化粧水', ingredients: ['水', 'グリセリン', `ナゾ成分313${process.pid}`] }));
+  assert.ok(analysis.riskCounts.unknown > 0);
+  const calls: string[] = [];
+  // keeps: セッションを始めたら Cookie が残るブラウザか
+  const serve = (keeps: boolean) => {
+    let session = false;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === '/api/session') {
+        session = keeps;
+        return new Response('{}', { status: 200 });
+      }
+      if (session) {
+        return url === '/api/chat' ? Response.json({ reply: 'AI の説明' }) : Response.json({ result: { ...analysis, aiEvaluation: { evaluatedCount: 1 } } });
+      }
+      if (url === '/api/chat' && JSON.parse(String(init?.body)).ruleBased === true) return Response.json({ reply: 'ルールの説明' });
+      return Response.json({ error: 'ブラウザの確認が必要です。', verify: { siteKey: 'site-key' } }, { status: 401 });
+    }) as typeof fetch;
+  };
+  try {
+    // Cookie が残るブラウザ：今までどおり確認して、AI の評価が届く
+    serve(true);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    const ok = await fetchAIAnalysis(analysis);
+    assert.ok(ok.result?.aiEvaluation);
+    assert.deepStrictEqual(calls, ['/api/analyze', '/api/session', '/api/analyze']);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    // 同時の2要求（片方は、もう片方の確認の後で頼み直す）：Cookie が残るなら旗を立てない
+    serve(true);
+    const both = await Promise.all([apiFetch('/api/analyze', { method: 'POST', body: '{}' }), apiFetch('/api/analyze', { method: 'POST', body: '{}' })]);
+    assert.deepStrictEqual(both.map((r) => r.status), [200, 200]);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    // 確認を求めない 401（サイトキーの無い 401）では旗を立てない
+    globalThis.fetch = (async () => Response.json({ error: 'x' }, { status: 401 })) as typeof fetch;
+    assert.strictEqual((await apiFetch('/api/analyze', { method: 'POST', body: '{}' })).status, 401);
+    assert.strictEqual(sessionCookieUnavailable(), false);
+    // 確認できた後の頼み直しが、確認を求めない 401 だった：Cookie のせいではないので旗を立てない
+    let asked = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/session') return new Response('{}', { status: 200 });
+      asked++;
+      return asked === 1 ? Response.json({ verify: { siteKey: 'site-key' } }, { status: 401 }) : Response.json({ error: 'x' }, { status: 401 });
+    }) as typeof fetch;
+    assert.deepStrictEqual(await (await apiFetch('/api/analyze', { method: 'POST', body: '{}' })).json(), { error: 'x' });
+    assert.strictEqual(sessionCookieUnavailable(), false);
+
+    // Cookie が残らないブラウザ：確認できたのに、また確認を求められた。その場で、Cookie が要ることを伝える
+    serve(false);
+    assert.deepStrictEqual(await (await apiFetch('/api/lineup', { method: 'POST', body: '{}' })).json(), { error: COOKIES_NEEDED_MESSAGE });
+    assert.strictEqual(sessionCookieUnavailable(), true);
+    resetSessionCookieStateForTests();
+    // AI の評価のカードは、1回目から使えないことを伝える
+    calls.length = 0;
+    solved = 0;
+    const first = await fetchAIAnalysis(analysis);
+    assert.deepStrictEqual(first, { result: null, retry: false, error: AI_NEEDS_COOKIES_MESSAGE, rejected: true });
+    assert.deepStrictEqual(calls, ['/api/analyze', '/api/session', '/api/analyze']);
+    assert.strictEqual(sessionCookieUnavailable(), true);
+    // それからは何も送らず、確認も出さない
+    calls.length = 0;
+    assert.deepStrictEqual(await fetchAIAnalysis(analysis), first);
+    assert.deepStrictEqual(calls, []);
+    // ほかの機能（写真の読み取り・チャット）にも「確認が必要です」ではなく、Cookie が要ることを伝える
+    const direct = await apiFetch('/api/label/read', { method: 'POST', body: '{}' });
+    assert.strictEqual(direct.status, 401);
+    assert.deepStrictEqual(await direct.json(), { error: COOKIES_NEEDED_MESSAGE });
+    assert.deepStrictEqual(calls, ['/api/label/read'], 'No second check');
+    assert.strictEqual(solved, 1);
+    assert.deepStrictEqual(await postChat({ message: 'エタノールって何？' }), { ok: false, status: 401, message: COOKIES_NEEDED_MESSAGE });
+    // 5分たったら（Cookie を許可したかもしれない）、確認を1回だけ出し直す
+    const realNow = Date.now;
+    try {
+      const later = realNow() + 5 * 60_000 + 1;
+      Date.now = () => later;
+      assert.strictEqual(sessionCookieUnavailable(), false);
+      serve(true);
+      calls.length = 0;
+      solved = 0;
+      assert.ok((await fetchAIAnalysis(analysis)).result?.aiEvaluation);
+      assert.strictEqual(solved, 1);
+    } finally {
+      Date.now = realNow;
+    }
+    resetSessionCookieStateForTests();
+    serve(false);
+    await fetchAIAnalysis(analysis);
+    assert.strictEqual(sessionCookieUnavailable(), true);
+    // 原因さがしは、最初からルールだけで頼む
+    serve(false);
+    calls.length = 0;
+    assert.deepStrictEqual(await postChat({ action: 'differential', routine: { badProducts: [], safeProducts: [], currentlyUsing: [] } }), { ok: true, data: { reply: 'ルールの説明' } });
+    assert.deepStrictEqual(calls, ['/api/chat']);
+
+    // Cookie を使えない設定のブラウザ：最初から送らない
+    resetSessionCookieStateForTests();
+    Object.defineProperty(globalThis, 'navigator', { value: { cookieEnabled: false }, configurable: true });
+    calls.length = 0;
+    solved = 0;
+    assert.deepStrictEqual(await fetchAIAnalysis(analysis), first);
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(solved, 0);
+
+    // 説明の画面のコード：成分の AI 解説も、同じ文を出して送らない
+    const explainSource = (await import('node:fs')).readFileSync('src/components/chat/useIngredientExplanation.ts', 'utf8');
+    assert.match(explainSource, /if \(sessionCookieUnavailable\(\)\) \{\s*setExplainError\(\{ name: ingredientName, text: AI_NEEDS_COOKIES_MESSAGE \}\);\s*return;/);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+    if (savedDocument === undefined) delete g.document;
+    else g.document = savedDocument;
+    browser.uninstall();
+    resetConsentForTests();
+    resetSessionCookieStateForTests();
+  }
+});
+
+test('315. Saved products load in one indexed pass, and entries saved with the current free-of version keep their flags: loading gives the same products in the same order as adding them one by one (replacements, duplicates by barcode or name, web pages behind Open Beauty Facts, expiry, the 500-product cap); entries without the version, with an older one or with broken flags are checked again; direct callers of addProductToDynamicCache are always checked; rememberVerifiedProducts saves names, kind, link, flags and the version; the free-of version must change when the fragrance or drying-alcohol entries change (2026-12-19)', async () => {
+  const { createHash } = await import('node:crypto');
+  const { readFileSync } = await import('node:fs');
+  const {
+    COSMETICS_DATABASE,
+    hydrateVerifiedProducts,
+    isInVerifiedIndex,
+    rememberVerifiedProducts,
+    removeFromDynamicCache,
+    resetVerifiedIndexStateForTests,
+    VERIFIED_MAX_AGE_MS,
+  } = await import('../src/lib/data/cosmetics-db');
+  type Entry = import('../src/lib/data/cosmetics-db').VerifiedEntry;
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const { FREE_OF_FORMAT, freeOfFlags } = await import('../src/lib/analyzer/free-of');
+  const { LABEL_FORMAT, hasStaleLabel } = await import('../src/lib/analyzer/label-parser');
+  const { KNOWN_INGREDIENTS } = await import('../src/lib/data/ingredients-db');
+  const MINUTE = 60_000;
+  const DAY = 24 * 60 * MINUTE;
+  const asJson = (x: unknown) => JSON.stringify(x);
+  const clear = async () => {
+    COSMETICS_DATABASE.length = 0;
+    resetVerifiedIndexStateForTests();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+  };
+
+  // --- 1. Same result as the one-by-one loading it replaces (the code before 2026-12-19, kept here as the reference) ---
+  const listOf = (p: Product) => [...p.ingredients, '|', ...(p.activeIngredientsJa ?? [])].join('\n');
+  const isTranslationOf = (prev: Product, next: Product) =>
+    !!next.ingredientsEn && !prev.ingredientsEn && next.ingredientsEn.length === prev.ingredients.length && next.ingredientsEn.every((n, i) => n === prev.ingredients[i]);
+  const isRejectedReplacement = (prev: Product, next: Product) => prev.id === next.id && listOf(prev) !== listOf(next) && !isTranslationOf(prev, next);
+  const isLive = (savedAt: number, now: number) => savedAt <= now + 5 * MINUTE && now - savedAt < VERIFIED_MAX_AGE_MS;
+  function referenceHydrate(entries: Entry[], known: Map<string, number>, now: number): void {
+    for (const [id, savedAt] of known) {
+      if (now - savedAt < VERIFIED_MAX_AGE_MS) continue;
+      known.delete(id);
+      removeFromDynamicCache(id);
+    }
+    for (const { product, savedAt } of entries.filter((e) => isLive(e.savedAt, now)).reverse()) {
+      if (hasStaleLabel(product)) continue;
+      const before = known.get(product.id);
+      known.set(product.id, savedAt);
+      const inMemory = COSMETICS_DATABASE.find((p) => p.id === product.id);
+      if (inMemory && ((before !== undefined && savedAt > before) || isRejectedReplacement(product, inMemory))) removeFromDynamicCache(product.id);
+      if (!COSMETICS_DATABASE.some((p) => p.id === product.id)) addProductToDynamicCache(product);
+    }
+  }
+
+  let seed = 315;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
+  const SOURCES = ['open_beauty_facts', 'open_beauty_facts', 'web_page', 'web_page', 'shop_yahoo', 'ai_estimate', 'user_label'] as const;
+  const LABELS = [['水', 'BG'], ['水', 'グリセリン', '香料'], ['水', 'エタノール', 'BG'], ['Water', 'Glycerin']];
+  const randomProduct = (): Product => {
+    const ingredientSource = pick(SOURCES);
+    const translated = rand() < 0.15;
+    return verifiedProduct({
+      id: `t315_${Math.floor(rand() * 14)}`,
+      name: pick(['T315 化粧水 A', 'T315 化粧水 B', 'T315 しっとり乳液', 'T315 クリーム']),
+      brand: pick(['T315', 'T315 ラボ']),
+      barcode: rand() < 0.5 ? pick(['4900000003151', '4900000003152', '4900000003153']) : undefined,
+      category: pick(['toner', 'other'] as const),
+      ingredientSource,
+      sourceUrl: ingredientSource === 'web_page' ? 'https://t315.example.jp/item' : ingredientSource === 'shop_yahoo' ? 'https://store.shopping.yahoo.co.jp/t315/item.html' : undefined,
+      labelFormat: rand() < 0.9 ? LABEL_FORMAT : undefined,
+      ...(translated ? { ingredients: ['水', 'グリセリン'], ingredientsEn: ['Water', 'Glycerin'] } : { ingredients: pick(LABELS) }),
+      fragranceFree: pick([true, false, undefined]),
+      alcoholFree: pick([true, false, undefined]),
+    });
+  };
+  // Half the entries carry the current version with the flags it gives (as rememberVerifiedProducts writes them)
+  const randomEntries = (now: number): Entry[] =>
+    Array.from({ length: 1 + Math.floor(rand() * 25) }, () => {
+      const product = randomProduct();
+      const savedAt = now - Math.floor(rand() * 31 * DAY) + (rand() < 0.05 ? 10 * MINUTE : 0);
+      return rand() < 0.5 ? { product: { ...product, ...freeOfFlags(product) }, savedAt, freeOfFormat: FREE_OF_FORMAT } : { product, savedAt };
+    });
+  const fill = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      verifiedProduct({ id: `t315_fill_${i}`, name: `T315 詰め ${i}`, brand: 'T315 詰め', ingredientSource: 'shop_yahoo', sourceUrl: `https://store.shopping.yahoo.co.jp/f${i}/x.html` })
+    );
+  const ids = [...Array.from({ length: 14 }, (_, i) => `t315_${i}`), ...fill(505).map((p) => p.id)];
+
+  try {
+    for (let scenario = 0; scenario < 80; scenario++) {
+      const t0 = Date.now();
+      const t1 = t0 + 2 * DAY; // the second load also expires entries saved 28–30 days before t0
+      // KV holds JSON: both sides read the same copies
+      const round1: Entry[] = JSON.parse(asJson(randomEntries(t0)));
+      const round2: Entry[] = JSON.parse(asJson([...randomEntries(t1), ...round1.filter(() => rand() < 0.3).map((e) => ({ ...e, savedAt: e.savedAt + (rand() < 0.5 ? DAY : 0) }))]));
+      await clear();
+      // Memory before loading: searched products, sometimes a second product with an id already there, sometimes near or over the cap
+      COSMETICS_DATABASE.push(...fill(pick([0, 0, 0, 490, 499, 505])));
+      for (let i = Math.floor(rand() * 12); i > 0; i--) addProductToDynamicCache(randomProduct());
+      if (rand() < 0.2 && COSMETICS_DATABASE.length > 0) COSMETICS_DATABASE.push({ ...randomProduct(), id: COSMETICS_DATABASE[0].id });
+      const initial = COSMETICS_DATABASE.slice();
+
+      const known = new Map<string, number>();
+      referenceHydrate(round1, known, t0);
+      const expected1 = asJson(COSMETICS_DATABASE);
+      const known1 = ids.filter((id) => known.has(id));
+      referenceHydrate(round2, known, t1);
+      const expected2 = asJson(COSMETICS_DATABASE);
+      const known2 = ids.filter((id) => known.has(id) && t1 - known.get(id)! < VERIFIED_MAX_AGE_MS);
+
+      COSMETICS_DATABASE.splice(0, COSMETICS_DATABASE.length, ...initial);
+      resetVerifiedIndexStateForTests();
+      const database = COSMETICS_DATABASE;
+      await cachePutJSON(VERIFIED_INDEX_KEY, round1, 60);
+      await hydrateVerifiedProducts({ now: t0 });
+      assert.strictEqual(asJson(COSMETICS_DATABASE), expected1, `scenario ${scenario}, first load`);
+      assert.deepStrictEqual(ids.filter((id) => isInVerifiedIndex(id, t0)), known1, `scenario ${scenario}, first load`);
+      await cachePutJSON(VERIFIED_INDEX_KEY, round2, 60);
+      await hydrateVerifiedProducts({ now: t1 });
+      assert.strictEqual(asJson(COSMETICS_DATABASE), expected2, `scenario ${scenario}, second load`);
+      assert.deepStrictEqual(ids.filter((id) => isInVerifiedIndex(id, t1)), known2, `scenario ${scenario}, second load`);
+      assert.strictEqual(COSMETICS_DATABASE, database, 'Same array (routes and tests hold it)');
+    }
+
+    // Expiry removes only the first product with the id, as removeFromDynamicCache did (a second one with the same id stays)
+    await clear();
+    const twin = (name: string) => verifiedProduct({ id: 't315_twin', name, brand: 'T315 双子', labelFormat: LABEL_FORMAT });
+    COSMETICS_DATABASE.push(twin('T315 先'), twin('T315 後'));
+    const t2 = Date.now();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [{ product: twin('T315 先'), savedAt: t2 - 29 * DAY }], 60);
+    await hydrateVerifiedProducts({ now: t2 });
+    await hydrateVerifiedProducts({ now: t2 + 2 * DAY });
+    assert.deepStrictEqual(COSMETICS_DATABASE.map((p) => p.name), ['T315 後']);
+
+    // A broken entry stops the load, but the products before it (older ones are added first) are kept, as before
+    await clear();
+    const good = verifiedProduct({ id: 't315_good', name: 'T315 良', brand: 'T315 壊れ', labelFormat: LABEL_FORMAT });
+    await cachePutJSON(VERIFIED_INDEX_KEY, [{ product: { id: 't315_broken_entry' }, savedAt: t2 }, { product: good, savedAt: t2 }], 60);
+    await assert.rejects(hydrateVerifiedProducts({ now: t2 }));
+    assert.deepStrictEqual(COSMETICS_DATABASE.map((p) => p.id), ['t315_good']);
+
+    // --- 2. Flags: kept only for the current version with well-formed flags ---
+    const now = Date.now();
+    const scented = (id: string, extra: Partial<Entry> = {}, flags: Record<string, unknown> = { fragranceFree: true, alcoholFree: true }): Entry =>
+      ({ product: { ...verifiedProduct({ id, name: `T315 ${id}`, brand: 'T315 印', ingredients: ['水', 'BG', '香料'], labelFormat: LABEL_FORMAT }), ...flags }, savedAt: now, ...extra }) as Entry;
+    await clear();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [
+      scented('t315_current', { freeOfFormat: FREE_OF_FORMAT }),
+      scented('t315_unstamped'),
+      scented('t315_older', { freeOfFormat: FREE_OF_FORMAT - 1 }),
+      scented('t315_broken', { freeOfFormat: FREE_OF_FORMAT }, { fragranceFree: 'yes', alcoholFree: true }),
+    ], 60);
+    await hydrateVerifiedProducts({ now });
+    const fragranceFree = (id: string) => COSMETICS_DATABASE.find((p) => p.id === id)?.fragranceFree;
+    assert.strictEqual(fragranceFree('t315_current'), true, 'Current version: the saved flag is used as is (not checked again)');
+    for (const id of ['t315_unstamped', 't315_older', 't315_broken']) assert.strictEqual(fragranceFree(id), false, id);
+    // A direct caller is always checked, even with a product that came from a stamped entry
+    assert.strictEqual(addProductToDynamicCache({ ...scented('t315_direct').product, fragranceFree: true }).fragranceFree, false);
+
+    // --- 3. rememberVerifiedProducts saves the loaded form and the version; entries it does not change keep theirs ---
+    await clear();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [scented('t315_legacy')], 60);
+    await rememberVerifiedProducts(
+      [verifiedProduct({ id: 't315_saved', name: 'T315　しっとり乳液 (全2種)', brand: 'T315', category: 'other', ingredients: ['水', 'エタノール'], fragranceFree: false, alcoholFree: true, labelFormat: LABEL_FORMAT })],
+      { now }
+    );
+    const saved = ((await cacheGetJSON<Entry[]>(VERIFIED_INDEX_KEY, { fresh: true })) ?? []).map((e) => [e.product.id, e] as const);
+    const byId = new Map(saved);
+    const entry = byId.get('t315_saved')!;
+    assert.strictEqual(entry.freeOfFormat, FREE_OF_FORMAT);
+    assert.strictEqual(entry.product.name, 'T315 しっとり乳液');
+    assert.strictEqual(entry.product.category, 'cream');
+    assert.ok(entry.product.amazonSearchUrl?.startsWith('https://www.amazon.co.jp/'));
+    assert.deepStrictEqual([entry.product.fragranceFree, entry.product.alcoholFree], [true, false]);
+    assert.strictEqual(byId.get('t315_legacy')?.freeOfFormat, undefined, 'Stored entries are not rewritten');
+    // Loading the stamped entry gives what adding it directly gives
+    COSMETICS_DATABASE.length = 0;
+    resetVerifiedIndexStateForTests();
+    await hydrateVerifiedProducts({ now });
+    const loaded = COSMETICS_DATABASE.find((p) => p.id === 't315_saved');
+    assert.strictEqual(asJson(loaded), asJson(addProductToDynamicCache(entry.product)));
+  } finally {
+    await clear();
+  }
+
+  // --- 4. The version follows the names it depends on ---
+  const relevant = KNOWN_INGREDIENTS.filter((k) => k.id === 'fragrance' || k.category === 'drying_alcohol').map((k) => [k.id, k.category, k.nameJa, k.aliases]);
+  const nameFilter = /const MAY_BE_FRAGRANCE_OR_ALCOHOL =\s*(\/.*\/);/.exec(readFileSync('src/lib/analyzer/free-of.ts', 'utf8'))?.[1];
+  assert.ok(nameFilter);
+  assert.deepStrictEqual(
+    [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter])).digest('hex')],
+    [1, 'ceade2adc3bcdc9e767d9ba4d72e7e71b10c87c98b8ca67efb580cac5dcbd108'],
+    'The fragrance / drying-alcohol entries or the name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
+  );
+});
+
+test('319. Per-ingredient rule and standard evaluations are cached without changing results: getOrGenerateIngredientExplanation keeps the rule result per normalized name without the caller\'s spelling and returns each caller\'s own spelling (nameJa, aliases, and nameEn for unrated names), long names are not kept; findStandardEntry answers from an exact-name index and a bounded cache with the same first match as the linear scan (exact names before name patterns, EXCEPT exclusions); alternativeGateReason gives the same reasons for standards, quasi-drugs, abbreviated names and avoided names', async () => {
+  const service = await import('../src/lib/services/dynamic-ingredient-service');
+  const rules = await import('../src/lib/analyzer/ingredient-rules');
+  const standards = await import('../src/lib/analyzer/jp-standards');
+  const { COSMETIC_STANDARD } = await import('../src/lib/data/cosmetic-standards-jp');
+  const { alternativeGateReason } = await import('../src/lib/analyzer/alternative-gate');
+  const { normalizeIngredientName, abbreviateIngredientName } = await import('../src/lib/utils/ingredient-name');
+
+  // 1. Layer 2: two spellings of one name share one cache entry, and each gets its own spelling back
+  service.clearRuleTemplateCacheForTests();
+  for (const [first, second] of [
+    ['Foo Unknownium', 'foo unknownium'], // どのルールにも当たらない：英語名も表記のまま
+    ['ローズ水', 'ローズ 水'], // ルールに当たる（植物の蒸留水）
+  ]) {
+    assert.strictEqual(normalizeIngredientName(first), normalizeIngredientName(second));
+    const before = service.ruleTemplateCacheSizeForTests();
+    for (const raw of [first, second, first]) {
+      const got = service.getOrGenerateIngredientExplanation(raw);
+      // 同じ項目・同じ順（JSON が同じ）
+      assert.strictEqual(JSON.stringify(got), JSON.stringify(rules.generateIngredientExplanation(raw)), raw);
+      assert.strictEqual(got.nameJa, raw);
+      assert.deepStrictEqual(got.aliases, [raw]);
+    }
+    assert.strictEqual(service.ruleTemplateCacheSizeForTests(), before + 1, `${first}: one entry per normalized name`);
+  }
+  // main（キャッシュの前）の出力そのもの（項目の順も JSON で比べる）
+  const unrated = '刺激性や肌との相性を判断できないため、気になる場合は「AIでさらに詳しく調べる」で確認するか、腕の内側などの目立たない部分で試してから使用してください。';
+  const snapshots: Record<string, object> = {
+    dimethoxane: { id: 'dyn_dimethoxane', nameJa: 'dimethoxane', aliases: ['dimethoxane'], nameEn: 'dimethoxane', category: 'other', riskLevel: 'unknown', reasonJa: 'この成分はコスメ探偵の成分データに登録がなく、刺激性を評価できていません。', sensitiveSkinAdviceJa: unrated },
+    DIMETHOXANE: { id: 'dyn_dimethoxane', nameJa: 'DIMETHOXANE', aliases: ['DIMETHOXANE'], nameEn: 'DIMETHOXANE', category: 'other', riskLevel: 'unknown', reasonJa: 'この成分はコスメ探偵の成分データに登録がなく、刺激性を評価できていません。', sensitiveSkinAdviceJa: unrated },
+    ローズ水: { id: 'dyn_ローズ水', nameJa: 'ローズ水', aliases: ['ローズ水'], nameEn: 'Botanical Water / Hydrosol', category: 'other', riskLevel: 'low_caution', reasonJa: '植物を水蒸気蒸留したときに得られる芳香蒸留水（花水）などで、植物の香りの成分を微量に含みます。', sensitiveSkinAdviceJa: '精油と同じ香りの成分を微量に含むため、香料や精油で肌荒れしやすい方は、気にしておくとよいでしょう。' },
+  };
+  for (const pass of ['cold', 'warm']) {
+    for (const [raw, expected] of Object.entries(snapshots)) {
+      assert.strictEqual(JSON.stringify(service.getOrGenerateIngredientExplanation(raw)), JSON.stringify(expected), `${pass} ${raw}`);
+    }
+  }
+  assert.strictEqual(service.getOrGenerateIngredientExplanation('foo unknownium').nameEn, 'foo unknownium');
+  assert.strictEqual(service.getOrGenerateIngredientExplanation('Foo Unknownium').nameEn, 'Foo Unknownium');
+  // 共有して覚える部分には、送った人の表記が入らない（正規化で変わらない名前で、id 以外のどの項目にも入っていないこと）
+  const plain = 'zzqxunknownium';
+  assert.strictEqual(normalizeIngredientName(plain), plain);
+  const template = rules.ruleTemplate(plain);
+  assert.strictEqual(template.nameEn, undefined);
+  assert.ok(!Object.entries(template).some(([key, value]) => key !== 'id' && JSON.stringify(value)?.includes(plain)));
+  // 返した結果を書き換えても、覚えた結果は変わらない
+  const mutated = service.getOrGenerateIngredientExplanation('ローズ水');
+  mutated.aliases.push('x');
+  (mutated as { reasonJa: string }).reasonJa = 'changed';
+  assert.notStrictEqual(service.getOrGenerateIngredientExplanation('ローズ水').reasonJa, 'changed');
+  assert.deepStrictEqual(service.getOrGenerateIngredientExplanation('ローズ水').aliases, ['ローズ水']);
+  // 長い名前は覚えない（よく出る成分を追い出さない）
+  const size = service.ruleTemplateCacheSizeForTests();
+  const long = 'ほにゃ'.repeat(100);
+  assert.strictEqual(service.getOrGenerateIngredientExplanation(long).nameJa, long);
+  assert.strictEqual(service.ruleTemplateCacheSizeForTests(), size);
+  // 成分DBの成分は Layer 1（ルールのキャッシュには入らない）
+  assert.strictEqual(service.getOrGenerateIngredientExplanation('グリセリン').id, findMatchingKnownIngredient('グリセリン')?.id);
+  assert.strictEqual(service.ruleTemplateCacheSizeForTests(), size);
+
+  // 2. findStandardEntry: same answer as the linear scan it replaces, cold and warm
+  const except = /オキシ塩化ビスマス|ビスマスオキシクロリド|bismuthoxy(de)?chloride|bismuthoxidechloride/;
+  const linear = (norm: string, abbreviated: string) => {
+    if (!norm) return undefined;
+    const named = COSMETIC_STANDARD.find((entry) =>
+      entry.names.some((n) => {
+        const key = normalizeIngredientName(n);
+        return !!key && [key, abbreviateIngredientName(key)].some((k) => k === norm || k === abbreviated);
+      })
+    );
+    if (named) return named;
+    return COSMETIC_STANDARD.find(
+      (entry) => entry.namePattern?.test(norm) && !(entry.nameJa === 'オキシ塩化ビスマス以外のビスマス化合物' && except.test(norm))
+    );
+  };
+  const names = [
+    ...COSMETIC_STANDARD.flatMap((entry) => entry.names),
+    'ピリチオンZn', 'ラウロイルサルコシンNa', 'メチルパラベン', 'プロピルパラベンNa', 'パラオキシ安息香酸エチル', '酸化ビスマス', 'オキシ塩化ビスマス',
+    'ビスマスオキシクロリド', 'チメロサール', '感光素201号', 'セレン化硫黄', '水', 'グリセリン', '', 'x'.repeat(250),
+  ];
+  standards.clearStandardCacheForTests();
+  for (const pass of ['cold', 'warm']) {
+    for (const name of names) {
+      const norm = normalizeIngredientName(name);
+      for (const [a, b] of [[norm, abbreviateIngredientName(norm)], [norm, norm], [abbreviateIngredientName(norm), norm]]) {
+        assert.strictEqual(standards.findStandardEntry(a, b), linear(a, b), `${pass} ${a} / ${b}`);
+      }
+    }
+  }
+  assert.strictEqual(standards.findStandardEntry(normalizeIngredientName('オキシ塩化ビスマス')), undefined, 'EXCEPT keeps bismuth oxychloride out');
+  assert.strictEqual(standards.findStandardEntry(normalizeIngredientName('酸化ビスマス'))?.nameJa, 'オキシ塩化ビスマス以外のビスマス化合物');
+  // 照合は覚えておく（同じ名前で2回目は増えない）。長い名前は覚えない
+  standards.clearStandardCacheForTests();
+  standards.findStandardEntry('ホウ酸');
+  standards.findStandardEntry('ホウ酸');
+  standards.findStandardEntry('ほにゃら');
+  standards.findStandardEntry('ほにゃら');
+  standards.findStandardEntry('x'.repeat(250));
+  assert.strictEqual(standards.standardCacheSizeForTests(), 2);
+
+  // 3. alternativeGateReason: the same reasons as before the caches (checked against main on 432,000 product checks)
+  const cream = (extra: string, overrides: Partial<Product> = {}) =>
+    verifiedProduct({ brand: 'キュレル', ingredients: ['水', 'グリセリン', 'BG', 'スクワラン', 'トコフェロール', extra], ...overrides });
+  const reason = (avoid: { nameJa: string }[], product: Product) => alternativeGateReason(avoid)(product);
+  assert.strictEqual(reason([], cream('ホウ酸')), 'standard');
+  assert.strictEqual(reason([], cream('ホウ酸', { isQuasiDrug: true })), 'ok', 'quasi-drugs are outside the cosmetic standard');
+  assert.strictEqual(reason([], cream('酸化ビスマス')), 'standard', 'name pattern');
+  assert.strictEqual(reason([], cream('オキシ塩化ビスマス')), 'ok', 'EXCEPT');
+  assert.strictEqual(reason([], cream('ラウロイルサルコシンNa')), 'standard', 'abbreviated name');
+  assert.strictEqual(reason([], cream('ラウロイルサルコシンNa', { name: '洗顔フォーム', category: 'cleanser' })), 'ok', 'allowed in rinse-off');
+  assert.strictEqual(reason([], cream('メチルパラベン')), 'ok');
+  assert.strictEqual(reason([{ nameJa: 'エタノール' }], cream('フェノキシエタノール')), 'ok', 'a known ingredient is not matched by part of its name');
+  assert.strictEqual(reason([{ nameJa: 'エタノール' }], cream('エタノール')), 'suspect');
+  assert.strictEqual(reason([{ nameJa: 'エタノール' }], cream('ほにゃエタノールエキス')), 'suspect', 'an unknown name is matched by part of its name');
+  assert.strictEqual(reason([{ nameJa: 'Phenoxyethanol' }], cream('フェノキシエタノール')), 'suspect', 'English name');
+  assert.strictEqual(reason([{ nameJa: 'ほにゃら成分' }], cream('ほにゃら成分')), 'suspect', 'exact unknown name');
+  assert.strictEqual(reason([{ nameJa: 'グリセ' }], cream('グリセリン')), 'ok');
+  // 同じ確認の関数で何度呼んでも期待した理由のまま（成分名ごとに覚えた結果を、製品ごとの確認に使っても変わらない）
+  const gate = alternativeGateReason([{ nameJa: 'エタノール' }]);
+  const expected: [Product, string][] = [
+    [cream('ホウ酸', { isQuasiDrug: true }), 'ok'], // 医薬部外品が先：基準の照合はまだしていない
+    [cream('ほにゃエタノールエキス'), 'suspect'],
+    [cream('フェノキシエタノール'), 'ok'],
+    [cream('ホウ酸'), 'standard'], // 同じ名前でも、化粧品なら基準で外す
+    [cream('ホウ酸', { isQuasiDrug: true }), 'ok'], // 照合を覚えたあとも、医薬部外品は対象外
+  ];
+  for (let pass = 0; pass < 2; pass++) for (const [product, reason] of expected) assert.strictEqual(gate(product), reason, `${pass} ${product.ingredients.at(-1)}`);
+});
+
+test('316. Just-in-time consent: the top page and the offline sample work before consent; server actions, typeahead, PR links, label photos and list imports ask first and resume on consent; nothing is written to localStorage before consent; ?sample=1 and ?q= campaign links (privacy policy Art. 8, 2026-12-19)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (path: string) => readFileSync(path, 'utf8');
+
+  // (1) SNS のリンク：sample は "1" だけ、q は制御文字を除いて上限まで。送らない（入力欄に入れるだけ）
+  const { readCampaignLink, withoutCampaignParams, MAX_CAMPAIGN_QUERY_LENGTH } = await import('../src/lib/campaign-link');
+  assert.deepStrictEqual(readCampaignLink('?sample=1'), { sample: true, query: null });
+  for (const search of ['', '?sample=true', '?sample=0', '?sample=', '?q=', '?q=%20%20']) {
+    assert.deepStrictEqual(readCampaignLink(search), { sample: false, query: null }, search);
+  }
+  assert.deepStrictEqual(readCampaignLink('?q=%E9%A6%99%E6%96%99%20%E7%B2%BE%E6%B2%B9'), { sample: false, query: '香料 精油' });
+  assert.strictEqual(readCampaignLink('?q=a%0A%0Db%E2%80%8Bc%00d').query, 'a b c d', 'Control and format characters become spaces');
+  const long = readCampaignLink(`?q=${encodeURIComponent('成'.repeat(500))}`).query!;
+  assert.strictEqual([...long].length, MAX_CAMPAIGN_QUERY_LENGTH);
+  assert.strictEqual([...readCampaignLink(`?q=${encodeURIComponent('😀'.repeat(150))}`).query!].length, MAX_CAMPAIGN_QUERY_LENGTH, 'Counted in characters');
+  assert.deepStrictEqual(readCampaignLink('?sample=1&q=%E3%82%AD%E3%83%A5%E3%83%AC%E3%83%AB'), { sample: true, query: 'キュレル' });
+  // 読んだら消す（ほかのパラメーター・共有のリンク #r=… は残す）。消すものが無ければ書き換えない
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?sample=1', hash: '' }), '/');
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?utm_source=ig&q=x&sample=1', hash: '#r=abc' }), '/?utm_source=ig#r=abc');
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?utm_source=a%20b', hash: '#r=abc' }), null);
+  // トップページは静的なまま（searchParams を読むと、開くたびにサーバーで描いて比較を作り直す）。アドレスはブラウザで読む
+  const page = read('src/app/page.tsx');
+  assert.ok(!page.includes('searchParams'));
+  const chat = read('src/components/chat/ChatContainer.tsx');
+  assert.match(chat, /const link = readCampaignLink\(search\);/);
+  assert.match(chat, /if \(cleaned !== null\) window\.history\.replaceState\(window\.history\.state, '', cleaned\);/);
+  assert.match(chat, /if \(link\.sample\) handleRunSample\(RUN_SAMPLE_LABEL\);/);
+  assert.match(chat, /skipSearchFor\(link\.query\);[\s\S]*?setInput\(link\.query\);/);
+  assert.ok(!/handleSendMessage\(link/.test(chat), 'q is never sent on load');
+  // サンプルは、開いた直後でも保存された「使えるコスメ」を見て、利用者のリストを変えない
+  assert.match(chat, /const keepLists = hasOwnProducts\(badRef\.current, getUsableSnapshot\(\)\);/);
+
+  // (2) 同意の前も画面は使える（画面全体を inert にしない・閉じない確認画面を最初から出さない）
+  assert.ok(!chat.includes('inert={consented') && !chat.includes('createPortal'), 'The app is not locked before consent');
+  assert.match(chat, /\{consentDialog\}/);
+  const chrome = read('src/components/chat/usePageChrome.ts');
+  assert.ok(!chrome.includes('consented'), 'No focus jump after consent (the dialog returns focus to the button that opened it)');
+
+  // (3) サーバーに頼む操作は、送る前に同意を確かめ、同意したらそのまま続ける（閉じたら何もしない）
+  const requests = read('src/components/chat/useChatRequests.ts');
+  assert.match(
+    requests,
+    /if \(!hasConsented\(\)\) \{\s*if \(!\(await ensureConsent\('server'\)\)\) return null;\s*if \(busyRef\.current\) \{[\s\S]*?\}\s*\}\s*busyRef\.current = true;/,
+    'runChatAction asks before the user bubble and the request'
+  );
+  assert.match(requests, /if \(!\(await consentToSend\(\)\)\) return;\s*setInput\(''\);/, 'The typed text stays when the dialog is closed');
+  assert.match(requests, /if \(!\(await consentToSend\(\)\)\) return NOT_CONSENTED_MESSAGE;\s*if \(busyRef\.current\) return WAIT_MESSAGE;\s*setIsLabelInputOpen\(false\);/);
+  assert.strictEqual((requests.match(/await postChat\(/g) ?? []).length, 1, 'Every chat request goes through runChatAction');
+  // 入力途中の候補は、同意の前は探さない
+  assert.match(read('src/components/chat/useTypeahead.ts'), /if \(!trimmed \|\| consented !== true\) return;[\s\S]*?\}, \[input, consented\]\);/);
+  // 成分表示の写真の読み取りも、送る前に確かめる
+  assert.match(read('src/components/label/useLabelReader.ts'), /if \(!file \|\| isReading\) return;\s*\/\/[^\n]*\n\s*if \(!hasConsented\(\) && !\(await ensureConsent\('server'\)\)\) return;/);
+  // 販売ページ（PR）のリンクは、画面のどこにあっても1か所で確かめる（中ボタンも）。同意したら、同じ操作のうちに開く
+  assert.match(chat, /onClickCapture=\{gateShopLink\} onAuxClickCapture=\{gateShopLink\}/);
+  assert.match(chat, /closest\('a\[rel~="sponsored"\]'\)/);
+  assert.match(chat, /e\.preventDefault\(\);\s*requestConsent\('shop', \(\) => \{\s*if \(link\.isConnected\) link\.click\(\);/);
+  // PR のリンクはすべて rel に sponsored を付ける（確かめる目印）
+  const { readdirSync } = await import('node:fs');
+  let affiliateAnchors = 0;
+  {
+    const dir = 'src/components';
+    for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))) {
+      const source = read(`${dir}/${file}`);
+      for (const [anchor] of source.matchAll(/<a\b[\s\S]*?>/g)) {
+        if (/amazonUrl|affiliate|AmazonSearch|qoo10Url|cosmeUrl|yahooSearchUrl/i.test(anchor)) {
+          affiliateAnchors += 1;
+          assert.match(anchor, /sponsored/, `${dir}/${file}: ${anchor.slice(0, 80)}`);
+        }
+      }
+    }
+  }
+  assert.ok(affiliateAnchors >= 5, `found ${affiliateAnchors} affiliate links`);
+  // リストの読み込み（#r=…・画像）は同意の前でも確かめる画面を出し、「読み込む」で同意を確かめる（保存するため）
+  const transfer = read('src/components/chat/useRoutineTransfer.ts');
+  assert.match(transfer, /if \(!routineImport\) return;\s*if \(!hasConsented\(\) && !\(await ensureConsent\('save'\)\)\) return;/);
+  assert.ok(!read('src/components/chat/ChatDialogs.tsx').includes('consented'));
+  // 確認画面：閉じられる（閉じるボタン・後ろ・Escape）。同意を保存してから、止めていた操作を続ける
+  const gate = read('src/components/legal/useConsentGate.tsx');
+  assert.match(gate, /if \(hasConsented\(\)\) \{\s*onConsent\(\);\s*return;\s*\}\s*pendingRef\.current\?\.onCancel\(\);/);
+  const dialog = read('src/components/legal/ConsentDialog.tsx');
+  assert.match(dialog, /onClose=\{onCancel \?\? reopen\}\s*dismissible=\{!!onCancel\}/);
+  // API・Turnstile・セッションの Cookie は、同意の前は今まで通り動かない（最後の守り）
+  const fetcher = read('src/lib/client/api-fetch.ts');
+  assert.match(fetcher, /if \(!hasConsented\(\)\) return false;\s*const token = await solveTurnstile/);
+  assert.ok(fetcher.includes('consentRequiredResponse()'));
+
+  // (4) 同意の前は localStorage に書き込まない（メモリの値で動き、同意したときに保存する）
+  const { giveConsent, resetConsentForTests, CONSENT_STORAGE_KEY } = await import('../src/lib/consent');
+  const usableStore = await import('../src/lib/usable-products');
+  const reminder = await import('../src/lib/client/export-reminder');
+  const p = (id: string): Product => ({ id, name: `製品${id}`, brand: 'テスト', country: 'JP', category: 'serum', ingredients: ['水'] });
+  const browser = fakeBrowser();
+  browser.install();
+  resetConsentForTests();
+  usableStore.resetUsableForTests();
+  reminder.resetExportReminderForTests();
+  try {
+    const { SAMPLE_USABLE } = await import('../src/lib/sample-routine');
+    // サンプル（保存しない製品）を入れた・自分の製品を入れた・おすすめを切った：どれも書き込まない
+    usableStore.setUsable(SAMPLE_USABLE.map((product) => ({ product, addedAt: 1, inUse: true, sessionOnly: true })));
+    usableStore.setUsable([...usableStore.getUsableSnapshot(), { product: p('E1'), addedAt: 1, inUse: true }]);
+    reminder.turnOffExportReminder();
+    assert.deepStrictEqual([...browser.data.keys()], [], 'Nothing is written before consent');
+    assert.strictEqual(usableStore.getUsableSnapshot().length, SAMPLE_USABLE.length + 1, 'The page keeps working from memory');
+    assert.strictEqual(reminder.isExportReminderOff(), true);
+    // 保存を待っている間は、ほかのタブの値でメモリの値を消さない
+    browser.otherTab(usableStore.USABLE_STORAGE_KEY, JSON.stringify([{ product: p('T1'), addedAt: 1, inUse: true }]));
+    assert.ok(usableStore.getUsableSnapshot().some((e) => e.product.id === 'E1'));
+    // 同意したら、待っていた値を保存する（保存しないサンプルは入れない）
+    giveConsent();
+    assert.ok(browser.data.has(CONSENT_STORAGE_KEY));
+    assert.deepStrictEqual(JSON.parse(browser.data.get(usableStore.USABLE_STORAGE_KEY)!).map((e: { product: Product }) => e.product.id), ['E1']);
+    assert.strictEqual(browser.data.get(reminder.EXPORT_REMINDER_STORAGE_KEY), 'off');
+    // 同意の後は、変えたらすぐ保存する
+    usableStore.setUsable([]);
+    assert.strictEqual(browser.data.get(usableStore.USABLE_STORAGE_KEY), '[]');
+    // 規約の版が変わって同意を待っている人：前に保存したリストの削除・クリアは、今まで通り保存する（読み込み直しても戻らない）
+    browser.data.set(usableStore.USABLE_STORAGE_KEY, JSON.stringify([{ product: p('O1'), addedAt: 1, inUse: true }, { product: p('O2'), addedAt: 1, inUse: true }]));
+    browser.data.set(CONSENT_STORAGE_KEY, 'an-older-version');
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+    assert.deepStrictEqual(usableStore.getUsableSnapshot().map((e) => e.product.id), ['O1', 'O2']);
+    usableStore.setUsable(usableStore.getUsableSnapshot().filter((e) => e.product.id !== 'O1'));
+    assert.deepStrictEqual(JSON.parse(browser.data.get(usableStore.USABLE_STORAGE_KEY)!).map((e: { product: Product }) => e.product.id), ['O2']);
+    assert.strictEqual(browser.data.get(CONSENT_STORAGE_KEY), 'an-older-version', 'Consent itself is not given');
+  } finally {
+    browser.uninstall();
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+    reminder.resetExportReminderForTests();
+  }
+  // 以前の保存先からの移しかえも、同意の前は書き込まない（以前の保存先は残し、同意したら新しい保存先へ）
+  const legacy = fakeBrowser();
+  legacy.install();
+  resetConsentForTests();
+  usableStore.resetUsableForTests();
+  try {
+    legacy.data.set(usableStore.LEGACY_CURRENT_USE_KEY, JSON.stringify([{ product: p('L1'), addedAt: 1, inUse: true }]));
+    assert.deepStrictEqual(usableStore.getUsableSnapshot().map((e) => e.product.id), ['L1']);
+    assert.deepStrictEqual([...legacy.data.keys()], [usableStore.LEGACY_CURRENT_USE_KEY]);
+    giveConsent();
+    assert.deepStrictEqual(JSON.parse(legacy.data.get(usableStore.USABLE_STORAGE_KEY)!).map((e: { product: Product }) => e.product.id), ['L1']);
+  } finally {
+    legacy.uninstall();
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+  }
+
+  // ほかのタブで同意したら、このタブの待っていた値より保存された値を使う（次の変更で、同意したタブの保存を上書きしない）
+  const tabs = fakeBrowser();
+  tabs.install();
+  resetConsentForTests();
+  usableStore.resetUsableForTests();
+  try {
+    const { CONSENT_VERSION } = await import('../src/lib/consent');
+    const unsubscribe = usableStore.subscribeUsable(() => {});
+    usableStore.setUsable([{ product: p('B1'), addedAt: 1, inUse: true }]);
+    assert.ok(!tabs.data.has(usableStore.USABLE_STORAGE_KEY), 'Pending in this tab');
+    tabs.data.set(CONSENT_STORAGE_KEY, CONSENT_VERSION);
+    resetConsentForTests();
+    tabs.otherTab(usableStore.USABLE_STORAGE_KEY, JSON.stringify([{ product: p('A1'), addedAt: 1, inUse: true }]));
+    assert.deepStrictEqual(usableStore.getUsableSnapshot().map((e) => e.product.id), ['A1']);
+    unsubscribe();
+  } finally {
+    tabs.uninstall();
+    resetConsentForTests();
+    usableStore.resetUsableForTests();
+  }
+
+  // (5) プライバシーポリシー第8条：同意の前に使えるもの・同意してから使えるもの。重要な変更ではないので同意の版は据え置き
+  const privacy = read('src/app/privacy/page.tsx');
+  assert.ok(privacy.includes('本サービスのトップ画面の閲覧と、通信を行わないサンプルの比較は、同意をいただく前でもご利用いただけます。'));
+  assert.ok(privacy.includes('ボット対策（Cloudflare Turnstile）を読み込まず、Cookie（<code>__Host-session</code>）も発行せず、販売ページ（PR）へのリンクも開きません。'));
+  assert.ok(privacy.includes('同意をいただく前は、ローカルストレージに新たに書き込みません'));
+  assert.ok(privacy.includes('以前に同意して保存したリストの変更・削除は、そのまま反映します'));
+  assert.ok(!privacy.includes('初めてご利用いただく際に表示する確認画面で、利用規約および本ポリシー（Cookieの使用を含みます。）への同意をいただいてから利用を開始します。'));
+  const { LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
+  assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
+  assert.ok(PRIVACY_REVISED >= '2026-12-19');
+  assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
+});
+
+test('317. The browser bundle does not carry the ingredient database: the four server modules start with import \'server-only\', no \'use client\' file reaches a server-only module through its imports, and the browser\'s registered-product check (ingredient names compared as written) agrees with the server\'s for ID, JAN, brand and name, and katakana/English names; ingredient lists written differently (English and Japanese, BG and ブチレングリコール) are the documented difference', async () => {
+  const { readFileSync, readdirSync, existsSync, statSync } = await import('node:fs');
+  const path = await import('node:path');
+  const read = (f: string) => readFileSync(f, 'utf8');
+
+  // (1) サーバー専用の印（ブラウザの部品から読み込むと next build が止まる）
+  const guarded = ['src/lib/data/ingredients-db.ts', 'src/lib/data/tar-dyes.ts', 'src/lib/analyzer/ingredient-match.ts', 'src/lib/search/product-identity.ts'];
+  for (const f of guarded) assert.ok(read(f).startsWith("import 'server-only';\n"), f);
+
+  // (2) 'use client' の部品から読み込みをたどって、サーバー専用の部品に届かない（ビルドしなくても分かるように）
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const p = path.join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.tsx?$/.test(p)) files.push(p);
+    }
+  };
+  walk('src');
+  const resolveImport = (from: string, spec: string): string | null => {
+    if (!spec.startsWith('.') && !spec.startsWith('@/')) return null;
+    const base = spec.startsWith('@/') ? path.join('src', spec.slice(2)) : path.join(path.dirname(from), spec);
+    return ['.ts', '.tsx', '/index.ts', '/index.tsx', ''].map((ext) => base + ext).find((p) => existsSync(p) && statSync(p).isFile()) ?? null;
+  };
+  // 型だけの読み込み（import type）はブラウザに入らない
+  const importsOf = (file: string) =>
+    [...read(file).matchAll(/^(?:import|export)\s+(?!type\s)(?:[^'"`;]*?\sfrom\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/gm)]
+      .map((m) => resolveImport(file, m[1] ?? m[2]))
+      .filter((p): p is string => p !== null);
+  const serverOnly = new Set(files.filter((f) => /^import 'server-only';/m.test(read(f))));
+  for (const f of guarded) assert.ok(serverOnly.has(path.normalize(f)), f);
+  const clientEntries = files.filter((f) => /^['"]use client['"]/m.test(read(f)));
+  // 読み込みの読み取りが動いている（読み取れなくなると、何にも届かずに通ってしまう）
+  assert.ok(importsOf('src/components/chat/RegisteredProducts.tsx').includes(path.normalize('src/lib/search/product-identity-client.ts')));
+  assert.ok(importsOf('src/lib/display-brand.ts').includes(path.normalize('src/lib/search/name-sound.ts')));
+  assert.ok(clientEntries.length >= 30, `client files: ${clientEntries.length}`);
+  for (const entry of clientEntries) {
+    const seen = new Map<string, string>([[entry, entry]]);
+    const queue = [entry];
+    while (queue.length > 0) {
+      const file = queue.shift()!;
+      for (const next of importsOf(file)) {
+        if (seen.has(next)) continue;
+        seen.set(next, file);
+        assert.ok(!serverOnly.has(next), `${entry} reaches ${next} (via ${file})`);
+        queue.push(next);
+      }
+    }
+  }
+  // 直していた2つの読み込み先
+  assert.match(read('src/lib/display-brand.ts'), /import \{ readsAlike \} from '\.\/search\/name-sound';/);
+  assert.match(read('src/components/chat/RegisteredProducts.tsx'), /from '@\/lib\/search\/product-identity-client';/);
+
+  // (3) ブラウザの判定（全成分は名前を整えて比べる）とサーバーの判定（成分DB）が同じになる
+  const server = await import('../src/lib/search/product-identity');
+  const { productIdentityMatchers } = await import('../src/lib/search/product-identity-client');
+  const { normalizeIngredientName } = await import('../src/lib/utils/ingredient-name');
+  const { readsAlike } = await import('../src/lib/search/name-sound');
+  const browser = productIdentityMatchers(normalizeIngredientName);
+  assert.strictEqual(server.readsAlike, readsAlike, 'product-identity.ts re-exports readsAlike for server callers');
+  type Item = { id: string; brand: string; name: string; barcode?: string; ingredients?: string[] };
+  const p = (id: string, brand: string, name: string, more: Partial<Item> = {}): Item => ({ id, brand, name, ...more });
+  const jp = ['水', 'BG', 'グリセリン', 'DPG', '1,2-ヘキサンジオール', 'ヒアルロン酸Na', 'ベタイン', 'パンテノール'];
+  const cases: [string, Item, Item, boolean][] = [
+    ['same ID', p('x1', 'A', 'まったく別の名前'), p('x1', 'B', 'other'), true],
+    ['same JAN', p('j1', 'A', 'ローション', { barcode: '4901234567890' }), p('j2', 'B', 'クリーム', { barcode: '04901234567890' }), true],
+    ['brand and name key', p('k1', 'ちふれ・CHIFURE', '美白化粧水 Ｗ'), p('k2', 'ちふれ化粧品', 'ちふれ美白化粧水 W'), true],
+    ['katakana and English, no lists', p('s1', 'Torriden', 'ダイブイン セラム'), p('s2', 'torriden', 'torriden dive in serum'), true],
+    ['katakana and English, same list', p('s3', 'Torriden', 'ダイブイン セラム', { ingredients: jp }), p('s4', 'torriden', 'dive in serum', { ingredients: jp }), true],
+    ['other product of the line', p('d1', 'Torriden', 'ダイブイン セラム'), p('d2', 'torriden', 'dive in cream'), false],
+    ['other brand', p('d3', 'Torriden', 'ダイブイン セラム'), p('d4', 'isntree', 'dive in serum'), false],
+    ['different JAN and name', p('d5', 'A', 'ローション', { barcode: '4901234567890' }), p('d6', 'A', 'クリーム', { barcode: '4901234567891' }), false],
+  ];
+  for (const [label, product, registered, expected] of cases) {
+    assert.strictEqual(server.isRegisteredProduct(product, [registered]), expected, `server: ${label}`);
+    assert.strictEqual(browser.isRegisteredProduct(product, [registered]), expected, `browser: ${label}`);
+    assert.strictEqual(server.registeredMatcher([registered])(product), expected, `server matcher: ${label}`);
+  }
+  // 書いてある違い：英語の全成分と日本語の全成分は、ブラウザでは同じ成分にならない（サーバーは成分DBで同じ製品にする）
+  const english = p('e1', 'torriden', 'torriden dive in serum', { ingredients: ['Water', 'Butylene Glycol', 'Glycerin', 'Dipropylene Glycol', '1,2-Hexanediol', 'Sodium Hyaluronate', 'Betaine', 'Panthenol'] });
+  const japanese = p('e2', 'Torriden', 'ダイブイン セラム', { ingredients: jp });
+  assert.strictEqual(server.isRegisteredProduct(japanese, [english]), true);
+  assert.strictEqual(browser.isRegisteredProduct(japanese, [english]), false);
+  assert.match(read('src/components/chat/RegisteredProducts.tsx'), /書き方の違う全成分（英語と日本語、「BG」と「ブチレングリコール」/);
+  const bgOnly = p('e3', 'Torriden', 'ダイブイン セラム', { ingredients: jp.map((n) => (n === 'BG' ? 'ブチレングリコール' : n)) });
+  assert.strictEqual(server.isRegisteredProduct(p('e4', 'torriden', 'dive in serum', { ingredients: jp }), [bgOnly]), true);
+});
+
+test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a dismissible banner that moves both lists to Safari or Chrome with a #r= link (copy, or a selectable field when the clipboard fails; LINE also opens the default browser), and the image path when the link does not fit; the export dialog no longer claims the image was saved (in-app browsers get long-press guidance and no download click) and shows the share link in a selectable field when copying fails; the bug report link offers a copyable address after hydration while the server HTML still has no address', async () => {
+  const { inAppBrowserOf, inAppBrowserNow, externalBrowserName, currentUserAgent, withLineExternalBrowser } = await import('../src/lib/client/in-app-browser');
+  const { copyText } = await import('../src/lib/client/clipboard');
+  const { exportableSnapshot, routineHandoff } = await import('../src/lib/routine-handoff');
+  const { decodeShareFragment, shareFragment } = await import('../src/lib/routine-share');
+  const fs = await import('node:fs');
+  const read = (file: string) => fs.readFileSync(file, 'utf8');
+
+  // 1. User-Agent
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+  const androidWv = 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/129.0.6668.81 Mobile Safari/537.36';
+  const cases: [string, string | null][] = [
+    [`${iphone} Instagram 357.0.0.25.101 (iPhone15,3; iOS 18_1; ja_JP; ja; scale=3.00; 1290x2796; 658118553)`, 'instagram'],
+    [`${androidWv} Instagram 352.1.0.41.100 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 8; shiba; shiba; ja_JP; 650389017)`, 'instagram'],
+    [`${iphone} Barcelona 357.0.0.36.101 (iPhone15,3; iOS 18_1; ja_JP; ja; scale=3.00; 1290x2796; 659327281)`, 'threads'],
+    [`${androidWv} Barcelona 357.0.0.38.109 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 8; shiba; shiba; ja_JP; 660104721)`, 'threads'],
+    [`${iphone} Safari Line/14.17.0`, 'line'],
+    [`${androidWv} Line/14.17.1/IAB`, 'line'],
+    [`${iphone} [FBAN/FBIOS;FBAV/485.0.0.40.107;FBBV/662812372;FBDV/iPhone15,3;FBMD/iPhone;FBSN/iOS;FBSV/18.1;FBSS/3;FBLC/ja_JP]`, 'facebook'],
+    [`${androidWv} [FB_IAB/FB4A;FBAV/485.0.0.48.80;]`, 'facebook'],
+    [iphone, 'webview'],
+    [androidWv, 'webview'],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1`, null],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1`, null],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15`, null],
+    // Google アプリ・DuckDuckGo（「Safari/」がある）
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/346.0.704810410 Mobile/15E148 Safari/604.1`, null],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Ddg/18.1 Safari/605.1.15`, null],
+    ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36', null],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15', null],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', null],
+    ['Pipeline/1.0', null],
+    ['', null],
+  ];
+  for (const [ua, expected] of cases) assert.strictEqual(inAppBrowserOf(ua), expected, ua);
+  assert.strictEqual(externalBrowserName(iphone), 'Safari');
+  assert.strictEqual(externalBrowserName(androidWv), 'Chrome');
+  assert.strictEqual(externalBrowserName('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'ブラウザ');
+  // サーバーでの描画（navigator が無い）でも例外を出さない
+  const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const setNavigator = (value: unknown) => Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+  try {
+    setNavigator(undefined);
+    assert.strictEqual(currentUserAgent(), '');
+    assert.strictEqual(inAppBrowserOf(currentUserAgent()), null);
+    assert.strictEqual(await copyText('x'), false);
+
+    // 2. クリップボード：書けた・断られた・無い
+    const written: string[] = [];
+    setNavigator({ userAgent: iphone, clipboard: { writeText: async (t: string) => void written.push(t) } });
+    assert.strictEqual(currentUserAgent(), iphone);
+    assert.strictEqual(await copyText('https://cosmetantei.app/#r=abc'), true);
+    assert.deepStrictEqual(written, ['https://cosmetantei.app/#r=abc']);
+    setNavigator({ clipboard: { writeText: async () => Promise.reject(new DOMException('denied', 'NotAllowedError')) } });
+    assert.strictEqual(await copyText('x'), false);
+    setNavigator({});
+    assert.strictEqual(await copyText('x'), false);
+
+    // ホーム画面に追加したアプリ（iPhone の standalone）は、User-Agent が WebView と同じ形でもアプリ内ブラウザとしない。
+    // 名前の分かるアプリ（Instagram など）はそのまま
+    const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const setWindow = (standalone: boolean) =>
+      Object.defineProperty(globalThis, 'window', { value: { matchMedia: (q: string) => ({ matches: standalone && q === '(display-mode: standalone)' }) }, configurable: true, writable: true });
+    try {
+      assert.strictEqual(inAppBrowserNow(), null, 'no window (server)');
+      setNavigator({ userAgent: iphone });
+      setWindow(false);
+      assert.strictEqual(inAppBrowserNow(), 'webview');
+      setWindow(true);
+      assert.strictEqual(inAppBrowserNow(), null, 'display-mode: standalone');
+      setWindow(false);
+      setNavigator({ userAgent: iphone, standalone: true });
+      assert.strictEqual(inAppBrowserNow(), null, 'navigator.standalone');
+      setNavigator({ userAgent: `${iphone} Instagram 357.0.0.25.101`, standalone: true });
+      assert.strictEqual(inAppBrowserNow(), 'instagram');
+    } finally {
+      if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow);
+      else delete (globalThis as { window?: unknown }).window;
+    }
+  } finally {
+    if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+
+  // 3. LINE：標準のブラウザで開くアドレス（# の後ろはそのまま）
+  assert.strictEqual(withLineExternalBrowser('https://cosmetantei.app/#r=abc'), 'https://cosmetantei.app/?openExternalBrowser=1#r=abc');
+  assert.strictEqual(withLineExternalBrowser('https://cosmetantei.app/'), 'https://cosmetantei.app/?openExternalBrowser=1');
+
+  // 4. 移すリスト：サンプル・保存しないコスメは入れない（画像での保存と同じ）
+  const bad = verifiedProduct({ id: 'obf_bad1', name: '肌荒れした化粧水', brand: 'テストA' });
+  const good = verifiedProduct({ id: 'obf_good1', name: '使える乳液', brand: 'テストB' });
+  const typed = verifiedProduct({ id: 'label_1', name: '入力した成分表示', ingredientSource: 'user_label' });
+  const sample = verifiedProduct({ id: 'sample_x', name: 'サンプル' });
+  const snapshot = exportableSnapshot([bad, typed, sample], [
+    { product: good, addedAt: 1, inUse: true },
+    { product: sample, addedAt: 1, inUse: true },
+    { product: verifiedProduct({ id: 'obf_session' }), addedAt: 1, inUse: true, sessionOnly: true },
+  ]);
+  assert.deepStrictEqual(snapshot.badProducts.map((p) => p.id), ['obf_bad1', 'label_1']);
+  assert.deepStrictEqual(snapshot.usable.map((e) => e.product.id), ['obf_good1']);
+
+  // 5. 移す方法：コスメなし・リンク（開くと2つのリストを読み込める）・入りきらない・作れない
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [], usable: [] }), { kind: 'empty' });
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [typed], usable: [{ product: sample, addedAt: 1, inUse: true }] }), { kind: 'empty' });
+  const handoff = await routineHandoff(snapshot);
+  assert.strictEqual(handoff.kind, 'link');
+  if (handoff.kind !== 'link') throw new Error('unreachable');
+  assert.strictEqual(handoff.excluded, 1);
+  assert.ok(handoff.url.startsWith('https://cosmetantei.app/#r='), 'the data stays after # (never sent to the server)');
+  const restored = await decodeShareFragment(shareFragment(handoff.url)!, Date.now());
+  assert.deepStrictEqual(restored?.badProducts.map((p) => p.id), ['obf_bad1']);
+  assert.deepStrictEqual(restored?.usable.map((e) => e.product.id), ['obf_good1']);
+  const many = Array.from({ length: 40 }, (_, i) => verifiedProduct({ id: `obf_${(i * 7919).toString(36)}x${i}`, name: `${['保湿', '美白', '鎮静', '洗顔', '日焼け止め'][i % 5]}クリーム ${(i * 104729).toString(36)}`, brand: `ブランド${(i * 31).toString(36)}` }));
+  assert.deepStrictEqual(await routineHandoff({ badProducts: many, usable: [] }), { kind: 'image', tooLarge: true, excluded: 0 });
+  const savedCompression = (globalThis as { CompressionStream?: unknown }).CompressionStream;
+  try {
+    delete (globalThis as { CompressionStream?: unknown }).CompressionStream;
+    assert.deepStrictEqual(await routineHandoff(snapshot), { kind: 'image', tooLarge: false, excluded: 1 });
+  } finally {
+    (globalThis as { CompressionStream?: unknown }).CompressionStream = savedCompression;
+  }
+
+  // 6. 案内のバー：上のバーの下に出し、閉じても端末には保存しない。3つの場合と、コピーできないときの欄
+  const banner = read('src/components/chat/InAppBrowserBanner.tsx');
+  const container = read('src/components/chat/ChatContainer.tsx');
+  assert.match(container, /<ChatHeader[\s\S]*?\/>\s*\{\/\*[^*]*\*\/\}\s*<InAppBrowserBanner/);
+  assert.match(container, /useMemo\(\(\) => exportableSnapshot\(badProducts, usable\), \[badProducts, usable\]\)/);
+  // 閉じたとき、タッチの端末では入力欄へ動かさない（キーボードが開く）
+  assert.match(container, /onDismissed=\{\(\) => \{\s*if \(window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) mainRef\.current\?\.focus\(\{ preventScroll: true \}\);\s*else inputRef\.current\?\.focus\(\);/);
+  // フックは standalone を見分ける inAppBrowserNow を使う
+  assert.match(read('src/components/ui/useInAppBrowser.ts'), /useSyncExternalStore\(noSubscribe, inAppBrowserNow, \(\) => null\)/);
+  assert.doesNotMatch(banner, /localStorage|sessionStorage|document\.cookie/);
+  assert.match(banner, /if \(!app \|\| dismissed\) return null;/);
+  for (const kind of ["'empty'", "'link'"]) assert.ok(banner.includes(`handoff.kind === ${kind}`), kind);
+  assert.match(banner, /onClick=\{onOpenExport\}/);
+  assert.match(banner, /linkCopy\?\.ok === false && <ManualCopyField value=\{handoff\.url\}/);
+  assert.match(banner, /app === 'line' && <OpenInBrowserLink/);
+  assert.match(read('src/components/ui/ManualCopyField.tsx'), /readOnly[\s\S]*text-base/);
+  assert.match(read('src/components/ui/ManualCopyField.tsx'), /input\.scrollIntoView\?\.\(\{ block: 'nearest' \}\)/);
+
+  // 7. 画像で保存・共有：「保存しました」とは書かない。アプリ内ブラウザではダウンロードを押さず、長押しを案内する
+  const exportDialog = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.ok(!exportDialog.includes('画像を保存しました'));
+  const save = exportDialog.slice(exportDialog.indexOf('const save = () =>'), exportDialog.indexOf('return (', exportDialog.indexOf('const save = () =>')));
+  assert.ok(save.indexOf('if (inAppBrowser)') > 0 && save.indexOf('if (inAppBrowser)') < save.indexOf('a.click()'));
+  assert.match(save, /if \(inAppBrowser\) \{[\s\S]*?長押し[\s\S]*?return;\s*\}/);
+  assert.match(exportDialog, /if \(await copyText\(url\)\)[\s\S]*?setManualCopyUrl\(url\)/);
+  assert.match(exportDialog, /manualCopyUrl === rendered\.shareUrl && \(\s*<ManualCopyField value=\{rendered\.shareUrl\}/);
+  const imgStart = exportDialog.indexOf('<img');
+  assert.ok(imgStart >= 0, 'the preview <img> exists');
+  const img = exportDialog.slice(imgStart, exportDialog.indexOf('/>', imgStart));
+  assert.doesNotMatch(img, /pointer-events-none|select-none|touch-callout|onContextMenu/, 'the preview image can be long-pressed');
+
+  // 8. 不具合の報告：サーバーの HTML にはアドレスを書かない。ブラウザでは、コピーとコピーできないときの欄
+  const contact = read('src/components/legal/ContactEmail.tsx');
+  const bug = contact.slice(contact.indexOf('export const BugReportLink'));
+  assert.ok(bug.indexOf('if (!inBrowser)') < bug.indexOf('contactEmail()'), 'the address is assembled only after hydration');
+  assert.match(bug, /if \(!inBrowser\) \{\s*return \(\s*<a href="\/terms#contact"/);
+  assert.match(bug, /copyText\(email\)/);
+  assert.match(bug, /copy === 'failed' && <ManualCopyField value=\{email\}/);
+  assert.doesNotMatch(contact, /[\w.+-]+@[\w-]+\.[\w.]+/, 'no address written as one string');
+});
+
+test('318. Analysis results carry a slim matchedKnown (id, nameEn, sensitiveSkinAdviceJa, evidenceJa): no sources, aliases, reviewedAt, category, riskLevel, nameJa or reasonJa per ingredient; the name and reason the detail panel shows come from normalizedJa and reasonJa, which keep the matched item\'s values; the AI explanation uses the same projection', async () => {
+  const { analyzeProduct } = await import('../src/lib/analyzer/ingredient-analyzer');
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { toMatchedIngredientSummary } = await import('../src/lib/analyzer/matched-ingredient-summary');
+  const { readFileSync } = await import('node:fs');
+  const aiItem: import('../src/lib/types').KnownIngredient = {
+    id: 'ai_t318', nameJa: 'テスト油エー', nameEn: 'Test Oil A', aliases: ['テスト油エー'], category: 'other', riskLevel: 'safe',
+    reasonJa: '油性の成分です。', sensitiveSkinAdviceJa: '気になる場合は試してから使ってください。', evidenceJa: 'CIR の安全性評価による。',
+    sources: [{ title: 'x', url: 'https://example.com/x' }], reviewedAt: '2026-12-19',
+  };
+  const product = {
+    id: 't318', brand: 'テスト', name: 'テスト ローション', category: 'toner' as const, ingredientSource: 'web_page' as const, country: 'JP' as const,
+    ingredients: ['水', 'BG', 'グリセリン', '香料', 'ココ硫酸Na', 'メチルパラベン', 'テスト油エー'],
+  };
+  const result = analyzeProduct(product, new Map([['テスト油エー', aiItem]]));
+  const allowed = new Set(['id', 'nameEn', 'sensitiveSkinAdviceJa', 'evidenceJa']);
+  for (const ing of result.ingredients) {
+    assert.ok(ing.matchedKnown, ing.rawName);
+    for (const key of Object.keys(ing.matchedKnown)) assert.ok(allowed.has(key), `${ing.rawName}: ${key}`);
+    for (const key of ['sources', 'aliases', 'reviewedAt', 'category', 'riskLevel', 'nameJa', 'reasonJa']) {
+      assert.ok(!(key in ing.matchedKnown), `${ing.rawName}: ${key}`);
+    }
+    // 成分DBの成分：画面の名前・説明・アドバイスは、当たった項目と同じ
+    const known = ing.matchedKnown.id.startsWith('ai_') ? aiItem : findMatchingKnownIngredient(ing.rawName);
+    if (known && known.id === ing.matchedKnown.id) {
+      assert.deepStrictEqual(ing.matchedKnown, toMatchedIngredientSummary(known), ing.rawName);
+      assert.strictEqual(ing.normalizedJa, known.nameJa, ing.rawName);
+      assert.strictEqual(ing.reasonJa, known.reasonJa, ing.rawName);
+    }
+  }
+  const ai = result.ingredients.find((i) => i.rawName === 'テスト油エー')!;
+  assert.deepStrictEqual(ai.matchedKnown, { id: 'ai_t318', nameEn: 'Test Oil A', sensitiveSkinAdviceJa: aiItem.sensitiveSkinAdviceJa, evidenceJa: aiItem.evidenceJa });
+  assert.strictEqual(toMatchedIngredientSummary({ ...aiItem, evidenceJa: undefined }).evidenceJa, undefined);
+  assert.ok(!('evidenceJa' in toMatchedIngredientSummary({ ...aiItem, evidenceJa: undefined })));
+  const json = JSON.stringify(result);
+  for (const marker of ['"sources"', '"reviewedAt"', '"aliases"']) assert.ok(!json.includes(marker), marker);
+
+  // 画面：名前と説明は上の項目から読む。AI の解説も同じ形にして、名前を上の項目に入れる
+  const panel = readFileSync('src/components/chat/IngredientDetailPanel.tsx', 'utf8');
+  assert.match(panel, /\{selectedIngredient\.normalizedJa \|\| selectedIngredient\.rawName\}/);
+  assert.match(panel, /\{selectedIngredient\.reasonJa \|\| 'この成分の解説データはまだありません。'\}/);
+  assert.doesNotMatch(panel, /matchedKnown\?\.(nameJa|reasonJa)/);
+  const explain = readFileSync('src/components/chat/useIngredientExplanation.ts', 'utf8');
+  assert.match(explain, /matchedKnown: toMatchedIngredientSummary\(explained\),/);
+  assert.match(explain, /normalizedJa: explained\.nameJa,/);
+  assert.match(readFileSync('src/lib/analyzer/ingredient-analyzer.ts', 'utf8'), /matchedKnown: toMatchedIngredientSummary\(matched\),/);
+});
+
+test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European data center, Workers Logs 2026-12-22 18:00 UTC) logs one plain warning instead of an error per call, stops calling Yahoo! from that isolate for 10 minutes (Rakuten still runs), and a saved Yahoo! product whose refresh could not reach Yahoo! is a temporary failure, not "gone"', async () => {
+  const { yahooItemSearch, yahooOffers, rakutenItemSearch, resetShopRegionBlockForTests } = await import('../src/lib/services/shop-apis');
+  const { matchingShopItems } = await import('../src/lib/services/shop-ingredients');
+  const { refreshNextProduct } = await import('../src/lib/services/seeding');
+  const { rememberVerifiedProducts, resetVerifiedIndexStateForTests, verifiedIndexEntries } = await import('../src/lib/data/cosmetics-db');
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const names = ['YAHOO_CLIENT_ID', 'RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY'] as const;
+  const saved = names.map((n) => process.env[n]);
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const originalWarn = console.warn;
+  const originalLog = console.log;
+  const realNow = Date.now;
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  console.error = (...args: unknown[]) => void errors.push(args.map(String).join(' '));
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
+  console.log = () => {};
+  const hosts: string[] = [];
+  // Cloudflare が返す Yahoo! JAPAN の EEA のページ（Workers Logs の head: "EEA - Yahoo! JAPAN ..."）
+  const eeaPage = () =>
+    new Response('<!DOCTYPE html><html><head><title>EEA - Yahoo! JAPAN</title></head><body><p>Yahoo! JAPAN is not available in the EEA.</p></body></html>', {
+      status: 403,
+      headers: { 'content-type': 'text/html', server: 'cloudflare' },
+    });
+  let yahooAnswer: () => Response = eeaPage;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'shopping.yahooapis.jp') return yahooAnswer();
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client-314';
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app-314';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-access-314';
+  resetShopRegionBlockForTests();
+  try {
+    // 1回目：失敗（null）。エラーではなく、理由の分かる警告を1行（検索語・キーは出さない）
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /^Yahoo item search refused: Yahoo! JAPAN does not serve the EEA, .*Cloudflare data center.* 10 minutes$/);
+    assert.ok(!/T314|test-yahoo/.test(warnings[0]), warnings[0]);
+    // 同時に送っていた呼び出しが後から断られても、警告は1回だけ
+    resetShopRegionBlockForTests();
+    warnings.length = 0;
+    assert.deepStrictEqual(await Promise.all([yahooItemSearch('キュレル T314'), yahooItemSearch('ミノン T314')]), [null, null]);
+    assert.strictEqual(warnings.length, 1);
+    // このアイソレートでは、しばらく Yahoo! を呼ばない（価格の検索も同じ）。楽天は今までどおり呼ぶ
+    hosts.length = 0;
+    assert.strictEqual(await yahooOffers('キュレル T314 クリーム'), null);
+    assert.deepStrictEqual(await rakutenItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['openapi.rakuten.co.jp']);
+    assert.strictEqual(warnings.length, 1, 'Logged once, not per call');
+    // お店の商品を集めるところは、Yahoo! を調べられなかったことを返す
+    const matches = await matchingShopItems('キュレル 潤浸保湿 T314 クリーム');
+    assert.ok(matches, 'The brand resolves');
+    assert.strictEqual(matches!.yahooFailed, true);
+    assert.deepStrictEqual(matches!.yahoo, []);
+
+    // 10分たったら、また Yahoo! を呼ぶ
+    const later = realNow() + 10 * 60_000 + 1;
+    Date.now = () => later;
+    yahooAnswer = () => Response.json({ hits: [] });
+    hosts.length = 0;
+    assert.deepStrictEqual(await yahooItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    assert.strictEqual((await matchingShopItems('キュレル 潤浸保湿 T314 クリーム'))?.yahooFailed, undefined);
+    Date.now = realNow;
+
+    // ほかの 403 のページでは止めない（今までどおりエラーを出し、次もまた呼ぶ。test 150）
+    resetShopRegionBlockForTests();
+    yahooAnswer = () => new Response('<html><title>403 Forbidden</title></html>', { status: 403, headers: { 'content-type': 'text/html', server: 'cloudflare' } });
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.match(errors.at(-1) ?? '', /^Yahoo item search failed: 403 \{/);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    // 楽天の 403 の HTML は、EEA の文があっても Yahoo! の地域の断りとは見なさない
+    yahooAnswer = eeaPage;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      hosts.push(url.hostname);
+      return url.hostname === 'shopping.yahooapis.jp' ? Response.json({ hits: [] }) : eeaPage();
+    }) as typeof fetch;
+    warnings.length = 0;
+    assert.strictEqual(await rakutenItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(warnings, []);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+
+    // 毎日の調べ直し：Yahoo! の商品説明で保存した製品は、Yahoo! に断られても「もう無い」とせず、一時的な失敗にする
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'shopping.yahooapis.jp') return eeaPage();
+      if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    resetShopRegionBlockForTests();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+    const DAY = 24 * 60 * 60 * 1000;
+    const t0 = Date.UTC(2026, 10, 20, 18);
+    const now = t0 + 24 * DAY;
+    const stored = {
+      ...verifiedProduct({ id: 'yahoo_4901301000314', name: 'キュレル 潤浸保湿 T314 クリーム 40g', brand: 'キュレル', category: 'cream' }),
+      ingredientSource: 'shop_yahoo' as const,
+      sourceUrl: 'https://store.shopping.yahoo.co.jp/kao/314.html',
+    };
+    await rememberVerifiedProducts([stored], { now: t0 });
+    assert.deepStrictEqual(await refreshNextProduct(now), { result: 'failed', paid: false, productId: stored.id });
+    // 期限で捨てる印（もう無い製品）は付けない。保存した日時もそのまま
+    const gone = (await cacheGetJSON<Record<string, number>>('seed:refresh:gone', { fresh: true })) ?? {};
+    assert.strictEqual(gone[stored.id], undefined);
+    assert.strictEqual((await verifiedIndexEntries(now)).find((e) => e.product.id === stored.id)?.savedAt, t0);
+
+    // 自動の保存（SELF で呼ぶ fetch）を東京の近くで動かす（予定の仕事そのものには placement が効かない）
+    const toml = (await import('node:fs')).readFileSync('wrangler.toml', 'utf8');
+    assert.match(toml, /^\[placement\]\nregion = "gcp:asia-northeast1"$/m);
+    assert.match(toml, /^\[\[services\]\]\nbinding = "SELF"\nservice = "cosmetantei"$/m);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+    console.warn = originalWarn;
+    console.log = originalLog;
+    Date.now = realNow;
+    resetShopRegionBlockForTests();
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])));
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+  }
+});
+
+test('324. Stitch sync: usage rows are priced like the spend cap (Gemini cached input at the cached price, thought tokens as output, the 2027-01-01 price step), capped and cache_hit cost nothing, web searches count ok and error, and the spend snapshot gives the share of SPEND_BUDGET_USD', async () => {
+  const { estimateCostMicros, spendSnapshot, parseBudget, usageSql, utcPeriodStarts } = await import('../scripts/stitch-sync-lib');
+  const row = (over: Record<string, unknown>) => ({
+    route: '/api/chat', kind: 'gemini', task: 'chat_reply', model: 'gemini-3.8-flash', outcome: 'ok',
+    calls: 1, prompt_tokens: 0, output_tokens: 0, thought_tokens: 0, cached_tokens: 0, ms: 0, ...over,
+  });
+  const dec17 = Date.UTC(2026, 11, 17, 9);
+  const gemini = row({ calls: 3, prompt_tokens: 1_000_000, cached_tokens: 200_000, output_tokens: 100_000, thought_tokens: 100_000 });
+  assert.strictEqual(estimateCostMicros(gemini, dec17), 800_000 * 0.75 + 200_000 * 0.075 + 200_000 * 3.75);
+  assert.strictEqual(estimateCostMicros(gemini, Date.UTC(2027, 0, 2)), 800_000 * 1.5 + 200_000 * 0.15 + 200_000 * 7.5);
+  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'capped' }, dec17), 0);
+  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'cache_hit' }, dec17), 0);
+  const exa = row({ kind: 'web_search', task: 'web_search', model: 'exa', calls: 10 });
+  assert.strictEqual(estimateCostMicros(exa, dec17), 73_500);
+  assert.strictEqual(estimateCostMicros(row({ kind: 'web_search', model: 'linkup', outcome: 'error', calls: 2 }), dec17), 10_500);
+  assert.strictEqual(estimateCostMicros(row({ kind: 'workers_ai', model: '@cf/cloudflare/clef', calls: 4, prompt_tokens: 1000 }), dec17), 240);
+
+  assert.deepStrictEqual(parseBudget('10/100'), { day: 10, month: 100 });
+  assert.strictEqual(parseBudget('ten'), null);
+  assert.deepStrictEqual(utcPeriodStarts(dec17), { day: '2026-12-17T00:00:00.000Z', month: '2026-12-01T00:00:00.000Z' });
+  const { usageSnapshot } = await import('../scripts/stitch-sync-lib');
+  const usage = usageSnapshot([gemini, exa, row({ kind: 'web_search', model: 'newsearch', calls: 7 })], { from: 'a', to: 'b' }, dec17);
+  assert.deepStrictEqual(usage.totals, { calls: 20, est_cost_usd: 1.4385, unpriced_calls: 7 });
+  const capped = row({ outcome: 'capped', calls: 5 });
+  const snap = spendSnapshot([gemini, exa, capped], [gemini, exa, capped, gemini], { day: 10, month: 100 }, dec17, 0.5);
+  assert.strictEqual(snap.today.est_cost_usd, 1.4385);
+  assert.strictEqual(snap.today.budget_share, 0.144);
+  assert.strictEqual(snap.today.tightened, false);
+  assert.deepStrictEqual(snap.today.by_kind.gemini, { calls: 8, capped: 5, est_cost_usd: 1.365 });
+  assert.strictEqual(snap.month.est_cost_usd, 2.8035);
+  assert.strictEqual(spendSnapshot([gemini], [], { day: 2, month: 100 }, dec17, 0.5).today.tightened, true);
+  assert.strictEqual(spendSnapshot([gemini], [], null, dec17, 0.5).today.budget_share, null);
+
+  // SQL に入るのは ISO の UTC 時刻だけ
+  assert.match(usageSql('2026-12-16T09:00:00.000Z', '2026-12-17T09:00:00.000Z'), /timestamp >= toDateTime\('2026-12-16 09:00:00'\) AND timestamp < toDateTime\('2026-12-17 09:00:00'\)/);
+  assert.throws(() => usageSql("2026-12-16'; DROP TABLE x; --", '2026-12-17T09:00:00.000Z'));
+});
+
+test('325. Stitch sync: log lines are masked before they leave (URLs cut to host and first path segment, request paths to three segments, email addresses, long digit runs such as barcodes), grouped by message shape, and [trusted-sites] lines are counted per host', async () => {
+  const { sanitizeMessage, errorSnapshot } = await import('../scripts/stitch-sync-lib');
+  // URL はホストと最初の段まで（パス・クエリの検索語や商品名は残さない）
+  assert.strictEqual(
+    sanitizeMessage('Fetch https://shop.example/search/%E6%95%8F%E6%84%9F%E8%82%8C/page?q=敏感肌#top failed for a.b+c@mail.example.jp code 4901234567894'),
+    'Fetch https://shop.example/search/… failed for <email> code <digits>'
+  );
+  assert.strictEqual(sanitizeMessage('read https://www.kose.co.jp/ ok'), 'read https://www.kose.co.jp/ ok');
+  assert.strictEqual(sanitizeMessage('bad http://[::1 url'), 'bad <url> url');
+  assert.strictEqual(sanitizeMessage('x '.repeat(200)).length, 300);
+  // アプリ自身の文言は ASCII だけ。混ざった商品名・成分名は <text>、IP と鍵のような長い並びも伏せる（時刻は残す）
+  assert.strictEqual(
+    sanitizeMessage('Parse failed for 敏感肌用 ローション from 203.0.113.7 / 2001:db8::1 key dummyTokenValue0123456789abcdef at 12:30:45'),
+    'Parse failed for <text> <text> from <ip> / <ip> key <token> at 12:30:45'
+  );
+  const at = (h: number) => Date.UTC(2026, 11, 17, h);
+  const events = [
+    { timestamp: at(1), $metadata: { level: 'error', message: 'Gemini timed out after 1200 ms', trigger: 'POST /api/chat' } },
+    { timestamp: at(3), $metadata: { level: 'error', message: 'Gemini timed out after 3400 ms', trigger: 'GET /api/products/search/extra?q=敏感肌' } },
+    { timestamp: at(2), $metadata: { level: 'warn', message: 'Web search skipped: spend cap reached' } },
+    { timestamp: at(2), $metadata: { level: 'error' } },
+  ];
+  const trusted = [
+    { $metadata: { message: '[trusted-sites] {"trusted":true,"host":"www.kose.co.jp","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] not json' } },
+  ];
+  const snap = errorSnapshot(events, trusted, { from: 'a', to: 'b' });
+  assert.deepStrictEqual(snap.totals, { events: 4, error: 3, warn: 1, groups: 2 });
+  assert.deepStrictEqual(snap.groups[0], {
+    level: 'error', count: 2, first_seen: new Date(at(1)).toISOString(), last_seen: new Date(at(3)).toISOString(),
+    sample: 'Gemini timed out after 1200 ms', triggers: ['GET /api/products/search', 'POST /api/chat'],
+  });
+  assert.deepStrictEqual(snap.trusted_sites, {
+    lines: 4,
+    hosts: [{ host: 'blog.example', trusted: 0, untrusted: 2 }, { host: 'www.kose.co.jp', trusted: 1, untrusted: 0 }],
+  });
+});
+
+test('326. Stitch sync: a context body has only the fields stitch create context accepts, expires 14 days on, is tagged with app and stream so the next run edits it in place, and its data is cut to fit one command-line argument (counted in UTF-8 bytes); a stitch answer that failed in any way is an error, and an unreadable context list stops the run', async () => {
+  const { contextBody, fitData, findContextId, hasMorePages, listContexts, readStitchAnswer, STREAM_META, STREAM_IDS, MAX_DATA_BYTES, gateSnapshot, evalSetSummary } = await import('../scripts/stitch-sync-lib');
+  const now = Date.UTC(2026, 11, 17);
+  const body = contextBody('usage', { rows: [{ a: 1 }] }, now);
+  assert.deepStrictEqual(Object.keys(body).sort(), ['annotations', 'data', 'dataSource', 'description', 'expireTime', 'schema']);
+  assert.strictEqual(body.expireTime, '2026-12-31T00:00:00.000Z');
+  assert.deepStrictEqual(body.annotations, { app: 'cosmetantei', stream: 'usage', generator: 'scripts/stitch-sync.mts' });
+
+  const big = { window: { from: 'a', to: 'b' }, rows: Array.from({ length: 1000 }, (_, i) => ({ i, s: 'x'.repeat(100) })) };
+  const fitted = fitData(big, 10_000);
+  assert.ok(JSON.stringify(fitted).length <= 10_000);
+  assert.strictEqual(fitted.rows.length + (fitted.truncated?.rows ?? 0), 1000);
+  assert.strictEqual(fitted.rows[0].i, 0, 'the first (largest) rows are kept');
+  assert.strictEqual(big.rows.length, 1000, 'the input is not changed');
+  assert.strictEqual(fitData({ rows: [1] }).truncated, undefined);
+  // 日本語は UTF-8 で1字3バイト。引数1つの上限（128 KiB）はバイトで数える
+  const japanese = contextBody('errors', { groups: Array.from({ length: 2000 }, () => ({ sample: '成分表示の読み取りに失敗しました'.repeat(3) })) }, now);
+  assert.ok(Buffer.byteLength(JSON.stringify(japanese)) < 128 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify(japanese.data)) <= MAX_DATA_BYTES);
+  assert.ok((japanese.data.truncated?.groups ?? 0) > 0);
+  assert.strictEqual(japanese.data.generated_at, '2026-12-17T00:00:00.000Z');
+
+  const answer = {
+    success: true,
+    data: {
+      contexts: [
+        { id: 'not-ours', annotations: { app: 'other', stream: 'usage' } },
+        { name: 'workspaces/w1/contexts/ctx-usage', annotations: { app: 'cosmetantei', stream: 'usage' } },
+        { id: 'ctx-gate', annotations: { app: 'cosmetantei', stream: 'gate' } },
+      ],
+    },
+  };
+  assert.strictEqual(findContextId(answer, 'usage'), 'ctx-usage');
+  assert.strictEqual(findContextId(answer, 'gate'), 'ctx-gate');
+  assert.strictEqual(findContextId(answer, 'spend'), null);
+  assert.strictEqual(findContextId({ data: [{ id: 'flat', annotations: { app: 'cosmetantei', stream: 'errors' } }] }, 'errors'), 'flat');
+  // stitch 0.14.1 の本物の一覧の形：annotations は返らないので、流れごとの dataSource で見分ける（他の context は無視）
+  const real = {
+    success: true,
+    data: {
+      resource: 'contexts',
+      items: [
+        { id: 'ctx-site', dataSource: 'https://cosmetantei.app', description: 'Our app location', createTime: '2026-12-01T00:00:00Z', name: 'workspaces/w1/contexts/ctx-site' },
+        { id: 'ctx-spend', dataSource: STREAM_META.spend.dataSource, description: STREAM_META.spend.description, name: 'workspaces/w1/contexts/ctx-spend' },
+      ],
+      returnedCount: 2,
+      isTruncated: false,
+    },
+  };
+  assert.strictEqual(findContextId(real, 'spend'), 'ctx-spend');
+  assert.strictEqual(findContextId(real, 'usage'), null);
+  assert.strictEqual(hasMorePages(real), false);
+  assert.strictEqual(hasMorePages({ ...real, data: { ...real.data, isTruncated: true } }), true);
+  assert.strictEqual(new Set(STREAM_IDS.map((s) => STREAM_META[s].dataSource)).size, STREAM_IDS.length);
+  // 一覧が読めない答えは null（呼ぶ側が create を止め、重複を作らない）
+  assert.strictEqual(listContexts({ success: true, data: { nextPageToken: 'x' } }), null);
+  assert.deepStrictEqual(listContexts({ success: true, data: { contexts: [] } }), []);
+  // 続きのページがあれば、見つからなかった流れを create しない（重複を作らない）
+  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: 'p2' } }), true);
+  assert.strictEqual(hasMorePages({ contexts: [], nextPageToken: 'p2' }), true);
+  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: '' } }), false);
+  assert.strictEqual(hasMorePages({ success: true, data: [] }), false);
+
+  // stitch の出力：0 以外の終わり方・JSON でない・success: false・error はどれも失敗
+  assert.deepStrictEqual(readStitchAnswer('stitch x', '{"success":true,"data":{"id":"c1"}}', false), { success: true, data: { id: 'c1' } });
+  assert.throws(() => readStitchAnswer('stitch x', '{"data":{}}', true, 'boom'), /stitch x: exit boom/);
+  assert.throws(() => readStitchAnswer('stitch x', '{"error":{"code":"AUTH","message":"not signed in"}}', false), /AUTH not signed in/);
+  assert.throws(() => readStitchAnswer('stitch x', '{"success":false,"error":{"code":"VALIDATION_ERROR","message":"bad"}}', false), /VALIDATION_ERROR/);
+  assert.throws(() => readStitchAnswer('stitch x', 'Opening your browser…', false), /not JSON/);
+
+  assert.throws(() => gateSnapshot({ schema: 'other' }));
+  const gate = gateSnapshot({ schema: 'cosmetantei-gate/1', verdict: 'PASS', pass: true, checks: [{ id: 'tests', pass: true, metric: 'failed', value: 0, duration_ms: 5, log: 'x' }] });
+  assert.deepStrictEqual(gate.checks, [{ id: 'tests', pass: true, metric: 'failed', value: 0, error: null, duration_ms: 5 }]);
+  assert.deepStrictEqual(evalSetSummary('s', '{"label":"yes","items":["a","b"]}\n{"label":"no","items":["c"]}\nnot json\n'), {
+    name: 's', groups: 2, items: 3, labels: { yes: 2, no: 1 }, invalid_lines: 1,
+  });
+});
+
+test('328. Products with no known ingredients (an empty list, or only the placeholder sentence) are left out of the comparison and named, never reported as "no difference", as "compared", or as a suspect themselves; they cannot be added to either list; and ingredients rated safe are not badged 「注意成分」 (repository review 2026-12-22)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  const { hasKnownIngredients } = await import('../src/lib/listed-ingredients');
+  const { alternativeRequestFromRoutine } = await import('../src/lib/services/alternatives-service');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  const PLACEHOLDER = '成分情報はGoogle検索およびオンラインマーケットプレイスより補完';
+  const p = (id: string, ingredients: string[], extra: Partial<Product> = {}) =>
+    verifiedProduct({ id: `t328_${id}`, name: `T328 ${id}`, category: 'toner', ingredients, ...extra });
+  const empty = p('empty', []);
+  const placeholder = p('placeholder', [PLACEHOLDER]);
+  const irritating = p('irritating', ['水', 'エタノール', '香料']);
+  const gentle = p('gentle', ['水', 'グリセリン', 'BG']);
+
+  // 1. 成分が分かる製品か
+  assert.deepStrictEqual([empty, placeholder, irritating].map(hasKnownIngredients), [false, false, true]);
+  assert.strictEqual(hasKnownIngredients(p('blank', [' ', '・', '-'])), false);
+  assert.strictEqual(hasKnownIngredients(p('actives', [], { activeIngredientsJa: ['トラネキサム酸'] })), true, 'actives count');
+  assert.strictEqual(hasKnownIngredients(p('mixed', [PLACEHOLDER, '水'])), true);
+
+  // 2. 肌荒れしたコスメの成分がどれも分からない：「差異なし」・摩擦などの助言・候補・代わりの商品を出さない
+  for (const bad of [[empty], [placeholder], [empty, placeholder]]) {
+    const r = performDifferentialAnalysis(bad, [gentle]);
+    assert.deepStrictEqual([r.badProducts, r.culprits, r.adviceJa, r.safeAlternatives], [[], [], [], []]);
+    assert.deepStrictEqual(r.notComparedProducts, bad);
+    assert.match(r.summaryJa, /成分が分からないため、比較できませんでした/);
+    assert.doesNotMatch(r.summaryJa, /差異|未登録|指定されていません/);
+    assert.ok(!hasProhibitedClaim(r.summaryJa));
+    assert.strictEqual(alternativeRequestFromRoutine({ badProducts: bad, safeProducts: [gentle], currentlyUsing: [] }), null);
+  }
+  assert.match(performDifferentialAnalysis([], [gentle]).summaryJa, /指定されていません/);
+
+  // 3. 一部だけ分からない：分かる製品だけで比べ、外した製品を伝える。登録した製品なので代わりには出さない
+  const some = performDifferentialAnalysis([irritating, placeholder], [gentle, empty]);
+  assert.deepStrictEqual(some.badProducts, [irritating]);
+  assert.deepStrictEqual(some.safeProducts, [gentle]);
+  assert.deepStrictEqual(some.notComparedProducts, [placeholder, empty]);
+  assert.deepStrictEqual(some.culprits, performDifferentialAnalysis([irritating], [gentle]).culprits);
+  assert.ok(some.culprits.length > 0 && some.culprits.every((c) => c.absenceConfirmedInSafeCount === 1));
+  assert.ok(!some.safeAlternatives.some((a) => a.id === placeholder.id || a.id === empty.id));
+  // 本物の成分に混じったプレースホルダーの文も、候補にしない
+  assert.ok(performDifferentialAnalysis([p('mixed2', [PLACEHOLDER, 'エタノール'])], []).culprits.every((c) => c.nameJa !== PLACEHOLDER));
+  // 分かる製品に差異が無くても、比べていない肌荒れしたコスメがあれば「摩擦など」と結論づけない（使えるコスメを外しただけなら結論は同じ）
+  const noDiff = performDifferentialAnalysis([gentle, empty], [gentle]);
+  assert.deepStrictEqual(noDiff.culprits, []);
+  assert.match(noDiff.summaryJa, /成分が分からない肌荒れしたコスメは比べていないため/);
+  assert.ok(![noDiff.summaryJa, ...noDiff.adviceJa].some((t) => t.includes('摩擦') || hasProhibitedClaim(t)));
+  assert.strictEqual(performDifferentialAnalysis([gentle], [gentle, empty]).summaryJa, performDifferentialAnalysis([gentle], [gentle]).summaryJa);
+  // 使えるコスメの成分だけが分からない：「比較した結果」とも「未登録」とも言わない
+  for (const safe of [empty, placeholder]) {
+    const r = performDifferentialAnalysis([irritating], [safe]);
+    assert.deepStrictEqual(r.safeProducts, []);
+    assert.match(r.summaryJa, /使えるコスメの成分が分からないため、比較による絞り込みはしていません/);
+    assert.doesNotMatch(r.summaryJa, /比較した結果|未登録/);
+    assert.ok(r.culprits.every((c) => c.absenceConfirmedInSafeCount === 0));
+  }
+  assert.ok(!('notComparedProducts' in performDifferentialAnalysis([irritating], [gentle])));
+
+  // 4. チャットの返答：結果のカードは出さず、理由と成分表示の入力を案内する
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const res = await POST(
+    new NextRequest('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.240' },
+      body: JSON.stringify({ action: 'differential', routine: { badProducts: [placeholder], safeProducts: [gentle], currentlyUsing: [] } }),
+    })
+  );
+  assert.strictEqual(res.status, 200);
+  const data = (await res.json()) as { reply: string; differentialAnalysis?: unknown; quickReplies: string[] };
+  assert.match(data.reply, /成分が分からないため、比較できませんでした/);
+  assert.ok(data.reply.includes('T328 placeholder'), 'The skipped product is named');
+  assert.strictEqual(data.differentialAnalysis, undefined);
+  assert.ok(data.quickReplies.includes('📝 成分表示を入力する'));
+
+  // 5. カード（別のプロセスで実際に描いて確かめる。tests/render-cards.tsx）
+  const { execFileSync } = await import('node:child_process');
+  const render = (requests: import('./render-cards').CardRequest[]): string[] =>
+    JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
+  const analysis = (product: Product) => ({ card: 'analysis' as const, props: { analysis: analyzeProduct(product) } });
+  const suggestion = (product: Product) => ({ card: 'suggestion' as const, props: { products: [product] } });
+  const [gentleHtml, someHtml, noDiffHtml, knownAnalysis, knownSuggestion, ...unknownCards] = render([
+    { card: 'differential', props: { result: performDifferentialAnalysis([gentle], []) } },
+    { card: 'differential', props: { result: some } },
+    { card: 'differential', props: { result: noDiff } },
+    analysis(irritating),
+    suggestion(irritating),
+    ...[empty, placeholder].flatMap((product) => [analysis(product), suggestion(product)]),
+  ]);
+  assert.ok(gentleHtml.includes('グリセリン') && gentleHtml.includes('刺激の報告が少ない'));
+  assert.ok(!gentleHtml.includes('注意成分'), 'Safe ingredients are not badged as cautions');
+  assert.ok(!gentleHtml.includes('刺激性のデータがない'), 'A rated ingredient (水) is not described as having no data');
+  assert.ok(!gentleHtml.includes('比較に入れていません'));
+  assert.ok(someHtml.includes('成分が分からないため、次のコスメは比較に入れていません') && someHtml.includes('T328 placeholder') && someHtml.includes('T328 empty'));
+
+  assert.ok(noDiffHtml.includes('候補は見つかりませんでした') && !noDiffHtml.includes('摩擦'));
+
+  // 6. 登録のボタン：成分の分からない製品には出さない
+  assert.match(knownAnalysis, /「肌荒れしたコスメ」に登録/);
+  assert.match(knownSuggestion, /肌荒れした（/);
+  assert.strictEqual(unknownCards.length, 4);
+  for (const html of unknownCards) {
+    assert.ok(html.includes('T328 '), 'The card itself is still shown');
+    assert.doesNotMatch(html, /に登録|肌荒れした（|使えている（/);
+  }
+  assert.ok(read('src/components/search/LiveSearchCandidateTray.tsx').includes('{hasKnownIngredients(product) && ('));
+
+  // 7. 前の吹き出しのボタンなどから呼ばれても、リストに入れない（返答も「追加しました」と言わない）
+  const lists = read('src/components/chat/useRoutineLists.ts');
+  assert.strictEqual((lists.match(/if \(!hasKnownIngredients\(product\)\) \{\s*showToast\(NO_INGREDIENTS_TOAST, 'error'\);\s*return 'no_ingredients';/g) ?? []).length, 2);
+  const { dispatchQuickReply } = await import('../src/components/chat/quick-reply-dispatch');
+  const noop = () => {};
+  const replies: string[] = [];
+  const handlers = {
+    openScanner: noop, openLabelInput: noop, isBusy: () => false, showToast: noop, isUsed: () => false, markUsed: noop,
+    takeRetry: () => undefined, sendMessage: noop, addToBad: () => 'no_ingredients' as const, addToUsable: () => 'no_ingredients' as const,
+    priceLookup: noop, researchProduct: noop, clearBad: noop, runSample: noop, focusInput: noop,
+    appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
+  };
+  const bubble = { id: 't328', role: 'assistant' as const, content: '', timestamp: 0, singleAnalysis: analyzeProduct(placeholder) };
+  dispatchQuickReply('🚨 このアイテムで肌荒れした（原因をさがす）', bubble, handlers);
+  dispatchQuickReply('✅ 使えている（リストに追加）', bubble, handlers);
+  assert.deepStrictEqual(replies, []);
+
+  // 8. 画像の「気をつけたい成分」に、刺激の報告が少ない成分を入れない
+  assert.ok(read('src/components/chat/useRoutineTransfer.ts').includes('splitCulprits(latest.culprits).candidates.map((c) => c.nameJa)'));
+});
+
+test('330. Ingredients rated safe (water, glycerin) are not called cause candidates: the summary, its count and the ranked list leave them out, the card keeps them in their own section, and when nothing else is left no candidate, no "free of the candidates" product and no button for one is offered', async () => {
+  const { splitCulprits } = await import('../src/lib/culprit-groups');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  const p = (id: string, ingredients: string[]) => verifiedProduct({ id: `t330_${id}`, name: `T330 ${id}`, category: 'toner', ingredients });
+  const mixed = p('mixed', ['水', 'グリセリン', 'BG', 'スクワラン', 'エタノール']);
+  const gentle = p('gentle', ['水', 'グリセリン', 'BG']);
+  const usable = p('usable', ['ミツロウ']);
+  const empty = p('empty', []);
+  const NOTICE = '皮膚科専門医にご相談ください';
+
+  // 1. 要約・数・助言は原因候補だけ。成分そのものは結果に残す（刺激の報告が少ない成分は後ろ）
+  const some = performDifferentialAnalysis([mixed], [usable]);
+  const groups = splitCulprits(some.culprits);
+  assert.deepStrictEqual(groups.candidates.map((c) => c.nameJa), ['エタノール（エチルアルコール）']);
+  assert.strictEqual(groups.gentle.length, 4);
+  assert.deepStrictEqual([...groups.candidates, ...groups.gentle], some.culprits);
+  assert.ok(some.summaryJa.includes('「エタノール（エチルアルコール）」の 1 個が候補に挙がりました'), some.summaryJa);
+  assert.doesNotMatch(performDifferentialAnalysis([mixed], []).summaryJa, /水|グリセリン/);
+  // 未評価の成分は、原因候補のまま
+  assert.strictEqual(splitCulprits(performDifferentialAnalysis([p('unrated', ['水', 'ズィクロモランE'])], [usable]).culprits).candidates.length, 1);
+  // 名前を挙げきれないときだけ「など」
+  assert.match(performDifferentialAnalysis([p('many', ['香料', 'エタノール', 'ラベンダー油', 'ズィクロモランF'])], [usable]).summaryJa, /」など 4 個の成分/);
+
+  // 2. 残ったのが刺激の報告が少ない成分だけ
+  for (const [bad, safe, summary] of [
+    [[gentle], [usable], /候補は見つかりませんでした/],
+    [[gentle], [], /使えるコスメが未登録/],
+    [[gentle], [empty], /使えるコスメの成分が分からない/],
+    [[gentle, empty], [usable], /原因になりうる成分が残っている可能性/],
+  ] as [Product[], Product[], RegExp][]) {
+    const r = performDifferentialAnalysis(bad, safe);
+    assert.strictEqual(splitCulprits(r.culprits).candidates.length, 0);
+    assert.ok(r.culprits.length > 0, 'They stay in the result');
+    assert.match(r.summaryJa, summary);
+    assert.match(r.summaryJa, /刺激の報告が少ない/);
+    assert.doesNotMatch(r.summaryJa, /候補に挙が|候補として挙げ|比較した結果.*未登録/);
+    assert.deepStrictEqual(r.safeAlternatives, []);
+    assert.ok(r.adviceJa.some((t) => t.includes(NOTICE)));
+    assert.ok(!r.adviceJa.some((t) => t.includes('これらの成分を含まない')));
+    // 比べていない肌荒れしたコスメがあるときは、成分以外が原因かもしれないと書かない
+    assert.strictEqual(r.adviceJa.some((t) => t.includes('摩擦')), !bad.includes(empty));
+    assert.ok(![r.summaryJa, ...r.adviceJa].some(hasProhibitedClaim));
+  }
+
+  // 3. カード：順位の一覧（ol）は原因候補だけ。刺激の報告が少ない成分は別の欄
+  const { execFileSync } = await import('node:child_process');
+  const requests: import('./render-cards').CardRequest[] = [some, performDifferentialAnalysis([gentle], [usable]), performDifferentialAnalysis([p('strong', ['エタノール'])], [usable])]
+    .map((result) => ({ card: 'differential', props: { result } }));
+  const [mixedHtml, gentleHtml, strongHtml] = JSON.parse(
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' })
+  ) as string[];
+  const ranked = (html: string) => /<ol.*?<\/ol>/s.exec(html)?.[0] ?? '';
+  assert.ok(ranked(mixedHtml).includes('エタノール') && !ranked(mixedHtml).includes('グリセリン'));
+  assert.ok(mixedHtml.includes('刺激の報告が少ない成分</') && mixedHtml.includes('グリセリン') && mixedHtml.includes('原因候補には数えていません'));
+  assert.strictEqual(ranked(gentleHtml), '');
+  assert.ok(gentleHtml.includes('候補は見つかりませんでした') && gentleHtml.includes('グリセリン'));
+  assert.ok(!strongHtml.includes('原因候補には数えていません'), 'No empty section');
+
+  // 4. チャットの返答：原因候補が無ければ、それを含まない商品のボタンを出さない
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const buttons = async (bad: Product) => {
+    const res = await POST(
+      new NextRequest('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.241' },
+        body: JSON.stringify({ action: 'differential', routine: { badProducts: [bad], safeProducts: [usable], currentlyUsing: [] } }),
+      })
+    );
+    assert.strictEqual(res.status, 200);
+    return ((await res.json()) as { quickReplies: string[] }).quickReplies;
+  };
+  const FREE_OF = '💡 原因候補を含まないアイテムは？';
+  assert.ok((await buttons(mixed)).includes(FREE_OF));
+  assert.deepStrictEqual(await buttons(gentle), ['🔍 別のコスメを追加する', '🔄 リセットする']);
+
+  // 5. 文章や前の吹き出しのボタンから頼まれても、原因候補の無いリストからは探さない。種類を書いた依頼は、その種類で探す
+  const { alternativeRequest, alternativeRequestFromRoutine } = await import('../src/lib/services/alternatives-service');
+  const routine = (bad: Product) => ({ badProducts: [bad], safeProducts: [usable], currentlyUsing: [] });
+  assert.strictEqual(alternativeRequestFromRoutine(routine(gentle)), null);
+  assert.ok(alternativeRequestFromRoutine(routine(mixed)));
+  assert.strictEqual(alternativeRequest('化粧水で代わりを探して', routine(gentle))?.category, 'toner');
 });

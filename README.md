@@ -239,14 +239,22 @@ depend on the Next runtime.
 ## Security and abuse limits
 
 There is no login, so the app limits what one visitor can spend. Details are in
-[`docs/walkthroughs/2026-10-14-cost-tracking.md`](docs/walkthroughs/2026-10-14-cost-tracking.md)
-and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
+`docs/walkthroughs/2026-10-14-cost-tracking.md` (in the private docs repo, see [Docs](#docs))
+and `docs/plans/ai-call-limits.md`.
 
 - **Same-origin only** (`src/lib/server/api-route.ts`): API routes refuse cross-site calls
   (`Sec-Fetch-Site`, `Origin`) and POSTs that aren't `application/json`. Each route caps its body
   size.
 - **Turnstile session** (`src/lib/server/session.ts`): paid routes need a signed `__Host-session`
   cookie that lasts 24 hours. The browser gets it by passing Turnstile once (`POST /api/session`).
+  Rule-based features work for people who refuse cookies: `GET /api/products/search`,
+  `POST /api/analyze` without `aiEvaluate`, and the chat's typed-label and single-product
+  buttons. The chat's differential needs a session for its AI explanation, unless the browser
+  sends `ruleBased: true` (it does when cookies are disabled, or when the check fails); then the
+  explanation is the cached text or the rule-based summary. These routes opt out with
+  `apiRoute(..., { requireSession: false })` and call `requirePaidSession` before any paid work
+  (chat does it for everything else). Until they do, the spend cap refuses paid and shop calls,
+  so a missed check fails closed.
 - **Per-IP rate limits:** the five rate-limiter bindings above.
 - **Global spend cap** (`SpendCapObject`): one Durable Object counts every paid call. It enforces
   daily and monthly USD budgets and per-minute counts. A call over a limit is skipped and logged
@@ -300,7 +308,10 @@ pnpm run deploy
 
 ## Docs
 
-- [`docs/PROGRESS.md`](docs/PROGRESS.md): the status page: what's done and what's next.
+The project docs live in a separate private repo, `satouchida/cosmetantei-docs`, with the same
+`docs/` layout. Paths like `docs/walkthroughs/...` in code comments refer to that repo.
+
+- `docs/PROGRESS.md`: the status page: what's done and what's next.
 - `docs/review/`: the original review findings.
-- `docs/plans/`: implementation plans.
+- `docs/plans/`: implementation plans (kept locally, not in either repo).
 - `docs/walkthroughs/`: notes on finished changes.

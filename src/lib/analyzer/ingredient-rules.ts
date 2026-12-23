@@ -64,8 +64,17 @@ const PLAIN_WATERS = [
   'アクア',
 ];
 
+/**
+ * 水の名前のどれかに含まれる語（どの名前にも、このどれかが入っている）。この語の無い名前からは、どの水の名前も消えない。
+ * 水の名前を1つずつ消す処理（下）は、水の名前を含む名前（数は少ない）だけにする
+ */
+const WATER_WORD = /水|water|aqua|eau|アクア/;
+const SEPARATORS_ONLY = /^[,、]*$/;
+
 /** 水そのものの名前だけでできているか（「水（精製水）」「Water/Aqua/Eau」も含む） */
 function isPlainWater(norm: string): boolean {
+  // 水の語が無ければ、水の名前は1つも消えず、温泉水・深層水・海水・炭酸水でもない（下の判定と同じ結果）
+  if (!WATER_WORD.test(norm)) return SEPARATORS_ONLY.test(norm);
   let rest = norm;
   for (const name of PLAIN_WATERS) rest = rest.split(name).join('');
   return rest.replace(/[,、]/g, '') === '' || norm.includes('温泉水') || norm.includes('深層水') || norm === '海水' || norm === '炭酸水';
@@ -251,9 +260,24 @@ const PRESERVATIVE_NAMES = new Set([
  * （成分DB（KNOWN_INGREDIENTS）に一致しない成分だけに使う。DB の成分は出典と照合済み）
  */
 export function generateIngredientExplanation(rawName: string): KnownIngredient {
-  const norm = normalizeName(rawName);
+  return withCallerSpelling(ruleTemplate(normalizeName(rawName)), rawName);
+}
+
+/**
+ * ルールの結果のうち、正規化した名前だけで決まる部分。呼んだ人の表記（nameJa・aliases、どのルールにも当たらない成分の
+ * nameEn）は入れない（nameEn が undefined なら、表記をそのまま使う）。表記を入れないので、成分名ごとに全員で使い回せる
+ */
+export type RuleTemplate = Omit<KnownIngredient, 'nameJa' | 'aliases' | 'nameEn'> & { nameEn: string | undefined };
+
+/** ルールの結果に、呼んだ人の表記を付ける（項目の順は、ルールが返していた順と同じ） */
+export function withCallerSpelling({ id, nameEn, ...rest }: RuleTemplate, rawName: string): KnownIngredient {
+  return { id, nameJa: rawName, aliases: [rawName], nameEn: nameEn ?? rawName, ...rest };
+}
+
+/** Layer 2 のルール本体（norm は normalizeName した名前） */
+export function ruleTemplate(norm: string): RuleTemplate {
   const id = `dyn_${norm || 'unknown'}`;
-  const base = { id, nameJa: rawName, aliases: [rawName] };
+  const base = { id };
 
   // 1. 香料アレルゲン（「サリチル酸ベンジル」をサリチル酸と取り違えないよう、ほかのルールより先に見る）
   if (FRAGRANCE_ALLERGENS.some((a) => norm.includes(a))) {
@@ -846,7 +870,8 @@ export function generateIngredientExplanation(rawName: string): KnownIngredient 
   // 22. 一般フォールバック：どのルールにも該当しない成分は「未評価」とし、安全とは断定しない
   return {
     ...base,
-    nameEn: rawName,
+    // 英語名も分からないので、表記をそのまま使う（withCallerSpelling）
+    nameEn: undefined,
     category: 'other',
     riskLevel: 'unknown',
     reasonJa: 'この成分はコスメ探偵の成分データに登録がなく、刺激性を評価できていません。',

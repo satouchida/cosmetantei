@@ -1,6 +1,6 @@
 import 'server-only';
 import { getBindings } from './cloudflare';
-import { adjustRequestSpend, BudgetClientKind, currentClients, markRefused, takeRequestSpend } from './usage';
+import { adjustRequestSpend, BudgetClientKind, currentClients, isSessionUnchecked, markRefused, takeRequestSpend } from './usage';
 import { ClientLimit, MemorySpendStore, SpendBucket, SpendCounter, SpendLimits, SpendPeriod } from './spend-cap-core';
 import { SpendLimitReason } from '@/lib/spend-limit';
 
@@ -196,6 +196,13 @@ export async function reserveSpend(
   // 画面に伝えるのは、利用者が待っている有料の呼び出しが断られたときだけ（急がない仕事・無料のお店の API は伝えない）
   const notify = cost > 0 && !background;
   const refuse = (limit: SpendLimitReason) => markRefused(notify ? limit : undefined, bucket);
+  // セッションを確かめていない無料のルートからは、有料の呼び出し・お店の API を呼ばない（ブラウザの確認を
+  // 飛ばして予算を使わせない。src/lib/server/api-route.ts の requireSession）。Open Beauty Facts は無料なので通す
+  if (bucket !== 'open_beauty_facts' && isSessionUnchecked()) {
+    markRefused();
+    console.error(`${bucket} call refused: the route did not check the browser session`);
+    return null;
+  }
   // 1回の要求の見積もりの合計・時間の上限（無料のお店の API は数えない）。結果の一部が欠けるだけなので画面には伝えない
   if (cost > 0 && !takeRequestSpend(cost)) {
     markRefused();

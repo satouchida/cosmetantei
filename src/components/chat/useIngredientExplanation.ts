@@ -2,7 +2,8 @@
 
 import { useState, type RefObject } from 'react';
 import { ProductAnalysisResult, AnalyzedIngredient, KnownIngredient } from '@/lib/types';
-import { apiFetch } from '@/lib/client/api-fetch';
+import { toMatchedIngredientSummary } from '@/lib/analyzer/matched-ingredient-summary';
+import { AI_NEEDS_COOKIES_MESSAGE, apiFetch, sessionCookieUnavailable } from '@/lib/client/api-fetch';
 import { NETWORK_MESSAGE, TIMEOUT_MESSAGE } from '@/lib/client/chat-request';
 import { AI_REQUEST_TIMEOUT_MS, isTimeout } from './useAIAnalysis';
 
@@ -60,6 +61,11 @@ export function useIngredientExplanation(
 
   const handleExplainWithAI = async (ingredientName: string) => {
     if (!ingredientName || explainingName) return;
+    // Cookie を持てないブラウザは、確認を出さずに、使えないことを伝える
+    if (sessionCookieUnavailable()) {
+      setExplainError({ name: ingredientName, text: AI_NEEDS_COOKIES_MESSAGE });
+      return;
+    }
     setExplainingName(ingredientName);
     setExplainError(null);
     setExplainStatus(`${ingredientName}をAIで調べています`);
@@ -84,12 +90,11 @@ export function useIngredientExplanation(
           setPickedIngredient((current) => {
             if (!current || current.rawName !== ingredientName) return current;
             if (isDatabaseRated(current)) {
-              // 成分DBの成分は評価と名前は DB のまま。AI が書くのは解説だけ
+              // 成分DBの成分は評価と名前は DB のまま。AI が書くのは解説だけ（説明は上の reasonJa に）
               return {
                 ...current,
                 matchedKnown: {
                   ...current.matchedKnown!,
-                  reasonJa: explained.reasonJa,
                   sensitiveSkinAdviceJa: explained.sensitiveSkinAdviceJa,
                   evidenceJa: explained.evidenceJa,
                 },
@@ -104,7 +109,9 @@ export function useIngredientExplanation(
             const aiRated = explained.riskLevel !== 'unknown' && riskLevel !== current.riskLevel;
             return {
               ...current,
-              matchedKnown: explained,
+              matchedKnown: toMatchedIngredientSummary(explained),
+              // 名前は解説の成分の名前（AI の ai_ の項目なら、画面は成分表示の名前を出す）
+              normalizedJa: explained.nameJa,
               riskLevel,
               raisedForLabel: raisedForLabel ? (true as const) : undefined,
               category: explained.category,
@@ -116,7 +123,8 @@ export function useIngredientExplanation(
         }
       } else {
         const data = await res.json().catch(() => null);
-        setExplainError({ name: ingredientName, text: data?.error || 'AI解説を取得できませんでした。しばらくしてからお試しください。' });
+        const text = res.status === 401 && sessionCookieUnavailable() ? AI_NEEDS_COOKIES_MESSAGE : data?.error;
+        setExplainError({ name: ingredientName, text: text || 'AI解説を取得できませんでした。しばらくしてからお試しください。' });
       }
     } catch (err) {
       console.error('Failed to explain ingredient with AI:', err);

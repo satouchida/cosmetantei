@@ -215,6 +215,43 @@ function consentRequiredResponse(): Response {
 }
 
 /**
+ * 確認したのにセッションの Cookie が残らなかった時刻（0 = 記録なし。ブラウザ・拡張機能が Cookie を断っている）。
+ * しばらくは確認を出さない（何度出しても同じ）。時間がたったら、Cookie を許可したかもしれないので1回だけ出し直す
+ */
+let cookieNotKeptAt = 0;
+const COOKIE_RECHECK_MS = 5 * 60_000;
+
+/**
+ * セッションの Cookie を持てないブラウザか（Cookie を使えない設定・確認しても Cookie が残らなかった）。
+ * AI など確認の要る機能は使えない（ルールだけの機能は使える。プライバシーポリシー第8条1項）
+ */
+export function sessionCookieUnavailable(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.cookieEnabled === false) return true;
+  return cookieNotKeptAt > 0 && Date.now() - cookieNotKeptAt < COOKIE_RECHECK_MS;
+}
+
+/** Cookie を持てないときに、確認の要る機能の代わりに出す文 */
+export const COOKIES_NEEDED_MESSAGE =
+  'このブラウザでは Cookie を保存できないため、この機能は使えません。成分データにある成分の判定は、このまま使えます。ブラウザの設定や拡張機能でこのサイトの Cookie を許可し、ページを読み込み直すと使えます。';
+
+/** Cookie を持てないときに、AI の評価・解説の代わりに出す文 */
+export const AI_NEEDS_COOKIES_MESSAGE =
+  'このブラウザでは Cookie を保存できないため、AIで調べる機能は使えません。成分データにある成分の判定は、このまま見られます。ブラウザの設定や拡張機能でこのサイトの Cookie を許可し、ページを読み込み直すと、AIでも調べられます。';
+
+/** Cookie を持てないブラウザへの 401（「ブラウザの確認が必要です」は、確認を出さないので使わない） */
+function cookiesNeededResponse(): Response {
+  return new Response(JSON.stringify({ error: COOKIES_NEEDED_MESSAGE }), {
+    status: 401,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+/** テスト用：Cookie が残らなかった記録を消す */
+export function resetSessionCookieStateForTests(): void {
+  cookieNotKeptAt = 0;
+}
+
+/**
  * API を呼ぶ（body は文字列にしておく。頼み直すときに同じ本文を送るため）。
  * timeoutMs は1回の要求ごとの上限（チェックボックスを押してもらう間は数えない）。超えたら TimeoutError。
  * 利用規約・Cookie の使用に同意する前は送らない（src/lib/consent.ts）
@@ -226,9 +263,17 @@ export async function apiFetch(input: string, init?: RequestInit, options: { tim
   if (res.status !== 401) return noticeSpendLimit(res);
   const siteKey = await siteKeyFrom(res);
   if (!siteKey) return res;
+  // Cookie を持てないブラウザには、確認を出さない（解いても Cookie が残らず、同じ 401 になる）
+  if (sessionCookieUnavailable()) return cookiesNeededResponse();
   // この要求を送った後にセッションが始まっていれば、確認せずに頼み直す
   if (sessionEpoch === epoch && !(await waitForVerification(siteKey, init?.signal))) return res;
-  return noticeSpendLimit(await fetch(input, withTimeout(init, options.timeoutMs)));
+  const retried = await fetch(input, withTimeout(init, options.timeoutMs));
+  // 確認できたのに、また確認を求められた：Cookie が残っていない
+  if (retried.status === 401 && (await siteKeyFrom(retried))) {
+    cookieNotKeptAt = Date.now();
+    return cookiesNeededResponse();
+  }
+  return noticeSpendLimit(retried);
 }
 
 /** 有料の呼び出しが上限で断られた応答なら、画面に案内を出す（src/lib/spend-limit.ts） */
