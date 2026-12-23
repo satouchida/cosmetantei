@@ -7,9 +7,11 @@ import { rankProducts } from '@/lib/search/product-match';
 const MAX_LINEUP_CANDIDATES = 12;
 
 /**
- * 入力途中の候補（候補トレイ）：入力のたびに保存済みの製品とブランドを探し、ブランドが分かればお店の製品一覧を取る
+ * 入力途中の候補（候補トレイ）：入力のたびに保存済みの製品とブランドを探し、ブランドが分かればお店の製品一覧を取る。
+ * 利用規約・Cookie の使用に同意する前（consented が true でない）は探さない（サーバーに送らない。送るのは利用者が
+ * 送信を押して同意したとき。src/components/legal/useConsentGate.tsx）
  */
-export function useTypeahead({ input }: { input: string }) {
+export function useTypeahead({ input, consented }: { input: string; consented: boolean | null }) {
   // 送れなかったので入力欄に戻した文（候補を探し直さない。skipSearchFor で入れる）
   const restoredInputRef = useRef<string | null>(null);
   const [liveCandidates, setLiveCandidates] = useState<Product[]>([]);
@@ -48,8 +50,9 @@ export function useTypeahead({ input }: { input: string }) {
 
   useEffect(() => {
     const trimmed = input.trim();
-    // 入力が空のときは何もしない（候補トレイは描画側で入力が空なら非表示にする）
-    if (!trimmed) return;
+    // 入力が空のときは何もしない（候補トレイは描画側で入力が空なら非表示にする）。同意の前も探さない
+    // （下の「探し直さない文」の印は残す：同意した後も、リンクで入れた語・戻した文では探さない）
+    if (!trimmed || consented !== true) return;
     // 送れなかった文を入力欄に戻したときは、候補を探し直さない（失敗の吹き出しの上に候補を出さない）
     if (restoredInputRef.current === input) {
       restoredInputRef.current = null;
@@ -89,7 +92,7 @@ export function useTypeahead({ input }: { input: string }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [input]);
+  }, [input, consented]);
 
   // 候補：保存済みの製品（サーバーの結果）の後に、お店の製品一覧を残りの語で絞り込んだもの
   const lineup = liveBrand ? lineups[liveBrand.name] : undefined;
