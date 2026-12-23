@@ -231,8 +231,11 @@ export interface CurrentUseCheckResult {
 }
 
 export interface DifferentialAnalysisResult {
+  /** 比べた肌荒れしたコスメ・使えるコスメ（成分が分かる製品だけ） */
   badProducts: Product[];
   safeProducts: Product[];
+  /** 登録されているが、成分が分からないため比べなかった製品（無ければ付けない） */
+  notComparedProducts?: Product[];
   culprits: CulpritIngredient[];
   /** 肌荒れした製品を一緒に使っていた場合の、組み合わせの注意 */
   pairFindings?: PairFinding[];
