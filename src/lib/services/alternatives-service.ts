@@ -255,11 +255,13 @@ export function registeredProducts(routine: UserRoutineState | undefined): Produ
 }
 
 /**
- * 比較リストから。サーバーで比較をやり直し、その候補成分を避ける。肌荒れしたコスメが無ければ null
+ * 比較リストから。サーバーで比較をやり直し、その候補成分を避ける。成分の分かる肌荒れしたコスメが無ければ null
+ * （避ける成分が分からないまま「原因候補を含まない商品」を勧めない）
  */
 export function alternativeRequestFromRoutine(routine: UserRoutineState | undefined): AlternativeRequest | null {
   if (!routine || routine.badProducts.length === 0) return null;
   const diff = performDifferentialAnalysis(routine.badProducts, routine.safeProducts ?? []);
+  if (diff.badProducts.length === 0) return null;
   const registered = registeredProducts(routine);
   const known: KnownIngredient[] = [];
   for (const c of diff.culprits) {

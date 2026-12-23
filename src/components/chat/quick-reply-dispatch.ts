@@ -86,10 +86,10 @@ export function dispatchQuickReply(label: string, sourceMessage: ChatMessage, h:
         h.appendLocalExchange(label, PICK_FROM_CARDS_HINT);
         return;
       }
-      // もう一方のリストにあるときは、ダイアログで移すか削除するかを聞く（返答は出さない）。上限のときは案内だけ
+      // もう一方のリストにあるときは、ダイアログで移すか削除するかを聞く（返答は出さない）。上限・成分が分からないときは案内だけ
       if (action.list === 'bad') {
         const result = h.addToBad(product);
-        if (result === 'conflict' || result === 'full') return;
+        if (result === 'conflict' || result === 'full' || result === 'no_ingredients') return;
         h.appendLocalExchange(
           label,
           result === 'added'
@@ -99,7 +99,7 @@ export function dispatchQuickReply(label: string, sourceMessage: ChatMessage, h:
         );
       } else {
         const result = h.addToUsable(product);
-        if (result === 'conflict' || result === 'full') return;
+        if (result === 'conflict' || result === 'full' || result === 'no_ingredients') return;
         h.appendLocalExchange(
           label,
           result === 'added'
