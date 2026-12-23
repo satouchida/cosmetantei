@@ -254,7 +254,7 @@ export async function renderRoutineImage(content: RoutineImageContent): Promise<
   ctx.fillText('個人の記録メモであり、医療的な診断ではありません。', WIDTH - PAD, HEIGHT - PAD - 36);
   if (content.hasUnverifiedItems) {
     setFont(20);
-    ctx.fillText('※入力・販売ページ由来の商品は画像表示のみで、自動読み込みには含まれません。', WIDTH - PAD, HEIGHT - PAD - 4);
+    ctx.fillText('※入力・販売ページ由来の商品は、この画像から読み込めません。', WIDTH - PAD, HEIGHT - PAD - 4);
   }
   ctx.textAlign = 'left';
 

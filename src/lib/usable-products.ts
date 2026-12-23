@@ -79,6 +79,15 @@ export function isSummaryEligible(product: Product): boolean {
   return !isSampleProduct(product);
 }
 
+/** 画像で保存しても、その画像から読み込めない製品（サンプルは画像に入れないので数えない） */
+export function isNotReloadable(product: Product): boolean {
+  return isSummaryEligible(product) && !isPersistable(product);
+}
+
+/** 読み込めない製品があるときの一文（保存のおすすめ・肌荒れしたコスメのリスト） */
+export const NOT_RELOADABLE_NOTE =
+  '入力・撮影した成分表示の商品と、お店の商品説明から成分を読んだ商品は、保存した画像から読み込めません。次回は、もう一度登録してください。';
+
 /**
  * サーバーに送る形（docs/plans/two-lists.md）：比較（safeProducts）には使えるコスメのすべて（以前使っていた製品も）、
  * 組み合わせチェック（currentlyUsing）には今も使っている製品だけ

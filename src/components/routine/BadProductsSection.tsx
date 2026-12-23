@@ -8,6 +8,7 @@ import { EmptyState } from './EmptyState';
 import { ProductRow } from './ProductRow';
 import { ClearButton } from './ClearButton';
 import { isSampleProduct } from '@/lib/sample-routine';
+import { isNotReloadable, isPersistable, NOT_RELOADABLE_NOTE } from '@/lib/usable-products';
 import { shownLabels } from '@/lib/display-brand';
 import { symptomComparisons, symptomsOf, type SymptomComparison, type SymptomTag, type SymptomTags } from '@/lib/symptom-tags';
 import { SymptomTagChips } from './SymptomTagChips';
@@ -96,7 +97,10 @@ export const BadProductsSection: React.FC<BadProductsSectionProps> = ({
             </div>
           )}
           <p className="text-xs text-ink-muted">
-            このリストは保存しません。ページを閉じると消えます。残すときは「リストを画像で保存・共有」で画像に保存すると、次回「保存した画像から読み込む」で続きから使えます。「どうなった？」のメモは、この画面の中だけで使います（画像に入れず、どこにも送りません）。
+            このリストは保存しません。ページを閉じると消えます。
+            {badProducts.some(isPersistable) && '残すときは「リストを画像で保存・共有」で画像に保存すると、次回「保存した画像から読み込む」で続きから使えます。'}
+            {badProducts.some(isNotReloadable) && NOT_RELOADABLE_NOTE}
+            「どうなった？」のメモは、この画面の中だけで使います（画像に入れず、どこにも送りません）。
           </p>
           <ClearButton onClick={onClearBad}>肌荒れしたコスメのリストをクリア</ClearButton>
         </>
