@@ -6,6 +6,7 @@ import { Product } from '@/lib/types';
 import { LiveSearchCandidateTray } from '../search/LiveSearchCandidateTray';
 import { LegalLinks } from '@/components/legal/LegalPage';
 import { SpendLimitNotice } from '@/components/chat/SpendLimitNotice';
+import { LiveRegion } from '@/components/ui/LiveRegion';
 import { dismissSpendLimit, getSpendLimitSnapshot } from '@/lib/client/spend-limit-store';
 import { SEARCH_TRAY_ID } from './chat-helpers';
 
@@ -65,7 +66,9 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       {/* 候補のトレイは見た目は入力欄の上、Tab の順番は入力欄の後（DOM は入力欄が先） */}
       <div className="max-w-[720px] mx-auto flex flex-col">
         {/* 上限の案内は、候補のトレイ（order-first）の下・入力欄のすぐ上 */}
-        {spendLimit && <SpendLimitNotice reason={spendLimit.reason} onDismiss={dismissSpendLimit} />}
+        <LiveRegion mode="polite">
+          {spendLimit && <SpendLimitNotice reason={spendLimit.reason} onDismiss={dismissSpendLimit} />}
+        </LiveRegion>
 
         <form
           onSubmit={(e) => {

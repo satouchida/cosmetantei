@@ -3,6 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Image as ImageIcon, Link2, Loader2, Share2, X } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
+import { LiveRegion } from '../ui/LiveRegion';
+import { ManualCopyField } from '../ui/ManualCopyField';
+import { useInAppBrowser } from '../ui/useInAppBrowser';
+import { copyText } from '@/lib/client/clipboard';
 import { buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from '../ui/design';
 import { isPersistable } from '@/lib/usable-products';
 import { encodeShareLink, excludedCount, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
@@ -43,6 +47,10 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
   const sharingRef = useRef(false);
   // 「もう一度作る」は押すと消えるので、押したらこのチェックボックスへフォーカスを移す
   const dataToggleRef = useRef<HTMLInputElement | null>(null);
+  // コピーできなかった共有リンク（選んでコピーできる欄を出す。作り直したリンクには出さない）
+  const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
+  // アプリ内ブラウザ（Instagram・Threads など）では、ダウンロードが黙って止められる。画像の長押しで保存してもらう
+  const inAppBrowser = useInAppBrowser() !== null;
   const skipped = excludedCount(snapshot);
   const current = result?.includeData === includeData ? result : null;
   const rendered = current && 'rendered' in current ? current.rendered : null;
@@ -106,22 +114,36 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
 
   /** 共有リンク（QR コードと同じ内容）をコピーする。LINE などに画像なしで送れる */
   const copyLink = async () => {
-    if (!rendered?.shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(rendered.shareUrl);
+    const url = rendered?.shareUrl;
+    if (!url) return;
+    if (await copyText(url)) {
+      setManualCopyUrl(null);
       setStatus('共有リンクをコピーしました');
-    } catch {
-      setStatus('コピーできませんでした。');
+    } else {
+      setManualCopyUrl(url);
+      setStatus('コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。');
     }
   };
 
+  /**
+   * 画像を保存する。ダウンロードが届いたかはページから分からないので、「保存しました」とは書かない。
+   * アプリ内ブラウザでは、ダウンロードは止められる（ページが画像に切り替わってリストが消えることもある）ので、押さずに長押しを案内する
+   */
   const save = () => {
     if (!rendered || !file) return;
+    if (inAppBrowser) {
+      setStatus(
+        canShare
+          ? '上の画像を長押しして保存するか、「共有する」から保存してください。'
+          : '上の画像を長押しして、「写真に追加」（または「画像をダウンロード」）を選んでください。'
+      );
+      return;
+    }
     const a = document.createElement('a');
     a.href = rendered.url;
     a.download = file.name;
     a.click();
-    setStatus('画像を保存しました');
+    setStatus('画像の保存を始めました。保存されていないときは、上の画像を長押し（パソコンでは右クリック）して保存してください。');
   };
 
   return (
@@ -191,11 +213,18 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
           )}
         </div>
 
-        {rendered?.qrSkipped && (
-          <p className={panel('notice', 'small')}>
-            リストが多く、QRコードに入りきりませんでした。読み込み用のデータは画像ファイルの中にだけ入れました（SNSに投稿した画像からは読み込めません）。
+        {inAppBrowser && rendered && (
+          <p className={panel('caution', 'small')}>
+            アプリ内のブラウザでは「画像を保存」が働かないことがあります。上の画像を長押しして保存してください。
           </p>
         )}
+        <LiveRegion mode="polite">
+          {rendered?.qrSkipped && (
+            <p className={panel('notice', 'small')}>
+              リストが多く、QRコードに入りきりませんでした。読み込み用のデータは画像ファイルの中にだけ入れました（SNSに投稿した画像からは読み込めません）。
+            </p>
+          )}
+        </LiveRegion>
         {skipped > 0 && (
           <p className={panel('neutral', 'small')}>
             入力・撮影した成分表示の商品と、お店の商品説明から成分を読んだ商品（{skipped}点）は、画像にも読み込み用のデータにも入れていません。
@@ -225,9 +254,12 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             </button>
           )}
         </div>
-        <p role="status" className="text-xs text-ink-muted min-h-4">
+        {rendered?.shareUrl && manualCopyUrl === rendered.shareUrl && (
+          <ManualCopyField value={rendered.shareUrl} label="共有リンク（長押しでコピー）" />
+        )}
+        <LiveRegion as="p" mode="polite" className="text-xs text-ink-muted min-h-4">
           {status ?? (rendered || error ? null : '画像を作っています…')}
-        </p>
+        </LiveRegion>
       </div>
     </ModalDialog>
   );

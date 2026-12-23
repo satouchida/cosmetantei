@@ -2,6 +2,7 @@ import 'server-only';
 
 import { isPlainReplyText } from '../utils/safe-text';
 import { getDisplayBrand, productLabel } from '../display-brand';
+import { splitCulprits } from '../culprit-groups';
 import { hasProhibitedClaim, PROMPT_WORDING_RULES } from '../wording';
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { normalizeIngredientName } from '../utils/ingredient-name';
@@ -261,7 +262,7 @@ export async function explainCulprits(diff: DifferentialAnalysisResult): Promise
   if (known.length === 0) return diff.summaryJa;
 
   const hasSafeProducts = diff.safeProducts.length > 0;
-  const hasUnknown = diff.culprits.some((c) => !findMatchingKnownIngredient(c.nameJa));
+  const hasUnknown = splitCulprits(diff.culprits).candidates.some((c) => !findMatchingKnownIngredient(c.nameJa));
   // 安全なコスメの有無で言うべきことが変わるため、モデルに判断させずに指示を切り替える
   const prompt = [
     `原因候補の成分（可能性の高い順）:\n${JSON.stringify(known.map(ingredientFacts), null, 1)}`,

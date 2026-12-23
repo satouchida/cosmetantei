@@ -2,6 +2,8 @@
 
 import React, { useRef, useState } from 'react';
 import { ModalDialog } from '../ui/ModalDialog';
+import { LiveRegion } from '../ui/LiveRegion';
+import { useFormField } from '../ui/FormField';
 import { buttonPrimary, buttonSecondary, iconButton, panel } from '../ui/design';
 import {
   Camera,
@@ -30,6 +32,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   fallbackFocus,
 }) => {
   const [manualCode, setManualCode] = useState('');
+  const [manualInvalid, setManualInvalid] = useState(false);
   const {
     readerElementId,
     fileInputRef,
@@ -45,6 +48,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   } = useBarcodeScanner({ isOpen, onScanSuccess });
   // 番号の入力欄（「カメラをもう一度起動する」は押すと消えるので、ここへフォーカスを移す）
   const manualInputRef = useRef<HTMLInputElement | null>(null);
+  const isManualError = manualInvalid && Boolean(errorMsg);
+  const barcodeField = useFormField({ required: true, invalid: isManualError });
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,8 +57,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     const code = manualCode.normalize('NFKC').replace(/\D/g, '');
     // 入力・画像は利用者が選んだ操作なので、カメラで断った直後の待ち（2秒）を待たずに受け付ける
     acceptNextCode();
-    if (/^\d{8,14}$/.test(code)) handleSuccess(code);
-    else setErrorMsg('バーコードの番号（8〜14桁の数字）を入力してください。');
+    if (/^\d{8,14}$/.test(code)) {
+      const outcome = handleSuccess(code);
+      setManualInvalid(typeof outcome === 'string');
+    } else {
+      setManualInvalid(true);
+      setErrorMsg('バーコードの番号（8〜14桁の数字）を入力してください。');
+    }
   };
 
   const sampleBarcodes = [
@@ -68,10 +78,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <ModalDialog labelledBy="barcode-scanner-title" onClose={onClose} fallbackFocus={fallbackFocus}>
-      <div>
-        {/* Header */}
-        <div className="sticky top-0 z-10 bg-white flex items-center justify-between gap-2 pl-5 pr-1 py-1 min-h-14 border-b border-sand-200">
+    <ModalDialog
+      labelledBy="barcode-scanner-title"
+      onClose={onClose}
+      fallbackFocus={fallbackFocus}
+      header={
+        <div className="bg-white flex items-center justify-between gap-2 pl-5 pr-1 py-1 min-h-14 border-b border-sand-200">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 shrink-0 rounded-full bg-primary text-on-primary flex items-center justify-center">
               <Camera className="w-4 h-4" aria-hidden />
@@ -90,9 +102,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <X className="w-6 h-6" aria-hidden />
           </button>
         </div>
-
-        {/* Scanner Viewport */}
-        <div className="p-4 sm:p-6">
+      }
+    >
+      {/* Scanner Viewport */}
+      <div className="p-4 sm:p-6">
           <div className="relative rounded-xl overflow-hidden bg-gray-900 aspect-[4/3] flex items-center justify-center border-2 border-dashed border-sage-300">
             <div id={readerElementId} className="w-full h-full" />
 
@@ -118,9 +131,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             )}
           </div>
           {/* 読み上げの枠はいつも置いておく（画像の解析を始めたら読み上げる） */}
-          <div role="status" className="sr-only">
+          <LiveRegion mode="polite" srOnly>
             {isProcessingFile ? '画像を解析しています' : ''}
-          </div>
+          </LiveRegion>
 
           {/* カメラの起動待ちに閉じて開き直すと起動が止まることがあるため、待つように伝える */}
           {!errorMsg && !cameraReady && (
@@ -130,12 +143,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </p>
           )}
 
-          {errorMsg && (
-            <div role="alert" className={`mt-3 flex items-start gap-2 ${panel('caution')}`}>
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden />
-              <p>{errorMsg}</p>
-            </div>
-          )}
+          <LiveRegion mode="assertive" id={barcodeField.errorId}>
+            {errorMsg && (
+              <div className={`mt-3 flex items-start gap-2 ${panel('caution')}`}>
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden />
+                <p>{errorMsg}</p>
+              </div>
+            )}
+          </LiveRegion>
           {cameraFailed && (
             <button
               type="button"
@@ -175,11 +190,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <div className="relative flex-1">
               <Barcode className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" aria-hidden />
               <input
+                {...barcodeField.inputProps}
                 type="text"
                 ref={manualInputRef}
                 placeholder="バーコード番号を直接入力 (例: 4901301272133)"
                 value={manualCode}
-                onChange={(e) => setManualCode(e.target.value)}
+                onChange={(e) => {
+                  setManualCode(e.target.value);
+                  if (manualInvalid) {
+                    setManualInvalid(false);
+                    setErrorMsg(null);
+                  }
+                }}
                 aria-label="バーコード番号"
                 inputMode="numeric"
                 enterKeyHint="search"
@@ -220,7 +242,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
         </div>
-      </div>
     </ModalDialog>
   );
 };

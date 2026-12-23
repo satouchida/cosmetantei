@@ -3,6 +3,8 @@ import { apiFetch } from '@/lib/client/api-fetch';
 import { NETWORK_MESSAGE } from '@/lib/client/chat-request';
 import { parseSpendLimit, SPEND_LIMIT_HEADER } from '@/lib/spend-limit';
 import type { LabelInput } from './LabelInputModal';
+import { hasConsented } from '@/lib/consent';
+import { useEnsureConsent } from '../legal/useConsentGate';
 
 /** サーバーの上限（src/lib/services/label-reader.ts）と同じ */
 export const MAX_TEXT_LENGTH = 5000;
@@ -70,6 +72,8 @@ export function useLabelReader({ text, name, brand, setText, setName, setBrand, 
   // 最後に選んだ写真（読み取りに失敗したとき「もう一度読み取る」で使う。送ったあとも保存はしない）
   const lastPhotoRef = useRef<File | null>(null);
   const [canRetryPhoto, setCanRetryPhoto] = useState(false);
+  // 写真はサーバーで読むので、送る前に利用規約・Cookie の使用への同意を確かめる（ChatContainer の確認画面）
+  const ensureConsent = useEnsureConsent();
 
   const close = () => {
     readAbortRef.current?.abort();
@@ -79,6 +83,8 @@ export function useLabelReader({ text, name, brand, setText, setName, setBrand, 
 
   const handlePhoto = async (file: File | undefined) => {
     if (!file || isReading) return;
+    // 確認画面を閉じたら読み取らない（写真はもう一度選べる）
+    if (!hasConsented() && !(await ensureConsent('server'))) return;
     lastPhotoRef.current = file;
     setCanRetryPhoto(false);
     setNotice(null);
@@ -160,5 +166,9 @@ export function useLabelReader({ text, name, brand, setText, setName, setBrand, 
     }
   };
 
-  return { isReading, notice, canRetryPhoto, close, handlePhoto, retryPhoto, submit };
+  const clearError = () => {
+    setNotice((prev) => (prev?.kind === 'error' ? null : prev));
+  };
+
+  return { isReading, notice, canRetryPhoto, clearError, close, handlePhoto, retryPhoto, submit };
 }

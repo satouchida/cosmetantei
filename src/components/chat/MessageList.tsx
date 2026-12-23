@@ -5,6 +5,7 @@ import { Bot } from 'lucide-react';
 import { ChatMessage } from '@/lib/types';
 import { AFFILIATE_DISCLOSURE } from '@/lib/site';
 import { MessageBubble, type MessageActions } from './MessageBubble';
+import { ScrollRegion } from '../ui/ScrollRegion';
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -30,9 +31,9 @@ export const MessageList: React.FC<MessageListProps> = ({
 }) => (
   <>
     {/* Messages Scroll Area */}
-    {/* relative：読み上げ用の sr-only（position: absolute）をこの中に収める。無いとページ全体が伸び、
+    {/* relative は ScrollRegion が付与：読み上げ用の sr-only（position: absolute）をこの中に収める。無いとページ全体が伸び、
         カードにフォーカスしたときにチャットではなくページがスクロールして画面が空になる */}
-    <div className="relative flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:p-6 space-y-4">
+    <ScrollRegion aria-label="会話の履歴" className="flex-1 overscroll-contain px-3 py-4 sm:p-6 space-y-4">
       {messages.map((msg) => (
         <MessageBubble key={msg.id} msg={msg} usedActions={usedActions} busy={isLoading} {...actions} />
       ))}
@@ -62,6 +63,6 @@ export const MessageList: React.FC<MessageListProps> = ({
       <p className="max-w-[720px] mx-auto pt-2 text-[0.8125rem] text-ink-muted text-center">{AFFILIATE_DISCLOSURE}</p>
 
       <div ref={messagesEndRef} />
-    </div>
+    </ScrollRegion>
   </>
 );
