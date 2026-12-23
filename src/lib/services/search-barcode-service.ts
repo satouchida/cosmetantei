@@ -2,7 +2,7 @@ import { COSMETICS_DATABASE, addProductToDynamicCache, isShareable, rememberVeri
 import { withCleanNames } from '../utils/saved-name';
 import { Product } from '../types';
 import { buildAmazonAffiliateUrl } from './amazon-affiliate';
-import { LABEL_FORMAT, LABEL_LIMITS, hasStaleLabel, labelProductFields, parseIngredientLabel } from '../analyzer/label-parser';
+import { LABEL_FORMAT, LABEL_LIMITS, hasStaleLabel } from '../analyzer/label-parser';
 import { cacheGetJSON, cachePutJSON } from '../server/cache';
 
 /** Open Beauty Facts の写真の URL：https で、OBF の画像サーバーのものだけ。それ以外は使わない */
@@ -20,6 +20,8 @@ import { researchBarcode, RESEARCH_FAIL_TTL_SECONDS, UNTRUSTED_ONLY_TTL_SECONDS 
 import { mayRememberFailure } from '../server/usage';
 import { withFreeOfFlags } from '../analyzer/free-of';
 import { contactEmail, SITE_URL } from '../site';
+import { MAX_BRAND_LENGTH, MAX_NAME_LENGTH } from './research-guards';
+import { firstObfPlainText, obfIngredientNames, obfLabelFields, obfPlainText } from './obf-fields';
 
 /**
  * バーコード（JANコード・EAN・UPC）から製品情報を検索する
@@ -123,22 +125,27 @@ export async function fetchObfProduct(cleanCode: string): Promise<Product | null
       const data = await res.json();
       if (data.status === 1 && data.product) {
         const p = data.product;
+        // 誰でも書き込める項目なので、リンク・書式・見えない文字を含む名前、長すぎる名前は使わず、JAN コードの名前にする（obf-fields.ts）
         const productName =
-          p.product_name_ja ||
-          p.product_name ||
-          p.product_name_en ||
-          p.generic_name_ja ||
-          p.generic_name ||
-          `製品 (JAN: ${cleanCode})`;
-        const brand = p.brands || p.brand || 'ブランド未登録';
+          firstObfPlainText(
+            [p.product_name_ja, p.product_name, p.product_name_en, p.generic_name_ja, p.generic_name],
+            MAX_NAME_LENGTH
+          ) ?? `製品 (JAN: ${cleanCode})`;
+        const brand = obfPlainText(p.brands || p.brand, MAX_BRAND_LENGTH) ?? 'ブランド未登録';
 
-        const labelText = p.ingredients_text_ja || p.ingredients_text;
-        const label = labelProductFields(parseIngredientLabel(typeof labelText === 'string' ? labelText : ''));
+        // 使えない成分名が1つでもあれば「成分未確認」
+        const label = obfLabelFields(p.ingredients_text_ja || p.ingredients_text);
         let ingredients = label.ingredients;
         if (ingredients.length === 0 && Array.isArray(p.ingredients)) {
-          ingredients = p.ingredients
-            .map((ing: { text?: string; id?: string }) => ing.text || ing.id?.replace('en:', '') || '')
-            .filter(Boolean);
+          ingredients = obfIngredientNames(
+            p.ingredients.map((ing: { text?: unknown; id?: unknown }) =>
+              typeof ing?.text === 'string' && ing.text
+                ? ing.text
+                : typeof ing?.id === 'string'
+                ? ing.id.replace('en:', '')
+                : ''
+            )
+          );
           // 長すぎるものは切らずに使わない（labelProductFields と同じ。末尾の防腐剤・香料が抜けるので）
           if (ingredients.length > LABEL_LIMITS.ingredients) ingredients = [];
         }
