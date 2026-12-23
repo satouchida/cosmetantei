@@ -7254,6 +7254,8 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
+    'ui/LiveRegion': 'shared persistent live region primitive',
+    'ui/FormField': 'shared form field accessibility primitive',
     'ui/ManualCopyField': 'inside InAppBrowserBanner, RoutineExportDialog and BugReportLink when copying fails (checked in /dev/gallery)',
     'ui/ScrollRegion': 'shared keyboard-focusable scroll container (used in MessageList, RoutineSidebar, ScrollWithFade)',
     'ui/emoji': 'helper',
@@ -17349,7 +17351,7 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   assert.match(dialog, /\{rendered\?\.shareUrl && \(\s*<button type="button" onClick=\{copyLink\} className=\{`col-span-2 \$\{buttonSecondaryCompact\}`\}>/);
   assert.ok(dialog.includes('<span>共有リンクを<wbr />コピー</span>'));
   // 結果は role="status" の行に出る（読み上げられる）
-  assert.ok(dialog.includes('<p role="status" className="text-xs text-ink-muted min-h-4">'));
+  assert.ok(dialog.includes('<LiveRegion as="p" mode="polite" className="text-xs text-ink-muted min-h-4">'));
   assert.ok(dialog.includes('text: `コスメ探偵のマイ成分比較メモ ${SITE_URL} #コスメ探偵`'));
   assert.strictEqual(SITE_URL, 'https://cosmetantei.app');
   // 規約に共有リンクが書いてある（同意の版は変えない）
@@ -21168,4 +21170,54 @@ test('329. ScrollRegion: shared keyboard-focusable scroll container is adopted a
     globalsCss,
     /:where\(\[tabindex=['"]0['"]\]\):focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--color-primary\);[\s\S]*?outline-offset:\s*-2px;/,
   );
+});
+
+test('Accessibility primitives: persistent LiveRegion and FormField semantics across OwnerForm, BarcodeScannerModal, ChatInputBar/SpendLimitNotice, RoutineExportDialog, and LabelInputModal', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+
+  // Shared LiveRegion primitive keeps node mounted, maps polite->status and assertive->alert, and collapses empty spacing without display:none
+  const liveRegion = read('src/components/ui/LiveRegion.tsx');
+  assert.ok(liveRegion.includes("const role = mode === 'assertive' ? 'alert' : 'status';"));
+  assert.ok(liveRegion.includes('empty:m-0 empty:p-0 empty:min-h-0'));
+  assert.ok(!liveRegion.includes('empty:hidden'), 'must not use display:none on empty live regions');
+
+  // Shared FormField primitive binds stable IDs, required, aria-invalid, and aria-describedby
+  const formField = read('src/components/ui/FormField.tsx');
+  assert.ok(formField.includes('useId()'));
+  assert.ok(formField.includes('required: required || undefined'));
+  assert.ok(formField.includes("'aria-invalid': invalid ? true : undefined"));
+  assert.ok(formField.includes("'aria-describedby': describedByIds"));
+
+  // OwnerForm: persistent status and alert LiveRegions + useFormField on owner-key input, clears error on edit
+  const ownerForm = read('src/components/owner/OwnerForm.tsx');
+  assert.ok(ownerForm.includes("useFormField({ id: 'owner-key', required: true, invalid: isError })"));
+  assert.ok(ownerForm.includes('<LiveRegion mode="polite" as="p"'));
+  assert.ok(ownerForm.includes('<LiveRegion mode="assertive" as="p" id={keyField.errorId}'));
+  assert.ok(ownerForm.includes('if (isError) setMessage(null);'));
+
+  // BarcodeScannerModal: persistent alert LiveRegion inside ModalDialog + useFormField on manual input, clears error on edit
+  const scanner = read('src/components/scanner/BarcodeScannerModal.tsx');
+  assert.ok(scanner.includes('useFormField({ required: true, invalid: isManualError })'));
+  assert.ok(scanner.includes('<LiveRegion mode="assertive" id={barcodeField.errorId}>'));
+  assert.ok(scanner.includes('{...barcodeField.inputProps}'));
+  assert.ok(scanner.includes('if (manualInvalid) {'));
+
+  // ChatInputBar + SpendLimitNotice: persistent LiveRegion wraps SpendLimitNotice, no role="status" on conditionally mounted banner
+  const chatInput = read('src/components/chat/ChatInputBar.tsx');
+  const spendNotice = read('src/components/chat/SpendLimitNotice.tsx');
+  assert.match(chatInput, /<LiveRegion mode="polite">\s*\{spendLimit && <SpendLimitNotice/);
+  assert.ok(!spendNotice.includes('role="status"'), 'SpendLimitNotice must not mount role="status" conditionally');
+
+  // RoutineExportDialog: qrSkipped warning and status line both live inside persistent LiveRegions inside ModalDialog
+  const routineExport = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.match(routineExport, /<LiveRegion mode="polite">\s*\{rendered\?\.qrSkipped && \(/);
+  assert.ok(routineExport.includes('<LiveRegion as="p" mode="polite" className="text-xs text-ink-muted min-h-4">'));
+
+  // LabelInputModal: ingredient textarea wired with useFormField to persistent alert LiveRegion, clears error on edit
+  const labelModal = read('src/components/label/LabelInputModal.tsx');
+  assert.ok(labelModal.includes('useFormField({ required: true, invalid: isError })'));
+  assert.ok(labelModal.includes('<LiveRegion mode="assertive" id={ingredientsField.errorId}>'));
+  assert.ok(labelModal.includes('{...ingredientsField.inputProps}'));
+  assert.ok(labelModal.includes('if (isError) clearError();'));
 });

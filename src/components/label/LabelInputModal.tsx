@@ -3,6 +3,8 @@
 import React, { useRef, useState } from 'react';
 import { Camera, FileText, ImagePlus, Loader2, X, AlertCircle } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
+import { LiveRegion } from '../ui/LiveRegion';
+import { useFormField } from '../ui/FormField';
 import { buttonPrimary, buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from '../ui/design';
 import { MAX_TEXT_LENGTH, useLabelReader } from './useLabelReader';
 
@@ -37,7 +39,7 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
-  const { isReading, notice, canRetryPhoto, close, handlePhoto, retryPhoto, submit } = useLabelReader({
+  const { isReading, notice, canRetryPhoto, clearError, close, handlePhoto, retryPhoto, submit } = useLabelReader({
     text,
     name,
     brand,
@@ -47,6 +49,8 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
     onSubmit,
     onClose,
   });
+  const isError = notice?.kind === 'error';
+  const ingredientsField = useFormField({ required: true, invalid: isError });
 
   if (!isOpen) return null;
 
@@ -114,7 +118,7 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
         </div>
 
         {/* ステータスの入れ物は常に置き、中身だけ替える（中身ごと作ると読み上げられないことがある） */}
-        <div role="status" className="space-y-3 empty:mb-0">
+        <LiveRegion mode="polite" className="space-y-3">
           {isReading && (
             <div className="flex items-center gap-2 text-sm text-sage-800">
               <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -127,15 +131,15 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
               <span>{notice.text}</span>
             </div>
           )}
-        </div>
-        <div role="alert" className="empty:mb-0">
+        </LiveRegion>
+        <LiveRegion mode="assertive" id={ingredientsField.errorId}>
           {notice?.kind === 'error' && (
             <div className={`flex items-start gap-2 ${panel('warning')}`}>
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
               <span>{notice.text}</span>
             </div>
           )}
-        </div>
+        </LiveRegion>
         {notice?.kind === 'error' && canRetryPhoto && !isReading && (
           <button
             type="button"
@@ -150,14 +154,18 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
           </button>
         )}
 
-        <label className="block space-y-1">
+        <label className="block space-y-1" {...ingredientsField.labelProps}>
           <span className="text-sm font-semibold text-ink">成分表示</span>
           <textarea
+            {...ingredientsField.inputProps}
             ref={textAreaRef}
             value={text}
             // 写真の読み取り中は、結果で入力途中の文章を消さないよう編集を止める（フォーカスは残す）
             readOnly={isReading}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (isError) clearError();
+            }}
             maxLength={MAX_TEXT_LENGTH}
             rows={7}
             placeholder={'例）水、BG、グリセリン、ナイアシンアミド、フェノキシエタノール\n医薬部外品は「有効成分：…」「その他の成分：…」のまま貼り付けられます'}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Image as ImageIcon, Link2, Loader2, Share2, X } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
+import { LiveRegion } from '../ui/LiveRegion';
 import { ManualCopyField } from '../ui/ManualCopyField';
 import { useInAppBrowser } from '../ui/useInAppBrowser';
 import { copyText } from '@/lib/client/clipboard';
@@ -217,11 +218,13 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             アプリ内のブラウザでは「画像を保存」が働かないことがあります。上の画像を長押しして保存してください。
           </p>
         )}
-        {rendered?.qrSkipped && (
-          <p className={panel('notice', 'small')}>
-            リストが多く、QRコードに入りきりませんでした。読み込み用のデータは画像ファイルの中にだけ入れました（SNSに投稿した画像からは読み込めません）。
-          </p>
-        )}
+        <LiveRegion mode="polite">
+          {rendered?.qrSkipped && (
+            <p className={panel('notice', 'small')}>
+              リストが多く、QRコードに入りきりませんでした。読み込み用のデータは画像ファイルの中にだけ入れました（SNSに投稿した画像からは読み込めません）。
+            </p>
+          )}
+        </LiveRegion>
         {skipped > 0 && (
           <p className={panel('neutral', 'small')}>
             入力・撮影した成分表示の商品と、お店の商品説明から成分を読んだ商品（{skipped}点）は、画像にも読み込み用のデータにも入れていません。
@@ -254,9 +257,9 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
         {rendered?.shareUrl && manualCopyUrl === rendered.shareUrl && (
           <ManualCopyField value={rendered.shareUrl} label="共有リンク（長押しでコピー）" />
         )}
-        <p role="status" className="text-xs text-ink-muted min-h-4">
+        <LiveRegion as="p" mode="polite" className="text-xs text-ink-muted min-h-4">
           {status ?? (rendered || error ? null : '画像を作っています…')}
-        </p>
+        </LiveRegion>
       </div>
     </ModalDialog>
   );
