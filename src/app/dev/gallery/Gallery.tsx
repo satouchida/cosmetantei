@@ -53,6 +53,7 @@ export interface GalleryResults {
   analysisAI: ProductAnalysisResult;
   differential: DifferentialAnalysisResult;
   differentialBadOnly: DifferentialAnalysisResult;
+  differentialNotCompared: DifferentialAnalysisResult;
   differentialSample: DifferentialAnalysisResult;
   currentUse: CurrentUseCheckResult;
 }
@@ -347,6 +348,9 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
           </Bubble>
           <Bubble>
             <DifferentialResultCard result={r.differentialBadOnly} />
+          </Bubble>
+          <Bubble>
+            <DifferentialResultCard result={r.differentialNotCompared} />
           </Bubble>
         </div>
       ),

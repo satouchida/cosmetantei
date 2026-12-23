@@ -20,6 +20,7 @@ import { FullIngredientList } from './FullIngredientList';
 import { AnalysisRoutineActions } from './AnalysisRoutineActions';
 import { AnalyzedProductShopLinks } from './AnalyzedProductShopLinks';
 import { showsShopLinks } from '@/lib/analysis-shop-links';
+import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { mildCautionNames } from '@/lib/caution-reason';
 import { productCategory } from '@/lib/analyzer/product-category';
 import { badge as badgeClass, busyLook, buttonSecondary, card, riskOf } from '../ui/design';
@@ -168,8 +169,10 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
 
       <MedicalNotice subject="この成分チェック" />
 
-      {/* Routine Quick Actions */}
-      <AnalysisRoutineActions onAddToBadRoutine={onAddToBadRoutine} onAddToUsableRoutine={onAddToUsableRoutine} />
+      {/* Routine Quick Actions（成分の分からない製品はリストに入れない。比較・組み合わせのチェックに使えない） */}
+      {hasKnownIngredients(product) && (
+        <AnalysisRoutineActions onAddToBadRoutine={onAddToBadRoutine} onAddToUsableRoutine={onAddToUsableRoutine} />
+      )}
     </div>
   );
 };

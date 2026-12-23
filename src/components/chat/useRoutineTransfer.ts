@@ -118,7 +118,8 @@ export function useRoutineTransfer({
     setRoutineExport({
       // サンプル（sample_・sessionOnly）は書き出さない（routine-handoff.ts。アプリ内ブラウザから移すリンクと同じ）
       snapshot: exportableSnapshot(badProducts, usable),
-      culprits: latest?.culprits.map((c) => c.nameJa) ?? [],
+      // 画像では「気をつけたい成分」と書くので、刺激の報告が少ない成分は入れない
+      culprits: latest?.culprits.filter((c) => c.riskLevel !== 'safe').map((c) => c.nameJa) ?? [],
     });
   };
 
