@@ -9,7 +9,8 @@ import { redirectHttpToHttps } from './src/worker/https-redirect';
 import { REFRESH_CRON, runRefreshSchedule, runSeedSchedule, SeedEnv } from './src/worker/seed-schedule';
 
 /**
- * 本番ホストへの http は https へ 308 で転送し、それ以外は OpenNext のまま。予定の仕事（wrangler.toml の [triggers]、毎日 03:00 JST）では、よく調べられる製品を
+ * 本番ホストへの http は https へ 308 で転送し、それ以外は OpenNext のまま（静的なファイルは Worker を通らないので、ここでは
+ * 転送されない）。予定の仕事（wrangler.toml の [triggers]、毎日 03:00 JST）では、よく調べられる製品を
  * 保存しておく。03:30 JST には、期限の近い保存した製品を調べ直す（src/worker/seed-schedule.ts）
  */
 export default {

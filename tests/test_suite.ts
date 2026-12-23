@@ -20770,6 +20770,9 @@ test('336. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP 
   assert.strictEqual(pathQueryRedirect.status, 308);
   assert.strictEqual(pathQueryRedirect.headers.get('location'), 'https://cosmetantei.app/privacy?tab=4&ref=ig');
 
+  // http のポート（8080 など）は https に引き継がない
+  assert.strictEqual(redirectHttpToHttps(edge('http://cosmetantei.app:8080/privacy'))?.headers.get('location'), 'https://cosmetantei.app/privacy');
+
   // 非 GET（POST）でも 308 を返す（メソッドと本文を保つ）
   const postRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/api/analyze', 'POST'));
   assert.ok(postRedirect);
@@ -20816,6 +20819,7 @@ test('336. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP 
   // worker.ts の fetch が handler.fetch の前に redirectHttpToHttps を呼ぶことを確かめる
   const workerSource = readFileSync('worker.ts', 'utf8');
   assert.ok(workerSource.includes("import { redirectHttpToHttps } from './src/worker/https-redirect';"));
+  assert.ok(workerSource.includes('if (redirect) return redirect;'));
   const redirectIdx = workerSource.indexOf('redirectHttpToHttps(request)');
   const handlerIdx = workerSource.indexOf('return handler.fetch(request, env, ctx);');
   assert.ok(redirectIdx > -1 && handlerIdx > redirectIdx, 'worker.ts should invoke redirectHttpToHttps(request) before handler.fetch');
