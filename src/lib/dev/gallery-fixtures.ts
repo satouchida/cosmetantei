@@ -46,6 +46,18 @@ export const noIngredientsLotion: Product = {
   amazonSearchUrl: AMAZON,
 };
 
+/** 刺激の報告が少ない成分だけの製品（比較の候補が「刺激の報告が少ない」になる） */
+export const gentleLotion: Product = {
+  id: 'gallery_gentle',
+  name: 'やさしい化粧水',
+  brand: 'テストブランド',
+  country: 'JP',
+  category: 'toner',
+  ingredients: ['水', 'グリセリン', 'BG', 'スクワラン', 'ヒアルロン酸Na'],
+  ingredientSource: 'user_label',
+  amazonSearchUrl: AMAZON,
+};
+
 /** 成分DBとルールに無い2成分（セテアリルグルコシド・パントラクトン）を AI が評価した製品（aiRatings と合わせて使う） */
 export const aiRatedLotion: Product = {
   id: 'gallery_ai_rated',
