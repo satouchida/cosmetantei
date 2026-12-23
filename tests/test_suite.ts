@@ -19187,6 +19187,141 @@ test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a 
   assert.doesNotMatch(contact, /[\w.+-]+@[\w-]+\.[\w.]+/, 'no address written as one string');
 });
 
+test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European data center, Workers Logs 2026-12-22 18:00 UTC) logs one plain warning instead of an error per call, stops calling Yahoo! from that isolate for 10 minutes (Rakuten still runs), and a saved Yahoo! product whose refresh could not reach Yahoo! is a temporary failure, not "gone"', async () => {
+  const { yahooItemSearch, yahooOffers, rakutenItemSearch, resetShopRegionBlockForTests } = await import('../src/lib/services/shop-apis');
+  const { matchingShopItems } = await import('../src/lib/services/shop-ingredients');
+  const { refreshNextProduct } = await import('../src/lib/services/seeding');
+  const { rememberVerifiedProducts, resetVerifiedIndexStateForTests, verifiedIndexEntries } = await import('../src/lib/data/cosmetics-db');
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const names = ['YAHOO_CLIENT_ID', 'RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY'] as const;
+  const saved = names.map((n) => process.env[n]);
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const originalWarn = console.warn;
+  const originalLog = console.log;
+  const realNow = Date.now;
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  console.error = (...args: unknown[]) => void errors.push(args.map(String).join(' '));
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
+  console.log = () => {};
+  const hosts: string[] = [];
+  // Cloudflare が返す Yahoo! JAPAN の EEA のページ（Workers Logs の head: "EEA - Yahoo! JAPAN ..."）
+  const eeaPage = () =>
+    new Response('<!DOCTYPE html><html><head><title>EEA - Yahoo! JAPAN</title></head><body><p>Yahoo! JAPAN is not available in the EEA.</p></body></html>', {
+      status: 403,
+      headers: { 'content-type': 'text/html', server: 'cloudflare' },
+    });
+  let yahooAnswer: () => Response = eeaPage;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'shopping.yahooapis.jp') return yahooAnswer();
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client-314';
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app-314';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-access-314';
+  resetShopRegionBlockForTests();
+  try {
+    // 1回目：失敗（null）。エラーではなく、理由の分かる警告を1行（検索語・キーは出さない）
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /^Yahoo item search refused: Yahoo! JAPAN does not serve the EEA, .*Cloudflare data center.* 10 minutes$/);
+    assert.ok(!/T314|test-yahoo/.test(warnings[0]), warnings[0]);
+    // 同時に送っていた呼び出しが後から断られても、警告は1回だけ
+    resetShopRegionBlockForTests();
+    warnings.length = 0;
+    assert.deepStrictEqual(await Promise.all([yahooItemSearch('キュレル T314'), yahooItemSearch('ミノン T314')]), [null, null]);
+    assert.strictEqual(warnings.length, 1);
+    // このアイソレートでは、しばらく Yahoo! を呼ばない（価格の検索も同じ）。楽天は今までどおり呼ぶ
+    hosts.length = 0;
+    assert.strictEqual(await yahooOffers('キュレル T314 クリーム'), null);
+    assert.deepStrictEqual(await rakutenItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['openapi.rakuten.co.jp']);
+    assert.strictEqual(warnings.length, 1, 'Logged once, not per call');
+    // お店の商品を集めるところは、Yahoo! を調べられなかったことを返す
+    const matches = await matchingShopItems('キュレル 潤浸保湿 T314 クリーム');
+    assert.ok(matches, 'The brand resolves');
+    assert.strictEqual(matches!.yahooFailed, true);
+    assert.deepStrictEqual(matches!.yahoo, []);
+
+    // 10分たったら、また Yahoo! を呼ぶ
+    const later = realNow() + 10 * 60_000 + 1;
+    Date.now = () => later;
+    yahooAnswer = () => Response.json({ hits: [] });
+    hosts.length = 0;
+    assert.deepStrictEqual(await yahooItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    assert.strictEqual((await matchingShopItems('キュレル 潤浸保湿 T314 クリーム'))?.yahooFailed, undefined);
+    Date.now = realNow;
+
+    // ほかの 403 のページでは止めない（今までどおりエラーを出し、次もまた呼ぶ。test 150）
+    resetShopRegionBlockForTests();
+    yahooAnswer = () => new Response('<html><title>403 Forbidden</title></html>', { status: 403, headers: { 'content-type': 'text/html', server: 'cloudflare' } });
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.match(errors.at(-1) ?? '', /^Yahoo item search failed: 403 \{/);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    // 楽天の 403 の HTML は、EEA の文があっても Yahoo! の地域の断りとは見なさない
+    yahooAnswer = eeaPage;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      hosts.push(url.hostname);
+      return url.hostname === 'shopping.yahooapis.jp' ? Response.json({ hits: [] }) : eeaPage();
+    }) as typeof fetch;
+    warnings.length = 0;
+    assert.strictEqual(await rakutenItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(warnings, []);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+
+    // 毎日の調べ直し：Yahoo! の商品説明で保存した製品は、Yahoo! に断られても「もう無い」とせず、一時的な失敗にする
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'shopping.yahooapis.jp') return eeaPage();
+      if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    resetShopRegionBlockForTests();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+    const DAY = 24 * 60 * 60 * 1000;
+    const t0 = Date.UTC(2026, 10, 20, 18);
+    const now = t0 + 24 * DAY;
+    const stored = {
+      ...verifiedProduct({ id: 'yahoo_4901301000314', name: 'キュレル 潤浸保湿 T314 クリーム 40g', brand: 'キュレル', category: 'cream' }),
+      ingredientSource: 'shop_yahoo' as const,
+      sourceUrl: 'https://store.shopping.yahoo.co.jp/kao/314.html',
+    };
+    await rememberVerifiedProducts([stored], { now: t0 });
+    assert.deepStrictEqual(await refreshNextProduct(now), { result: 'failed', paid: false, productId: stored.id });
+    // 期限で捨てる印（もう無い製品）は付けない。保存した日時もそのまま
+    const gone = (await cacheGetJSON<Record<string, number>>('seed:refresh:gone', { fresh: true })) ?? {};
+    assert.strictEqual(gone[stored.id], undefined);
+    assert.strictEqual((await verifiedIndexEntries(now)).find((e) => e.product.id === stored.id)?.savedAt, t0);
+
+    // 自動の保存（SELF で呼ぶ fetch）を東京の近くで動かす（予定の仕事そのものには placement が効かない）
+    const toml = (await import('node:fs')).readFileSync('wrangler.toml', 'utf8');
+    assert.match(toml, /^\[placement\]\nregion = "gcp:asia-northeast1"$/m);
+    assert.match(toml, /^\[\[services\]\]\nbinding = "SELF"\nservice = "cosmetantei"$/m);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+    console.warn = originalWarn;
+    console.log = originalLog;
+    Date.now = realNow;
+    resetShopRegionBlockForTests();
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])));
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+  }
+});
+
 test('324. Stitch sync: usage rows are priced like the spend cap (Gemini cached input at the cached price, thought tokens as output, the 2027-01-01 price step), capped and cache_hit cost nothing, web searches count ok and error, and the spend snapshot gives the share of SPEND_BUDGET_USD', async () => {
   const { estimateCostMicros, spendSnapshot, parseBudget, usageSql, utcPeriodStarts } = await import('../scripts/stitch-sync-lib');
   const row = (over: Record<string, unknown>) => ({
