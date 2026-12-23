@@ -236,6 +236,7 @@ export interface DifferentialAnalysisResult {
   safeProducts: Product[];
   /** 登録されているが、成分が分からないため比べなかった製品（無ければ付けない） */
   notComparedProducts?: Product[];
+  /** 肌荒れしたコスメだけに入っている成分（刺激の報告が少ない成分も含む。見せるときは splitCulprits で分ける） */
   culprits: CulpritIngredient[];
   /** 肌荒れした製品を一緒に使っていた場合の、組み合わせの注意 */
   pairFindings?: PairFinding[];

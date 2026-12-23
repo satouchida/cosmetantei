@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { ChatMessage, Product } from '@/lib/types';
+import { splitCulprits } from '@/lib/culprit-groups';
 import { getUsableSnapshot, isPersistable, MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
 import { isSampleProduct } from '@/lib/sample-routine';
 import {
@@ -122,7 +123,7 @@ export function useRoutineTransfer({
         usable: usable.filter((e) => !e.sessionOnly && !isSampleProduct(e.product)),
       },
       // 画像では「気をつけたい成分」と書くので、刺激の報告が少ない成分は入れない
-      culprits: latest?.culprits.filter((c) => c.riskLevel !== 'safe').map((c) => c.nameJa) ?? [],
+      culprits: latest ? splitCulprits(latest.culprits).candidates.map((c) => c.nameJa) : [],
     });
   };
 
