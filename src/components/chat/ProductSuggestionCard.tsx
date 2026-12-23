@@ -10,6 +10,7 @@ import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
 import { buildYahooAffiliateUrl } from '@/lib/services/yahoo-search-affiliate';
 import { listingCardLabels, savedCardLabels } from '@/lib/display-brand';
 import { shopPriceVariantLabel } from '@/lib/search/listing-name';
+import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { productSourceInfo } from '@/lib/product-source';
 import { quasiDrugActives } from '@/lib/quasi-drug';
 import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
@@ -273,26 +274,29 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
                   <Search className="w-4 h-4" aria-hidden />
                   <span>成分を<wbr />詳しく<wbr />チェック</span>
                 </button>
-                <div className={routineActionGrid}>
-                  <button
-                    type="button"
-                    onClick={() => onAddToBad(p)}
-                    aria-label={`肌荒れした（${spokenName}）`}
-                    className={`${routineActionCompact} ${routineAction.bad}`}
-                  >
-                    <AlertTriangle className="w-4 h-4" aria-hidden />
-                    <span>肌荒れ<wbr />した</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAddToUsable(p)}
-                    aria-label={`使えている（${spokenName}）`}
-                    className={`${routineActionCompact} ${routineAction.safe}`}
-                  >
-                    <ShieldCheck className="w-4 h-4" aria-hidden />
-                    <span>使えて<wbr />いる</span>
-                  </button>
-                </div>
+                {/* 成分の分からない製品はリストに入れない（比較・組み合わせのチェックに使えない） */}
+                {hasKnownIngredients(p) && (
+                  <div className={routineActionGrid}>
+                    <button
+                      type="button"
+                      onClick={() => onAddToBad(p)}
+                      aria-label={`肌荒れした（${spokenName}）`}
+                      className={`${routineActionCompact} ${routineAction.bad}`}
+                    >
+                      <AlertTriangle className="w-4 h-4" aria-hidden />
+                      <span>肌荒れ<wbr />した</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddToUsable(p)}
+                      aria-label={`使えている（${spokenName}）`}
+                      className={`${routineActionCompact} ${routineAction.safe}`}
+                    >
+                      <ShieldCheck className="w-4 h-4" aria-hidden />
+                      <span>使えて<wbr />いる</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );
