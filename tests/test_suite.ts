@@ -20753,6 +20753,78 @@ test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European 
   }
 });
 
+test('336. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP requests, normalizes www in one hop, and passes through HTTPS and local requests (pnpm preview shows the production host, so only requests with cf-ray are redirected)', async () => {
+  const { redirectHttpToHttps } = await import('../src/worker/https-redirect');
+  const { readFileSync } = await import('node:fs');
+  /** Cloudflare のネットワークを通ったリクエスト（cf-ray が付く） */
+  const edge = (url: string, method = 'GET') => new Request(url, { method, headers: { 'cf-ray': '230b030023ae2822-NRT' } });
+
+  // 本番の http://cosmetantei.app はパス・クエリを保って 308 で https へ転送する
+  const rootRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/'));
+  assert.ok(rootRedirect);
+  assert.strictEqual(rootRedirect.status, 308);
+  assert.strictEqual(rootRedirect.headers.get('location'), 'https://cosmetantei.app/');
+
+  const pathQueryRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/privacy?tab=4&ref=ig'));
+  assert.ok(pathQueryRedirect);
+  assert.strictEqual(pathQueryRedirect.status, 308);
+  assert.strictEqual(pathQueryRedirect.headers.get('location'), 'https://cosmetantei.app/privacy?tab=4&ref=ig');
+
+  // http のポート（8080 など）は https に引き継がない
+  assert.strictEqual(redirectHttpToHttps(edge('http://cosmetantei.app:8080/privacy'))?.headers.get('location'), 'https://cosmetantei.app/privacy');
+
+  // 非 GET（POST）でも 308 を返す（メソッドと本文を保つ）
+  const postRedirect = redirectHttpToHttps(edge('http://cosmetantei.app/api/analyze', 'POST'));
+  assert.ok(postRedirect);
+  assert.strictEqual(postRedirect.status, 308);
+  assert.strictEqual(postRedirect.headers.get('location'), 'https://cosmetantei.app/api/analyze');
+
+  // http://www.cosmetantei.app は二重リダイレクトを避けて1回で https://cosmetantei.app へ正規化する
+  const wwwRoot = redirectHttpToHttps(edge('http://www.cosmetantei.app/'));
+  assert.ok(wwwRoot);
+  assert.strictEqual(wwwRoot.status, 308);
+  assert.strictEqual(wwwRoot.headers.get('location'), 'https://cosmetantei.app/');
+
+  const wwwPathQuery = redirectHttpToHttps(edge('http://www.cosmetantei.app/terms?from=bio'));
+  assert.ok(wwwPathQuery);
+  assert.strictEqual(wwwPathQuery.status, 308);
+  assert.strictEqual(wwwPathQuery.headers.get('location'), 'https://cosmetantei.app/terms?from=bio');
+
+  const wwwUpper = redirectHttpToHttps(edge('http://WWW.COSMETANTEI.APP/privacy'));
+  assert.ok(wwwUpper);
+  assert.strictEqual(wwwUpper.status, 308);
+  assert.strictEqual(wwwUpper.headers.get('location'), 'https://cosmetantei.app/privacy');
+
+  // そのほかの本番系 HTTP ホスト（workers.dev など）も https へ転送する
+  const workersDev = redirectHttpToHttps(edge('http://cosmetantei.satoruchid.workers.dev/privacy'));
+  assert.ok(workersDev);
+  assert.strictEqual(workersDev.status, 308);
+  assert.strictEqual(workersDev.headers.get('location'), 'https://cosmetantei.satoruchid.workers.dev/privacy');
+
+  // HTTPS のリクエストはそのまま通す（www の正規化は next.config.mjs が行う）
+  assert.strictEqual(redirectHttpToHttps(edge('https://cosmetantei.app/')), null);
+  assert.strictEqual(redirectHttpToHttps(edge('https://cosmetantei.app/api/internal/seed', 'POST')), null);
+  assert.strictEqual(redirectHttpToHttps(edge('https://www.cosmetantei.app/')), null);
+
+  // ローカル開発ホスト（localhost・127.0.0.1・[::1]）は HTTP のまま通す
+  assert.strictEqual(redirectHttpToHttps(new Request('http://localhost:3001/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://localhost/')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://127.0.0.1:8787/api/analyze')), null);
+  assert.strictEqual(redirectHttpToHttps(new Request('http://[::1]:3001/privacy')), null);
+
+  // 手元の wrangler dev・pnpm preview は、routes のホストを http のまま request.url に入れる。転送すると自分自身への転送を
+  // 繰り返すため、cf-ray が無いリクエストは転送しない
+  assert.strictEqual(redirectHttpToHttps(new Request('http://cosmetantei.app/', { headers: { 'cf-connecting-ip': '127.0.0.1' } })), null);
+
+  // worker.ts の fetch が handler.fetch の前に redirectHttpToHttps を呼ぶことを確かめる
+  const workerSource = readFileSync('worker.ts', 'utf8');
+  assert.ok(workerSource.includes("import { redirectHttpToHttps } from './src/worker/https-redirect';"));
+  assert.ok(workerSource.includes('if (redirect) return redirect;'));
+  const redirectIdx = workerSource.indexOf('redirectHttpToHttps(request)');
+  const handlerIdx = workerSource.indexOf('return handler.fetch(request, env, ctx);');
+  assert.ok(redirectIdx > -1 && handlerIdx > redirectIdx, 'worker.ts should invoke redirectHttpToHttps(request) before handler.fetch');
+});
+
 test('315. SpendCap optimization: cached totals, batched reads/writes, zero-cost fast path, per-bucket DO routing, deferred alarm cleanup, and fail-closed write-error invalidation', async () => {
   const { SpendCounter, clientKey, utcDay } = await import('../src/lib/server/spend-cap-core');
   const { SpendCapObject } = await import('../src/worker/spend-cap-object');
