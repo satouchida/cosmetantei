@@ -34,6 +34,13 @@ crons = ["0 18 * * *", "30 18 * * *"]
 binding = "SELF"
 service = "cosmetantei"
 
+# 要求（fetch）を東京の近くのデータセンターで動かす。予定の仕事（scheduled）は Cloudflare のどこでも動き、欧州で動くと
+# Yahoo! JAPAN に断られる（EEA からの要求を断る。Workers Logs 2026-12-22 18:00 UTC の自動の保存で 403 が 8 回）。
+# placement は scheduled には効かないが、上の SELF で呼ぶ /api/internal/seed（fetch）には効く。
+# 利用者の要求もここで動く（静的なファイルは利用者に近いところから。オーナーの判断 2026-12-23）
+[placement]
+region = "gcp:asia-northeast1"
+
 [observability]
 enabled = true
 head_sampling_rate = 1
