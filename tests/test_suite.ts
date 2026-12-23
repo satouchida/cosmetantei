@@ -12932,7 +12932,7 @@ test('194. 「グリセリンフリー」「パラベンフリー」 avoid that 
   assert.match(read('src/components/chat/AnalysisCardHeader.tsx'), /\{brandLine\(product\)\}/);
   // リストの行は shownLabels（お店の商品は listingCardLabels、ほかは brandLine。docs/plans/shop-card-names-day3.md「Step 5」）
   assert.match(read('src/components/routine/ProductRow.tsx'), /const labels = shownLabels\(product\)[\s\S]*\{labels\.brand\}/);
-  assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 2);
+  assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 3);
   for (const f of ['src/components/chat/AnalysisCardHeader.tsx', 'src/components/routine/ProductRow.tsx', 'src/components/chat/DifferentialResultCard.tsx', 'src/components/chat/AmazonAlternativeCard.tsx', 'src/components/search/ShopProductSummary.tsx', 'src/components/chat/ProductSuggestionCard.tsx']) {
     assert.doesNotMatch(read(f), /\{(p|product)\.brand\}/, f);
   }
@@ -19017,7 +19017,142 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
   }
 });
 
-test('314. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP requests, normalizes www in one hop, and passes through HTTPS and local dev hosts', async () => {
+test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European data center, Workers Logs 2026-12-22 18:00 UTC) logs one plain warning instead of an error per call, stops calling Yahoo! from that isolate for 10 minutes (Rakuten still runs), and a saved Yahoo! product whose refresh could not reach Yahoo! is a temporary failure, not "gone"', async () => {
+  const { yahooItemSearch, yahooOffers, rakutenItemSearch, resetShopRegionBlockForTests } = await import('../src/lib/services/shop-apis');
+  const { matchingShopItems } = await import('../src/lib/services/shop-ingredients');
+  const { refreshNextProduct } = await import('../src/lib/services/seeding');
+  const { rememberVerifiedProducts, resetVerifiedIndexStateForTests, verifiedIndexEntries } = await import('../src/lib/data/cosmetics-db');
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const names = ['YAHOO_CLIENT_ID', 'RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY'] as const;
+  const saved = names.map((n) => process.env[n]);
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const originalWarn = console.warn;
+  const originalLog = console.log;
+  const realNow = Date.now;
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  console.error = (...args: unknown[]) => void errors.push(args.map(String).join(' '));
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
+  console.log = () => {};
+  const hosts: string[] = [];
+  // Cloudflare が返す Yahoo! JAPAN の EEA のページ（Workers Logs の head: "EEA - Yahoo! JAPAN ..."）
+  const eeaPage = () =>
+    new Response('<!DOCTYPE html><html><head><title>EEA - Yahoo! JAPAN</title></head><body><p>Yahoo! JAPAN is not available in the EEA.</p></body></html>', {
+      status: 403,
+      headers: { 'content-type': 'text/html', server: 'cloudflare' },
+    });
+  let yahooAnswer: () => Response = eeaPage;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'shopping.yahooapis.jp') return yahooAnswer();
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client-314';
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app-314';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-access-314';
+  resetShopRegionBlockForTests();
+  try {
+    // 1回目：失敗（null）。エラーではなく、理由の分かる警告を1行（検索語・キーは出さない）
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /^Yahoo item search refused: Yahoo! JAPAN does not serve the EEA, .*Cloudflare data center.* 10 minutes$/);
+    assert.ok(!/T314|test-yahoo/.test(warnings[0]), warnings[0]);
+    // 同時に送っていた呼び出しが後から断られても、警告は1回だけ
+    resetShopRegionBlockForTests();
+    warnings.length = 0;
+    assert.deepStrictEqual(await Promise.all([yahooItemSearch('キュレル T314'), yahooItemSearch('ミノン T314')]), [null, null]);
+    assert.strictEqual(warnings.length, 1);
+    // このアイソレートでは、しばらく Yahoo! を呼ばない（価格の検索も同じ）。楽天は今までどおり呼ぶ
+    hosts.length = 0;
+    assert.strictEqual(await yahooOffers('キュレル T314 クリーム'), null);
+    assert.deepStrictEqual(await rakutenItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['openapi.rakuten.co.jp']);
+    assert.strictEqual(warnings.length, 1, 'Logged once, not per call');
+    // お店の商品を集めるところは、Yahoo! を調べられなかったことを返す
+    const matches = await matchingShopItems('キュレル 潤浸保湿 T314 クリーム');
+    assert.ok(matches, 'The brand resolves');
+    assert.strictEqual(matches!.yahooFailed, true);
+    assert.deepStrictEqual(matches!.yahoo, []);
+
+    // 10分たったら、また Yahoo! を呼ぶ
+    const later = realNow() + 10 * 60_000 + 1;
+    Date.now = () => later;
+    yahooAnswer = () => Response.json({ hits: [] });
+    hosts.length = 0;
+    assert.deepStrictEqual(await yahooItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    assert.strictEqual((await matchingShopItems('キュレル 潤浸保湿 T314 クリーム'))?.yahooFailed, undefined);
+    Date.now = realNow;
+
+    // ほかの 403 のページでは止めない（今までどおりエラーを出し、次もまた呼ぶ。test 150）
+    resetShopRegionBlockForTests();
+    yahooAnswer = () => new Response('<html><title>403 Forbidden</title></html>', { status: 403, headers: { 'content-type': 'text/html', server: 'cloudflare' } });
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.match(errors.at(-1) ?? '', /^Yahoo item search failed: 403 \{/);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    // 楽天の 403 の HTML は、EEA の文があっても Yahoo! の地域の断りとは見なさない
+    yahooAnswer = eeaPage;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      hosts.push(url.hostname);
+      return url.hostname === 'shopping.yahooapis.jp' ? Response.json({ hits: [] }) : eeaPage();
+    }) as typeof fetch;
+    warnings.length = 0;
+    assert.strictEqual(await rakutenItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(warnings, []);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+
+    // 毎日の調べ直し：Yahoo! の商品説明で保存した製品は、Yahoo! に断られても「もう無い」とせず、一時的な失敗にする
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'shopping.yahooapis.jp') return eeaPage();
+      if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    resetShopRegionBlockForTests();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+    const DAY = 24 * 60 * 60 * 1000;
+    const t0 = Date.UTC(2026, 10, 20, 18);
+    const now = t0 + 24 * DAY;
+    const stored = {
+      ...verifiedProduct({ id: 'yahoo_4901301000314', name: 'キュレル 潤浸保湿 T314 クリーム 40g', brand: 'キュレル', category: 'cream' }),
+      ingredientSource: 'shop_yahoo' as const,
+      sourceUrl: 'https://store.shopping.yahoo.co.jp/kao/314.html',
+    };
+    await rememberVerifiedProducts([stored], { now: t0 });
+    assert.deepStrictEqual(await refreshNextProduct(now), { result: 'failed', paid: false, productId: stored.id });
+    // 期限で捨てる印（もう無い製品）は付けない。保存した日時もそのまま
+    const gone = (await cacheGetJSON<Record<string, number>>('seed:refresh:gone', { fresh: true })) ?? {};
+    assert.strictEqual(gone[stored.id], undefined);
+    assert.strictEqual((await verifiedIndexEntries(now)).find((e) => e.product.id === stored.id)?.savedAt, t0);
+
+    // 自動の保存（SELF で呼ぶ fetch）を東京の近くで動かす（予定の仕事そのものには placement が効かない）
+    const toml = (await import('node:fs')).readFileSync('wrangler.toml', 'utf8');
+    assert.match(toml, /^\[placement\]\nregion = "gcp:asia-northeast1"$/m);
+    assert.match(toml, /^\[\[services\]\]\nbinding = "SELF"\nservice = "cosmetantei"$/m);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+    console.warn = originalWarn;
+    console.log = originalLog;
+    Date.now = realNow;
+    resetShopRegionBlockForTests();
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])));
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+  }
+});
+
+test('315. Worker enforces HTTPS with 308 Permanent Redirect on production HTTP requests, normalizes www in one hop, and passes through HTTPS and local dev hosts', async () => {
   const { redirectHttpToHttps } = await import('../src/worker/https-redirect');
   const { readFileSync } = await import('node:fs');
 
@@ -19233,4 +19368,132 @@ test('326. Stitch sync: a context body has only the fields stitch create context
   assert.deepStrictEqual(evalSetSummary('s', '{"label":"yes","items":["a","b"]}\n{"label":"no","items":["c"]}\nnot json\n'), {
     name: 's', groups: 2, items: 3, labels: { yes: 2, no: 1 }, invalid_lines: 1,
   });
+});
+
+test('328. Products with no known ingredients (an empty list, or only the placeholder sentence) are left out of the comparison and named, never reported as "no difference", as "compared", or as a suspect themselves; they cannot be added to either list; and ingredients rated safe are not badged 「注意成分」 (repository review 2026-12-22)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  const { hasKnownIngredients } = await import('../src/lib/listed-ingredients');
+  const { alternativeRequestFromRoutine } = await import('../src/lib/services/alternatives-service');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  const PLACEHOLDER = '成分情報はGoogle検索およびオンラインマーケットプレイスより補完';
+  const p = (id: string, ingredients: string[], extra: Partial<Product> = {}) =>
+    verifiedProduct({ id: `t328_${id}`, name: `T328 ${id}`, category: 'toner', ingredients, ...extra });
+  const empty = p('empty', []);
+  const placeholder = p('placeholder', [PLACEHOLDER]);
+  const irritating = p('irritating', ['水', 'エタノール', '香料']);
+  const gentle = p('gentle', ['水', 'グリセリン', 'BG']);
+
+  // 1. 成分が分かる製品か
+  assert.deepStrictEqual([empty, placeholder, irritating].map(hasKnownIngredients), [false, false, true]);
+  assert.strictEqual(hasKnownIngredients(p('blank', [' ', '・', '-'])), false);
+  assert.strictEqual(hasKnownIngredients(p('actives', [], { activeIngredientsJa: ['トラネキサム酸'] })), true, 'actives count');
+  assert.strictEqual(hasKnownIngredients(p('mixed', [PLACEHOLDER, '水'])), true);
+
+  // 2. 肌荒れしたコスメの成分がどれも分からない：「差異なし」・摩擦などの助言・候補・代わりの商品を出さない
+  for (const bad of [[empty], [placeholder], [empty, placeholder]]) {
+    const r = performDifferentialAnalysis(bad, [gentle]);
+    assert.deepStrictEqual([r.badProducts, r.culprits, r.adviceJa, r.safeAlternatives], [[], [], [], []]);
+    assert.deepStrictEqual(r.notComparedProducts, bad);
+    assert.match(r.summaryJa, /成分が分からないため、比較できませんでした/);
+    assert.doesNotMatch(r.summaryJa, /差異|未登録|指定されていません/);
+    assert.ok(!hasProhibitedClaim(r.summaryJa));
+    assert.strictEqual(alternativeRequestFromRoutine({ badProducts: bad, safeProducts: [gentle], currentlyUsing: [] }), null);
+  }
+  assert.match(performDifferentialAnalysis([], [gentle]).summaryJa, /指定されていません/);
+
+  // 3. 一部だけ分からない：分かる製品だけで比べ、外した製品を伝える。登録した製品なので代わりには出さない
+  const some = performDifferentialAnalysis([irritating, placeholder], [gentle, empty]);
+  assert.deepStrictEqual(some.badProducts, [irritating]);
+  assert.deepStrictEqual(some.safeProducts, [gentle]);
+  assert.deepStrictEqual(some.notComparedProducts, [placeholder, empty]);
+  assert.deepStrictEqual(some.culprits, performDifferentialAnalysis([irritating], [gentle]).culprits);
+  assert.ok(some.culprits.length > 0 && some.culprits.every((c) => c.absenceConfirmedInSafeCount === 1));
+  assert.ok(!some.safeAlternatives.some((a) => a.id === placeholder.id || a.id === empty.id));
+  // 本物の成分に混じったプレースホルダーの文も、候補にしない
+  assert.ok(performDifferentialAnalysis([p('mixed2', [PLACEHOLDER, 'エタノール'])], []).culprits.every((c) => c.nameJa !== PLACEHOLDER));
+  // 分かる製品に差異が無くても、比べていない肌荒れしたコスメがあれば「摩擦など」と結論づけない（使えるコスメを外しただけなら結論は同じ）
+  const noDiff = performDifferentialAnalysis([gentle, empty], [gentle]);
+  assert.deepStrictEqual(noDiff.culprits, []);
+  assert.match(noDiff.summaryJa, /成分が分からない肌荒れしたコスメは比べていないため/);
+  assert.ok(![noDiff.summaryJa, ...noDiff.adviceJa].some((t) => t.includes('摩擦') || hasProhibitedClaim(t)));
+  assert.strictEqual(performDifferentialAnalysis([gentle], [gentle, empty]).summaryJa, performDifferentialAnalysis([gentle], [gentle]).summaryJa);
+  // 使えるコスメの成分だけが分からない：「比較した結果」とも「未登録」とも言わない
+  for (const safe of [empty, placeholder]) {
+    const r = performDifferentialAnalysis([irritating], [safe]);
+    assert.deepStrictEqual(r.safeProducts, []);
+    assert.match(r.summaryJa, /使えるコスメの成分が分からないため、比較による絞り込みはしていません/);
+    assert.doesNotMatch(r.summaryJa, /比較した結果|未登録/);
+    assert.ok(r.culprits.every((c) => c.absenceConfirmedInSafeCount === 0));
+  }
+  assert.ok(!('notComparedProducts' in performDifferentialAnalysis([irritating], [gentle])));
+
+  // 4. チャットの返答：結果のカードは出さず、理由と成分表示の入力を案内する
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const res = await POST(
+    new NextRequest('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.240' },
+      body: JSON.stringify({ action: 'differential', routine: { badProducts: [placeholder], safeProducts: [gentle], currentlyUsing: [] } }),
+    })
+  );
+  assert.strictEqual(res.status, 200);
+  const data = (await res.json()) as { reply: string; differentialAnalysis?: unknown; quickReplies: string[] };
+  assert.match(data.reply, /成分が分からないため、比較できませんでした/);
+  assert.ok(data.reply.includes('T328 placeholder'), 'The skipped product is named');
+  assert.strictEqual(data.differentialAnalysis, undefined);
+  assert.ok(data.quickReplies.includes('📝 成分表示を入力する'));
+
+  // 5. カード（別のプロセスで実際に描いて確かめる。tests/render-cards.tsx）
+  const { execFileSync } = await import('node:child_process');
+  const render = (requests: import('./render-cards').CardRequest[]): string[] =>
+    JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
+  const analysis = (product: Product) => ({ card: 'analysis' as const, props: { analysis: analyzeProduct(product) } });
+  const suggestion = (product: Product) => ({ card: 'suggestion' as const, props: { products: [product] } });
+  const [gentleHtml, someHtml, noDiffHtml, knownAnalysis, knownSuggestion, ...unknownCards] = render([
+    { card: 'differential', props: { result: performDifferentialAnalysis([gentle], []) } },
+    { card: 'differential', props: { result: some } },
+    { card: 'differential', props: { result: noDiff } },
+    analysis(irritating),
+    suggestion(irritating),
+    ...[empty, placeholder].flatMap((product) => [analysis(product), suggestion(product)]),
+  ]);
+  assert.ok(gentleHtml.includes('グリセリン') && gentleHtml.includes('刺激の報告が少ない'));
+  assert.ok(!gentleHtml.includes('注意成分'), 'Safe ingredients are not badged as cautions');
+  assert.ok(!gentleHtml.includes('刺激性のデータがない'), 'A rated ingredient (水) is not described as having no data');
+  assert.ok(!gentleHtml.includes('比較に入れていません'));
+  assert.ok(someHtml.includes('成分が分からないため、次のコスメは比較に入れていません') && someHtml.includes('T328 placeholder') && someHtml.includes('T328 empty'));
+
+  assert.ok(noDiffHtml.includes('候補は見つかりませんでした') && !noDiffHtml.includes('摩擦'));
+
+  // 6. 登録のボタン：成分の分からない製品には出さない
+  assert.match(knownAnalysis, /「肌荒れしたコスメ」に登録/);
+  assert.match(knownSuggestion, /肌荒れした（/);
+  assert.strictEqual(unknownCards.length, 4);
+  for (const html of unknownCards) {
+    assert.ok(html.includes('T328 '), 'The card itself is still shown');
+    assert.doesNotMatch(html, /に登録|肌荒れした（|使えている（/);
+  }
+  assert.ok(read('src/components/search/LiveSearchCandidateTray.tsx').includes('{hasKnownIngredients(product) && ('));
+
+  // 7. 前の吹き出しのボタンなどから呼ばれても、リストに入れない（返答も「追加しました」と言わない）
+  const lists = read('src/components/chat/useRoutineLists.ts');
+  assert.strictEqual((lists.match(/if \(!hasKnownIngredients\(product\)\) \{\s*showToast\(NO_INGREDIENTS_TOAST, 'error'\);\s*return 'no_ingredients';/g) ?? []).length, 2);
+  const { dispatchQuickReply } = await import('../src/components/chat/quick-reply-dispatch');
+  const noop = () => {};
+  const replies: string[] = [];
+  const handlers = {
+    openScanner: noop, openLabelInput: noop, isBusy: () => false, showToast: noop, isUsed: () => false, markUsed: noop,
+    takeRetry: () => undefined, sendMessage: noop, addToBad: () => 'no_ingredients' as const, addToUsable: () => 'no_ingredients' as const,
+    priceLookup: noop, researchProduct: noop, clearBad: noop, runSample: noop, focusInput: noop,
+    appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
+  };
+  const bubble = { id: 't328', role: 'assistant' as const, content: '', timestamp: 0, singleAnalysis: analyzeProduct(placeholder) };
+  dispatchQuickReply('🚨 このアイテムで肌荒れした（原因をさがす）', bubble, handlers);
+  dispatchQuickReply('✅ 使えている（リストに追加）', bubble, handlers);
+  assert.deepStrictEqual(replies, []);
+
+  // 8. 画像の「気をつけたい成分」に、刺激の報告が少ない成分を入れない
+  assert.ok(read('src/components/chat/useRoutineTransfer.ts').includes("latest?.culprits.filter((c) => c.riskLevel !== 'safe').map((c) => c.nameJa)"));
 });

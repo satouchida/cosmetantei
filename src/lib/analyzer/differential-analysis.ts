@@ -1,11 +1,12 @@
 import { ProductIdentity } from '../search/product-identity';
 import { shownLabels } from '../display-brand';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
+import { hasKnownIngredients, isPlaceholderIngredient } from '../listed-ingredients';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findPairFindings, PairContext } from './pair-rules';
 import { mostCommonCategory, mostCommonSubKind } from './product-category';
 import { mostCommonForm } from './product-form';
-import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
+import { findMatchingKnownIngredient, labelIngredients } from './ingredient-match';
 import { findSafeAlternatives } from './alternative-gate';
 import {
   CulpritIngredient,
@@ -26,21 +27,31 @@ interface CulpritCandidate {
 
 /**
  * 差分分析（あぶり出し）：
- * 「肌荒れしたコスメ群」に含まれ、「安全に使えるコスメ群」には含まれていない成分を抽出してランク付けする
+ * 「肌荒れしたコスメ群」に含まれ、「安全に使えるコスメ群」には含まれていない成分を抽出してランク付けする。
+ * 成分が分からない製品は比べられないので外し、notComparedProducts に入れる（「差異なし」「比較した」と誤って伝えない）
  */
 export function performDifferentialAnalysis(
-  badProducts: Product[],
-  safeProducts: Product[],
-  /** 代わりの商品に出さない、ほかに登録した製品。肌荒れした・使えるコスメ（badProducts・safeProducts）は必ず除く */
+  registeredBad: Product[],
+  registeredSafe: Product[],
+  /** 代わりの商品に出さない、ほかに登録した製品。肌荒れした・使えるコスメ（registeredBad・registeredSafe）は必ず除く */
   otherRegistered: readonly ProductIdentity[] = []
 ): DifferentialAnalysisResult {
+  const badProducts = registeredBad.filter(hasKnownIngredients);
+  const safeProducts = registeredSafe.filter(hasKnownIngredients);
+  const notComparedProducts = [...registeredBad, ...registeredSafe].filter((p) => !hasKnownIngredients(p));
+  const skipped = notComparedProducts.length > 0 && { notComparedProducts };
+
   if (badProducts.length === 0) {
     return {
       badProducts: [],
       safeProducts: [],
+      ...skipped,
       culprits: [],
       sharedIngredients: [],
-      summaryJa: '比較する「肌荒れしたコスメ」が指定されていません。',
+      summaryJa:
+        registeredBad.length === 0
+          ? '比較する「肌荒れしたコスメ」が指定されていません。'
+          : '登録されている「肌荒れしたコスメ」の成分が分からないため、比較できませんでした。パッケージの成分表示を入力して登録し直すと、原因になりうる成分の候補を絞り込めます。',
       adviceJa: [],
       safeAlternatives: [],
     };
@@ -51,7 +62,10 @@ export function performDifferentialAnalysis(
   // 容疑成分（Culprits）をリスク度と出現回数でランキング
   const culprits = culpritsOf(candidateMap, safeProducts);
   sortByRisk(culprits);
-  const { summaryJa, adviceJa } = summaryAndAdvice(culprits, safeProducts);
+  const { summaryJa, adviceJa } = summaryAndAdvice(culprits, safeProducts, {
+    hasRegisteredSafe: registeredSafe.length > 0,
+    skippedBad: badProducts.length < registeredBad.length,
+  });
 
   // 肌荒れした製品を一緒に使っていた場合の組み合わせの注意
   const pairFindings = pairFindingsFor(badProducts, 'trouble');
@@ -60,7 +74,7 @@ export function performDifferentialAnalysis(
   // （種類が分からなければ出さない）。登録した製品（肌荒れした・使えるコスメ）は勧めない
   const category = mostCommonCategory(badProducts);
   const safeAlternatives = category
-    ? findSafeAlternatives(culprits, [...badProducts, ...safeProducts, ...otherRegistered], 3, {
+    ? findSafeAlternatives(culprits, [...registeredBad, ...registeredSafe, ...otherRegistered], 3, {
         category,
         subKind: mostCommonSubKind(badProducts, category),
         profile: { form: mostCommonForm(badProducts, category) },
@@ -70,6 +84,7 @@ export function performDifferentialAnalysis(
   return {
     badProducts,
     safeProducts,
+    ...skipped,
     culprits: culprits.slice(0, 10),
     ...(pairFindings.length > 0 && { pairFindings }),
     sharedIngredients: Array.from(safeNormalizedNames),
@@ -79,13 +94,20 @@ export function performDifferentialAnalysis(
   };
 }
 
+/** 比べる成分名（成分リストの代わりに入っている文は除く） */
+function comparedNames(product: Product): string[] {
+  return labelIngredients(product)
+    .map(({ raw }) => raw)
+    .filter((raw) => !isPlaceholderIngredient(raw));
+}
+
 /** 安全なコスメに含まれる全成分ID・正規化名のセット */
 function safeIngredientSets(safeProducts: Product[]): { safeIngredientIds: Set<string>; safeNormalizedNames: Set<string> } {
   const safeIngredientIds = new Set<string>();
   const safeNormalizedNames = new Set<string>();
 
   safeProducts.forEach((p) => {
-    labelIngredients(p).forEach(({ raw: ing }) => {
+    comparedNames(p).forEach((ing) => {
       const norm = normalizeIngredientName(ing);
       safeNormalizedNames.add(norm);
       const matched = findMatchingKnownIngredient(ing);
@@ -106,7 +128,7 @@ function candidatesAbsentFromSafe(
   const candidateMap = new Map<string, CulpritCandidate>();
 
   badProducts.forEach((p) => {
-    labelIngredients(p).forEach(({ raw: ing }) => {
+    comparedNames(p).forEach((ing) => {
       const norm = normalizeIngredientName(ing);
       const matched = findMatchingKnownIngredient(ing);
       const key = matched ? matched.id : norm;
@@ -151,7 +173,10 @@ function culpritsOf(candidateMap: Map<string, CulpritCandidate>, safeProducts: P
         ? matched.reasonJa
         : safeProducts.length > 0
           ? '使えているアイテムには入っていない成分です。個人のアレルギー・相性の可能性があります。'
-          : '刺激性のデータがない成分です。問題なく使えるコスメと比較すると、候補かどうかを絞り込めます。',
+          : resolved.riskLevel !== 'unknown'
+            ? // ルールで評価できた成分（水など）に「データがない」と書かない（バッジの段階と食い違う）
+              resolved.reasonJa
+            : '刺激性のデータがない成分です。問題なく使えるコスメと比較すると、候補かどうかを絞り込めます。',
       foundInProducts: c.foundInProducts,
       absenceConfirmedInSafeCount: safeProducts.length,
     };
@@ -177,8 +202,15 @@ function sortByRisk(culprits: CulpritIngredient[]): void {
   });
 }
 
-/** サマリーとアドバイス生成 */
-function summaryAndAdvice(culprits: CulpritIngredient[], safeProducts: Product[]): { summaryJa: string; adviceJa: string[] } {
+/**
+ * サマリーとアドバイス生成。safeProducts は比べた（成分が分かる）使えるコスメ。
+ * hasRegisteredSafe：成分が分からないものも含めて使えるコスメの登録があるか。skippedBad：比べなかった肌荒れしたコスメがあるか
+ */
+function summaryAndAdvice(
+  culprits: CulpritIngredient[],
+  safeProducts: Product[],
+  { hasRegisteredSafe, skippedBad }: { hasRegisteredSafe: boolean; skippedBad: boolean }
+): { summaryJa: string; adviceJa: string[] } {
   let summaryJa = '';
   const adviceJa: string[] = [];
 
@@ -188,7 +220,7 @@ function summaryAndAdvice(culprits: CulpritIngredient[], safeProducts: Product[]
     summaryJa =
       safeProducts.length > 0
         ? `使えているアイテムと比較した結果、肌トラブルの要因になった可能性のある成分として「${topCulprits.join('、')}」など ${culprits.length} 個の成分が候補に挙がりました。`
-        : `使えるコスメが未登録のため、比較による絞り込みはしていません。肌荒れしたコスメの成分のうち「${topCulprits.join('、')}」など ${culprits.length} 個を候補として挙げています。使えるコスメを追加すると、候補を絞り込めます。`;
+        : `${hasRegisteredSafe ? '登録されている使えるコスメの成分が分からない' : '使えるコスメが未登録の'}ため、比較による絞り込みはしていません。肌荒れしたコスメの成分のうち「${topCulprits.join('、')}」など ${culprits.length} 個を候補として挙げています。${hasRegisteredSafe ? '成分の分かる' : ''}使えるコスメを追加すると、候補を絞り込めます。`;
 
     const highRisks = culprits.filter(
       (c) => c.riskLevel === 'high_irritant' || c.riskLevel === 'moderate_irritant'
@@ -206,6 +238,11 @@ function summaryAndAdvice(culprits: CulpritIngredient[], safeProducts: Product[]
       // 肌の手当ての仕方は書かない（医師法第17条。利用規約の第3条と同じ言い方）
       '赤みやヒリつきなどがあるときは使用を中止し、皮膚科専門医にご相談ください。'
     );
+  } else if (skippedBad) {
+    // 比べていない肌荒れしたコスメがあるときは「差異なし」「摩擦など」と結論づけない
+    summaryJa =
+      '成分の分かる肌荒れしたコスメと使えるコスメの間では、顕著な成分の差異が見つかりませんでした。成分が分からない肌荒れしたコスメは比べていないため、原因になりうる成分が残っている可能性があります。';
+    adviceJa.push('成分が分からないコスメの成分表示を入力して登録し直すと、もう一度比べられます。');
   } else {
     summaryJa = '肌荒れした製品と使えている製品の間で顕著な成分の差異が見つかりませんでした。';
     adviceJa.push('成分そのものではなく、使用量・摩擦・肌のバリア状態の低下・または併用による刺激の可能性があります。');
@@ -217,7 +254,7 @@ function summaryAndAdvice(culprits: CulpritIngredient[], safeProducts: Product[]
 function pairFindingsFor(products: Product[], context: PairContext): PairFinding[] {
   return findPairFindings(
     products,
-    (p) => labelIngredients(p).map(({ raw }) => raw).filter((raw) => !isPlaceholderIngredient(raw)),
+    comparedNames,
     (raw) => findMatchingKnownIngredient(raw) ?? getOrGenerateIngredientExplanation(raw),
     context
   );

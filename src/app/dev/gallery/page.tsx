@@ -10,6 +10,7 @@ import {
   longJapanese,
   longLatinName,
   melano,
+  gentleLotion,
   noIngredientsLotion,
   retinolSerum,
   routineProducts,
@@ -44,6 +45,7 @@ export default async function GalleryPage({
     analysisAI: analyzeProduct(aiRatedLotion, aiRatings),
     differential: performDifferentialAnalysis(routineProducts.bad, routineProducts.safe),
     differentialBadOnly: performDifferentialAnalysis([melano], []),
+    differentialNotCompared: performDifferentialAnalysis([gentleLotion, noIngredientsLotion], []),
     differentialSample: performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE]),
     currentUse: checkCurrentUse([retinolSerum, salicylicToner]),
   };
