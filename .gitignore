@@ -79,3 +79,5 @@ AGENTS.md
 /data/sudachi/
 # 読みの辞書から作るファイル（ビルドで作る）
 /public/readings/
+# Stitch CLI のワークスペースの設定（stitch config set workspace …）。公開リポジトリには入れない。CI は秘密情報の STITCH_WORKSPACE
+/.stitch.json
