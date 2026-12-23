@@ -34,10 +34,11 @@ function view(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
     if (VIEW_DROP.has(k) || v === undefined) continue;
-    // 成分の評価は ID と危険度だけ（説明の全文は sha256 で比べる）
+    // 成分の評価は ID と、当たった項目の危険度だけ（説明の全文は sha256 で比べる）。matchedKnown は危険度を持たないので、
+    // 成分の riskLevel から読む（表示指定成分で「軽度の注意」に引き上げた成分は、当たった項目では「刺激の報告が少ない」）
     if (k === 'matchedKnown' && v && typeof v === 'object') {
-      const m = v as { id?: string; riskLevel?: string };
-      out[k] = `${m.id}:${m.riskLevel}`;
+      const ing = value as { riskLevel?: string; raisedForLabel?: true };
+      out[k] = `${(v as { id?: string }).id}:${ing.raisedForLabel ? 'safe' : ing.riskLevel}`;
       continue;
     }
     out[k] = view(v);
