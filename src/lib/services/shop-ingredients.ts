@@ -381,7 +381,7 @@ async function searchShops(productQuery: string, { caption, yahooCaption = false
     rakutenItemSearch(keyword, { caption }),
     yahooItemSearch(keyword, { caption: yahooCaption }),
   ]);
-  return { brand: resolved.brand, words, rakuten: rakuten ?? [], yahoo: yahoo ?? [] };
+  return { brand: resolved.brand, words, rakuten: rakuten ?? [], yahoo: yahoo ?? [], yahooFailed: yahoo === null };
 }
 
 async function lookupInShops(productQuery: string): Promise<Product[]> {
@@ -434,6 +434,8 @@ export interface ShopMatches {
   rakuten: ShopItem[];
   /** Yahoo!：商品説明（description）つき */
   yahoo: ShopItem[];
+  /** Yahoo! を調べられなかった（通信・地域で断られた等）。yahoo が空でも「Yahoo! に無い」とは言えない */
+  yahooFailed?: boolean;
 }
 
 /**
@@ -443,12 +445,13 @@ export interface ShopMatches {
 export async function matchingShopItems(productQuery: string): Promise<ShopMatches | null> {
   const shops = await searchShops(productQuery, { caption: true, yahooCaption: true });
   if (!shops) return null;
-  const { brand, words, rakuten, yahoo } = shops;
+  const { brand, words, rakuten, yahoo, yahooFailed } = shops;
   return {
     brandName: brand.entry.name,
     words,
     rakuten: rakuten.filter((i) => itemMatches(i, brand, words)),
     yahoo: yahoo.filter((i) => itemMatches(i, brand, words)),
+    ...(yahooFailed && { yahooFailed }),
   };
 }
 

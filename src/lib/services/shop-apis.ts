@@ -125,6 +125,28 @@ function unexpectedBody(res: Response, text: string, values: string[] | null): s
   return JSON.stringify({ type, server, length: text.length, head });
 }
 
+/**
+ * Yahoo! JAPAN は EEA からの要求を断る（403、Cloudflare が返す「EEA - Yahoo! JAPAN」のページ）。Worker の外への要求は、
+ * Worker が動いたデータセンターから出る。予定の仕事（Cron Triggers）は Cloudflare のどこでも動くので、欧州で動くと断られる
+ * （Workers Logs 2026-12-22 18:00 UTC の自動の保存で 8 回）。断られたら、このアイソレート（1つのデータセンターの中）では
+ * しばらく Yahoo! を呼ばない（同じ理由で断られる呼び出しで、回数とログを使わない）。失敗（null）として返すのは同じ
+ */
+const REGION_BLOCK_MS = 10 * 60_000;
+const regionBlockedUntil = new Map<ShopApi, number>();
+
+function isRegionBlockPage(api: ShopApi, status: number, text: string): boolean {
+  return (
+    api === 'yahoo_api' &&
+    status === 403 &&
+    /^EEA\s*-\s*Yahoo!\s*JAPAN\b/i.test(readableText(text.slice(0, UNEXPECTED_BODY_SCAN_CHARS)).trim())
+  );
+}
+
+/** テスト用：覚えた「地域で断られた」を消す */
+export function resetShopRegionBlockForTests(): void {
+  regionBlockedUntil.clear();
+}
+
 async function getJson(
   url: string,
   headers: Record<string, string>,
@@ -132,6 +154,7 @@ async function getJson(
   api: ShopApi,
   retried = false
 ): Promise<unknown | null> {
+  if ((regionBlockedUntil.get(api) ?? 0) > Date.now()) return null;
   // 呼び出しの回数を全体で数える（1秒に1回までの規約。金額は 0）。上限なら呼ばない
   if (!(await reserveSpend(api, 0))) {
     console.warn(`${label} skipped: rate limit reached`);
@@ -150,6 +173,17 @@ async function getJson(
       if (res.status === 404) return {};
       // お店が返す理由も出す（楽天 error_description、Yahoo! Error.Message。例：keyword parameter is not valid）。検索語は出さない
       const text = await res.text().catch(() => '');
+      if (isRegionBlockPage(api, res.status, text)) {
+        // 同時に送っていた呼び出しが後から断られても、警告は1回だけ
+        const alreadyBlocked = (regionBlockedUntil.get(api) ?? 0) > Date.now();
+        regionBlockedUntil.set(api, Date.now() + REGION_BLOCK_MS);
+        if (alreadyBlocked) return null;
+        console.warn(
+          `${label} refused: Yahoo! JAPAN does not serve the EEA, and this Worker ran in a Cloudflare data center there ` +
+            `(scheduled runs can land anywhere). Yahoo! is not called from this isolate for ${REGION_BLOCK_MS / 60_000} minutes`
+        );
+        return null;
+      }
       let parsed: unknown = null;
       try {
         parsed = JSON.parse(text);
