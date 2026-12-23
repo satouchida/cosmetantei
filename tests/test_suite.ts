@@ -21082,3 +21082,18 @@ test('330. Ingredients rated safe (water, glycerin) are not called cause candida
   assert.ok(alternativeRequestFromRoutine(routine(mixed)));
   assert.strictEqual(alternativeRequest('化粧水で代わりを探して', routine(gentle))?.category, 'toner');
 });
+
+test('335. The privacy policy names the cookie Cloudflare sets on page open (cf_clearance), and says it comes before consent', async () => {
+  const { readFileSync } = await import('node:fs');
+  const privacy = readFileSync('src/app/privacy/page.tsx', 'utf8');
+  const article = (n: number) => privacy.split(`<h2>第${n}条`)[1].split('<h2>')[0];
+  // 取得する情報（第2条）・外部への送信（第7条3.）・Cookie の取扱い（第8条）のどれにも、名前と有効期間を書く
+  for (const n of [2, 7, 8]) {
+    assert.ok(article(n).includes('<code>cf_clearance</code>'), `Article ${n} names the cookie`);
+    assert.ok(article(n).includes('最長1年'), `Article ${n} gives its lifetime`);
+  }
+  assert.ok(article(5).includes('JavaScript Detections'));
+  assert.ok(article(8).includes('同意をいただく前でも、ページを開いた時点で発行します'));
+  const { LEGAL_REVISED, LEGAL_VERSION } = await import('../src/lib/site');
+  assert.ok(LEGAL_REVISED >= '2026-12-23' && LEGAL_REVISED >= LEGAL_VERSION);
+});
