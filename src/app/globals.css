@@ -87,6 +87,12 @@
     outline-offset: 2px;
   }
 
+  /* キーボードでフォーカスしたスクロール領域（親の overflow-hidden で切れないよう内側に描く） */
+  :where([tabindex='0']):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+
   /*
     モーダルの後ろの画面をスクロールさせない（html・body の overflow は変えない。スクロール位置が飛ぶため）。
     ダイアログ自身は overflow-y-auto でスクロール容器。::backdrop は overflow: hidden で容器にしないと効かない。
