@@ -1,4 +1,5 @@
 import { createBrowserStore } from './browser-store';
+import { hasConsented } from '../consent';
 
 /**
  * 「リストを画像で保存しませんか？」のおすすめ（docs/plans/two-lists.md の Step 4b）。
@@ -10,6 +11,7 @@ export const EXPORT_REMINDER_STORAGE_KEY = 'cosmetantei:export-reminder:v1';
 
 const store = createBrowserStore<boolean>({
   key: EXPORT_REMINDER_STORAGE_KEY,
+  canPersist: hasConsented,
   parse: (raw) => raw === 'off',
   serialize: (off) => (off ? 'off' : ''),
 });

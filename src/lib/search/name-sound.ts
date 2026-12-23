@@ -79,3 +79,12 @@ export function soundKey(text: string): string | null {
   const skeleton = soundSkeleton(text);
   return skeleton === null ? null : foldSound(skeleton.replace(/r/g, ''));
 }
+
+/**
+ * 英字のブランド名と、その後に書いたカタカナの読みか（「THE FUTURE」と「ザフューチャー」、「TIRTIR」と「ティルティル」）。
+ * 語全体の子音が同じ（清濁・s と t は区別しない。r は英語では読まないことが多く、カタカナではルになるので比べない）
+ */
+export function readsAlike(latin: string, kana: string): boolean {
+  const latinSound = soundKey(latin);
+  return !!latinSound && latinSound === soundKey(kana);
+}

@@ -11,6 +11,7 @@ import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients 
 import { alternativeAvoidItems, findSafeAlternatives } from './alternative-gate';
 import { withoutSafetyRating } from '../wording';
 import { AnalyzedIngredient, IngredientCategory, KnownIngredient, Product, ProductAnalysisResult } from '../types';
+import { toMatchedIngredientSummary } from './matched-ingredient-summary';
 
 /** 旧来の AI 推定（マーケットプレイス情報からの補完）で成分を得た製品の注意書き */
 export const MARKETPLACE_DISCLAIMER_JA =
@@ -122,7 +123,7 @@ function rateIngredients(product: Product, aiEvaluations?: Map<string, KnownIngr
     analyzedIngredients.push({
       rawName: raw,
       normalizedJa: matched.nameJa,
-      matchedKnown: matched,
+      matchedKnown: toMatchedIngredientSummary(matched),
       riskLevel,
       isSuspect,
       category: matched.category,

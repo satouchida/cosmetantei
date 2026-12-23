@@ -19,7 +19,7 @@ import { buildBrandIndex, findBrand } from '@/lib/services/brand-suggest';
 import { currentSpendLimit } from '@/lib/server/usage';
 import { spendLimitMessage } from '@/lib/spend-limit';
 import { isSellerTextProduct, isShopListingProduct, isUserLabelProduct } from '@/lib/product-source';
-import { listingCardLabels } from '@/lib/display-brand';
+import { listingCardLabels, shownProductLabel } from '@/lib/display-brand';
 import { toPriceSearchQuery } from '@/lib/services/price-service';
 import { ChatContext, IntentContext, priceReply, RESEARCH_BUCKETS } from './shared';
 
@@ -304,6 +304,14 @@ export async function differentialReply({ action, gate, routine }: IntentContext
   }
 
   const diffResult = performDifferentialAnalysis(routine.badProducts, routine.safeProducts || [], routine.currentlyUsing ?? []);
+  // どの肌荒れしたコスメも成分が分からなければ、結果のカードは出さずに理由と次にすることを伝える
+  if (diffResult.badProducts.length === 0) {
+    const names = routine.badProducts.map((p) => `・${shownProductLabel(p)}`).join('\n');
+    return NextResponse.json({
+      reply: `${diffResult.summaryJa}\n\n成分が分からないコスメ：\n${names}`,
+      quickReplies: ['📝 成分表示を入力する', '📸 バーコードをスキャンする'],
+    });
+  }
   // 候補成分が刺激になりやすい理由だけを Gemini に説明させる（商品名・ユーザーの文章は渡さない）
   return NextResponse.json({
     reply: await explainCulprits(diffResult),
