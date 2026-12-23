@@ -93,7 +93,7 @@ These are public settings, committed to the repo. For local runs, `.dev.vars` ca
 | `AI_GATEWAY_ID` | AI Gateway name (`cosmetantei-prod`; local runs use `cosmetantei-dev`) |
 | `CHAT_GATE_MODE` | Clef chat gate: `enforce`, `shadow` or `off` |
 | `SEARCH_FILTER_MODE` | Clef search-result filter: `off`, `shadow` or `enforce` (default `off`) |
-| `TRUSTED_SITES_MODE` | Share web results only from trusted sites (`src/lib/data/trusted-sites.ts`): `off`, `shadow` (log hosts only) or `enforce` (default `off`; production `shadow`) |
+| `TRUSTED_SITES_MODE` | Share web results only from trusted sites (`src/lib/data/site-groups.ts`, checked in `site-registry.json`; see [Trusted sites registry](#trusted-sites-registry)): `enforce` (default and production: untrusted pages stay with the requester and are read in their own batch), `shadow` (log hosts only) or `off`. Unset, empty or unknown values mean `enforce`; set `shadow` or `off` only for local checks or an emergency rollback |
 | `SPEND_BUDGET_USD` | Global budget in USD as `day/month` (UTC), for Gemini, Workers AI and web search together |
 | `SPEND_PER_CLIENT_USD` | Daily budget per IP (IPv6 per /48) and per session |
 | `SPEND_PER_NEW_SESSION_USD`, `SPEND_NEW_SESSION_MINUTES` | Smaller daily budget for a Turnstile session until it is this many minutes old |
@@ -242,6 +242,53 @@ itself against a page with planted defects; run it after changing the detection 
   container query, so the parent element needs `@container`.
 
 The plan and history are in [docs/plans/responsive-design.md](docs/plans/responsive-design.md).
+
+### Trusted sites registry
+
+Only brands' official sites and vetted retailers feed the shared caches and the alternatives.
+The plan is [docs/plans/site-trust-from-scratch.md](docs/plans/site-trust-from-scratch.md).
+
+- **The lists** are in `src/lib/data/site-groups.ts`:
+  - `SITE_GROUPS` holds each company group's official domains and brands. An official page is
+    trusted only for its own group's listed brands.
+  - `SITE_RETAILERS` holds shops whose product pages show 全成分. Only `vetted: true` shops are
+    trusted.
+  - Marketplaces and C2C flea markets and auctions (メルカリ, ラクマ, PayPayフリマ,
+    Yahoo!オークション, ジモティー) are in `NEVER_TRUSTED_DOMAINS`. Their pages are never read.
+- **Monthly check** (run it also after adding a domain). It reads JPRS WHOIS, gBizINFO and
+  each site's top page, and calls no AI or search API:
+
+  ```bash
+  GBIZINFO_API_TOKEN="$(op read 'op://VAULT/ITEM/FIELD')" npx tsx --conditions=react-server scripts/build-site-registry.mts
+  ```
+
+  - It writes `src/lib/data/site-registry.json`. Review it with `git diff` before committing.
+  - A domain marked `failed` is not trusted until someone re-checks it and fixes the entry.
+    A domain fails when its WHOIS organization or 法人番号 changes, when it has no
+    registration, or when it redirects to an unlisted domain.
+  - Pass the token only on the command line as shown. Never put it in a `.env` file, because
+    the Cloudflare build embeds `.env` files into the Worker. `--dry-run` prints the results
+    without writing.
+  - The `op://` reference above is a placeholder. Use the token item's own reference: in
+    1Password, open the item, then choose Copy Secret Reference on the key field.
+  - gBizINFO's API terms (API・データダウンロード利用規約) limit use to the purpose declared in the
+    API application. They also forbid heavy or rapid access and the use of more than one token.
+    The script pauses 1.5 s between requests and makes up to two per `.jp` domain: a name search,
+    then a read by 法人番号, because search results carry no website or closure date.
+  - Credit gBizINFO wherever its data is shown, in the format its 利用規約 asks for:
+    出典：「Gビズインフォ」（経済産業省）（https://info.gbiz.go.jp/）. The registry stores only 法人番号,
+    which are public numbers.
+- **Retailer agreement:** the Worker logs one `[source-agreement]` line each time a shop's
+  ingredient list is compared with a trusted copy. The line has only the host, whether the lists
+  agreed, and what they were compared with. Run
+  `npx tsx --conditions=react-server scripts/retailer-agreement.mts <workers-logs export>…` to
+  get each shop's agreement rate.
+  - A shop that meets the bar (50 comparisons, 95%) can be added to `SITE_RETAILERS`.
+  - The counts are comparisons, not distinct products: the log holds no product, so the same
+    product searched twice counts twice. Open a few of the shop's product pages before vetting it.
+  - A domain the registry marks `failed` stays failed on later runs until someone fixes its entry.
+    If WHOIS gives no readable answer, the run keeps the previous entry.
+  - The owner decides whether it becomes `vetted: true`.
 
 ### Version pins
 

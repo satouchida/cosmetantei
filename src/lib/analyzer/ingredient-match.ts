@@ -1,7 +1,9 @@
+import 'server-only';
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { isSyntheticOrganicCiNumber, tarDyeOf, tarDyeOfCi } from '../data/tar-dyes';
 import { BoundedCache } from '../utils/bounded-cache';
 import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
+import { isPlaceholderIngredient } from '../listed-ingredients';
 import { ordinaryIngredients, quasiDrugActives } from '../quasi-drug';
 import { KnownIngredient, Product } from '../types';
 
@@ -142,7 +144,7 @@ function containsKnownName(item: KnownIngredient, aliases: string[], norm: strin
  */
 const matchCache = new BoundedCache<KnownIngredient | null>(5000);
 /** これより長い名前は覚えない（お店の説明文などから来る長い文字列でメモリを使わない。長い名前はまず繰り返されない） */
-const MATCH_CACHE_MAX_NAME_LENGTH = 200;
+export const MATCH_CACHE_MAX_NAME_LENGTH = 200;
 
 /**
  * 既知の刺激成分辞書と照合する
@@ -246,12 +248,7 @@ function differsByOneInside(longer: string, shorter: string): boolean {
   return i >= NEAR_NAME_EDGE && i < longer.length - NEAR_NAME_EDGE && longer.slice(i + 1) === shorter.slice(i);
 }
 
-/**
- * 成分リストの代わりに入っているプレースホルダー文言（「成分情報は〜より補完」等）か
- */
-export function isPlaceholderIngredient(raw: string): boolean {
-  return /成分情報は|取得できませんでした/.test(raw);
-}
+export { isPlaceholderIngredient };
 
 /** これより少ない成分の一覧は、どれも成分DBで分かる成分か水のときだけ全成分とみなす */
 const MIN_CREDIBLE_ITEMS = 3;
