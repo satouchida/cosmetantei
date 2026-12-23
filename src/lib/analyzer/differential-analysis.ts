@@ -1,6 +1,7 @@
 import { ProductIdentity } from '../search/product-identity';
 import { shownLabels } from '../display-brand';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
+import { splitCulprits } from '../culprit-groups';
 import { hasKnownIngredients, isPlaceholderIngredient } from '../listed-ingredients';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findPairFindings, PairContext } from './pair-rules';
@@ -71,9 +72,10 @@ export function performDifferentialAnalysis(
   const pairFindings = pairFindingsFor(badProducts, 'trouble');
 
   // あぶり出された疑わしい成分を含まない代替コスメを、肌荒れした製品に多い種類（と、その中の下位の種類）から探す
-  // （種類が分からなければ出さない）。登録した製品（肌荒れした・使えるコスメ）は勧めない
+  // （種類が分からなければ出さない）。登録した製品（肌荒れした・使えるコスメ）は勧めない。
+  // 刺激の報告が少ない成分しか残らなければ、避ける成分が無いので「原因候補を含まない商品」として勧めない
   const category = mostCommonCategory(badProducts);
-  const safeAlternatives = category
+  const safeAlternatives = category && splitCulprits(culprits).candidates.length > 0
     ? findSafeAlternatives(culprits, [...registeredBad, ...registeredSafe, ...otherRegistered], 3, {
         category,
         subKind: mostCommonSubKind(badProducts, category),
@@ -202,6 +204,8 @@ function sortByRisk(culprits: CulpritIngredient[]): void {
   });
 }
 
+const RE_ENTER_ADVICE = '成分が分からないコスメの成分表示を入力して登録し直すと、もう一度比べられます。';
+
 /**
  * サマリーとアドバイス生成。safeProducts は比べた（成分が分かる）使えるコスメ。
  * hasRegisteredSafe：成分が分からないものも含めて使えるコスメの登録があるか。skippedBad：比べなかった肌荒れしたコスメがあるか
@@ -214,15 +218,22 @@ function summaryAndAdvice(
   let summaryJa = '';
   const adviceJa: string[] = [];
 
-  if (culprits.length > 0) {
-    const topCulprits = culprits.slice(0, 3).map((c) => c.nameJa);
-    // 安全なコスメが無いと比較による絞り込みはできないため、そのことを明示する
+  const { candidates, gentle } = splitCulprits(culprits);
+  // 安全なコスメが無いと比較による絞り込みはできないため、そのことを明示する
+  const notNarrowed = `${hasRegisteredSafe ? '登録されている使えるコスメの成分が分からない' : '使えるコスメが未登録の'}ため、比較による絞り込みはしていません。`;
+  // 肌の手当ての仕方は書かない（医師法第17条。利用規約の第3条と同じ言い方）
+  const medicalNotice = '赤みやヒリつきなどがあるときは使用を中止し、皮膚科専門医にご相談ください。';
+
+  if (candidates.length > 0) {
+    const top = candidates.slice(0, 3).map((c) => c.nameJa);
+    // 全部の名前を挙げたときは「など」を付けない（「「エタノール」など 1 個」としない）
+    const named = `「${top.join('、')}」${candidates.length > top.length ? 'など' : 'の'} ${candidates.length} 個`;
     summaryJa =
       safeProducts.length > 0
-        ? `使えているアイテムと比較した結果、肌トラブルの要因になった可能性のある成分として「${topCulprits.join('、')}」など ${culprits.length} 個の成分が候補に挙がりました。`
-        : `${hasRegisteredSafe ? '登録されている使えるコスメの成分が分からない' : '使えるコスメが未登録の'}ため、比較による絞り込みはしていません。肌荒れしたコスメの成分のうち「${topCulprits.join('、')}」など ${culprits.length} 個を候補として挙げています。${hasRegisteredSafe ? '成分の分かる' : ''}使えるコスメを追加すると、候補を絞り込めます。`;
+        ? `使えているアイテムと比較した結果、肌トラブルの要因になった可能性のある成分として${named}${candidates.length > top.length ? 'の成分' : ''}が候補に挙がりました。`
+        : `${notNarrowed}肌荒れしたコスメの成分のうち${named}を候補として挙げています。${hasRegisteredSafe ? '成分の分かる' : ''}使えるコスメを追加すると、候補を絞り込めます。`;
 
-    const highRisks = culprits.filter(
+    const highRisks = candidates.filter(
       (c) => c.riskLevel === 'high_irritant' || c.riskLevel === 'moderate_irritant'
     );
     if (highRisks.length > 0) {
@@ -234,15 +245,25 @@ function summaryAndAdvice(
     adviceJa.push(
       '今後のコスメ選びでは、これらの成分を含まない製品（無香料・アルコールフリーなど）を候補にして、初めて使うときは腕の内側などの目立たない部分で試してください。'
     );
+    adviceJa.push(medicalNotice);
+  } else if (gentle.length > 0) {
+    // 残ったのが刺激の報告が少ない成分だけ：原因候補とは呼ばない。まれに合わないことはあるので「原因ではない」とも書かない
+    summaryJa =
+      (safeProducts.length > 0
+        ? '使えているアイテムと比較した結果、刺激になりやすい成分の候補は見つかりませんでした。肌荒れしたコスメだけに入っている成分は、どれも刺激の報告が少ないものです。'
+        : `${notNarrowed}肌荒れしたコスメの成分は、どれも刺激の報告が少ないものでした。`) +
+      (skippedBad ? '成分が分からない肌荒れしたコスメは比べていないため、原因になりうる成分が残っている可能性があります。' : '');
     adviceJa.push(
-      // 肌の手当ての仕方は書かない（医師法第17条。利用規約の第3条と同じ言い方）
-      '赤みやヒリつきなどがあるときは使用を中止し、皮膚科専門医にご相談ください。'
+      skippedBad
+        ? RE_ENTER_ADVICE
+        : '刺激の報告が少ない成分でも、体質によってはまれに合わないことがあります。使用量・摩擦・肌のバリア状態の低下・併用による刺激の可能性もあります。'
     );
+    adviceJa.push(medicalNotice);
   } else if (skippedBad) {
     // 比べていない肌荒れしたコスメがあるときは「差異なし」「摩擦など」と結論づけない
     summaryJa =
       '成分の分かる肌荒れしたコスメと使えるコスメの間では、顕著な成分の差異が見つかりませんでした。成分が分からない肌荒れしたコスメは比べていないため、原因になりうる成分が残っている可能性があります。';
-    adviceJa.push('成分が分からないコスメの成分表示を入力して登録し直すと、もう一度比べられます。');
+    adviceJa.push(RE_ENTER_ADVICE);
   } else {
     summaryJa = '肌荒れした製品と使えている製品の間で顕著な成分の差異が見つかりませんでした。';
     adviceJa.push('成分そのものではなく、使用量・摩擦・肌のバリア状態の低下・または併用による刺激の可能性があります。');

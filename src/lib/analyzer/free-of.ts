@@ -2,7 +2,16 @@ import { Product } from '../types';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
 
-type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree'>;
+export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree'>;
+
+/**
+ * 印の付け方の版。どの名前を香料・揮発性アルコールとみなすか（下の MAY_BE_FRAGRANCE_OR_ALCOHOL、成分DBの「香料」と
+ * drying_alcohol の項目、成分の照合の仕方、「他 n成分」の扱い）を変えたら上げる。保存した製品の一覧（KV）の項目は、書くときに
+ * 付けた印とこの版を持ち、版が同じ項目は読み込むときに付け直さない（src/lib/data/cosmetics-db.ts。テスト 315 が、
+ * 成分DBの項目を変えたのに版を上げていないと知らせる）。label-parser.ts の LABEL_FORMAT と同じ考え方
+ * 1: 2026-12-19 一覧に印の版を持たせ始めた
+ */
+export const FREE_OF_FORMAT = 1;
 
 /** 全成分が分からない製品には印を付けない（成分の無い製品・AI の推定に「無香料」と出さない） */
 const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined };

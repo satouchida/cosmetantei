@@ -75,9 +75,15 @@ AGENTS.md
 /.triage-state/
 /security-audit/
 
-# SudachiDict の元の辞書（docs/plans/same-phrase-any-script.md。リポジトリに入れない）
+# SudachiDict の元の辞書（pnpm fetch:sudachi が取ってくる。リポジトリに入れない）
 /data/sudachi/
-# 読みの辞書から作るファイル（ビルドで作る）
-/public/readings/
+# 読みの辞書から作るファイル（pnpm build:readings が作る）。辞書のライセンスの文だけはリポジトリに入れる
+# （規約 第11条第5項のリンク。pnpm dev・pnpm build でも出す）
+/public/readings/*
+!/public/readings/v1/
+/public/readings/v1/*
+!/public/readings/v1/SudachiDict-LEGAL.txt
+!/public/readings/v1/SudachiDict-LICENSE-2.0.txt
+
 # Stitch CLI のワークスペースの設定（stitch config set workspace …）。公開リポジトリには入れない。CI は秘密情報の STITCH_WORKSPACE
 /.stitch.json

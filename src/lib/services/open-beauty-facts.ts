@@ -3,11 +3,13 @@ import { withCleanNames } from '../utils/saved-name';
 import { reserveSpend } from '../server/spend-cap';
 import { addProductToDynamicCache, rememberVerifiedProducts } from '../data/cosmetics-db';
 import { buildAmazonAffiliateUrl } from './amazon-affiliate';
-import { LABEL_FORMAT, labelProductFields, parseIngredientLabel } from '../analyzer/label-parser';
+import { LABEL_FORMAT } from '../analyzer/label-parser';
 import { withFreeOfFlags } from '../analyzer/free-of';
 import { isGreetingOrConsultation, isNonCosmeticSearchQuery } from './query-check';
 import { isActualCosmeticProduct } from './product-filter';
 import { contactEmail, SITE_URL } from '../site';
+import { MAX_BRAND_LENGTH, MAX_NAME_LENGTH } from './research-guards';
+import { firstObfPlainText, obfDescription, obfLabelFields, obfPlainText } from './obf-fields';
 
 /** Open Beauty Facts の名前での検索（バーコードでの取得は search-barcode-service.ts の fetchObfProduct） */
 
@@ -50,16 +52,15 @@ export async function searchOpenBeautyFacts(query: string, limit = 4): Promise<P
     const results: Product[] = [];
 
     for (const p of data.products) {
-      const name = p.product_name_ja || p.product_name || p.product_name_en;
-      if (!name) continue;
-
-      const brand = p.brands || p.brand;
-      if (!brand || brand.trim().length === 0) continue;
+      // 誰でも書き込める項目なので、リンク・書式・見えない文字を含む名前、長すぎる名前の製品は使わない（obf-fields.ts）
+      const name = firstObfPlainText([p.product_name_ja, p.product_name, p.product_name_en], MAX_NAME_LENGTH);
+      const brand = obfPlainText(p.brands || p.brand, MAX_BRAND_LENGTH);
+      if (!name || !brand) continue;
 
       const barcode = p.code || undefined;
 
-      const labelText = p.ingredients_text_ja || p.ingredients_text;
-      const label = labelProductFields(parseIngredientLabel(typeof labelText === 'string' ? labelText : ''));
+      // 使えない成分名が1つでもあれば「成分未確認」
+      const label = obfLabelFields(p.ingredients_text_ja || p.ingredients_text);
       const { ingredients } = label;
 
       const hasIngredients = ingredients.length > 0;
@@ -74,7 +75,7 @@ export async function searchOpenBeautyFacts(query: string, limit = 4): Promise<P
         ...(hasIngredients && label),
         labelFormat: LABEL_FORMAT,
         ingredients: hasIngredients ? ingredients : ['成分情報はオンラインマーケットプレイスより探索'],
-        descriptionJa: p.generic_name_ja || p.generic_name || `${brand}のコスメアイテム`,
+        descriptionJa: obfDescription(p.generic_name_ja || p.generic_name) ?? `${brand}のコスメアイテム`,
         amazonSearchUrl: buildAmazonAffiliateUrl(brand, name),
         isEstimatedFromMarketplaces: !hasIngredients,
         ingredientSource: hasIngredients ? 'open_beauty_facts' : undefined,

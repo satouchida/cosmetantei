@@ -1,0 +1,43 @@
+/**
+ * SNS の投稿から来たときのリンク（https://cosmetantei.app/?sample=1、?q=商品名）。
+ * - sample=1：通信しないサンプルの比較をすぐに出す（同意しなくても見られる）
+ * - q：入力欄に入れるだけで、送らない（送るのは利用者が押したとき。同意の確認・サーバーへの送信はそこから）
+ * トップページは前もって作った静的なページのまま（searchParams を読むと、開くたびにサーバーで描くことになる）にし、
+ * ブラウザで開いた後にアドレスから読む（ChatContainer）
+ */
+
+/** 入力欄に入れる語の上限（商品名・成分の話題が入る長さ。長いリンクの文をそのまま送らせない） */
+export const MAX_CAMPAIGN_QUERY_LENGTH = 100;
+
+/** 読んだらアドレスから消すパラメーター */
+export const CAMPAIGN_PARAMS = ['sample', 'q'] as const;
+
+export interface CampaignLink {
+  /** サンプルの比較を出す */
+  sample: boolean;
+  /** 入力欄に入れる語（無い・空・使えないときは null） */
+  query: string | null;
+}
+
+/** アドレスの ?… から読む。決まった値だけを使う（sample は "1" だけ。q は制御文字を除き、前後の空白を除いて上限まで） */
+export function readCampaignLink(search: string): CampaignLink {
+  const params = new URLSearchParams(search);
+  const raw = params.get('q');
+  const query = raw === null ? '' : [...raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()]
+    .slice(0, MAX_CAMPAIGN_QUERY_LENGTH)
+    .join('')
+    .trim();
+  return { sample: params.get('sample') === '1', query: query || null };
+}
+
+/**
+ * 読んだパラメーターを消したアドレス（パス・ほかのパラメーター・# の後ろは残す）。
+ * 消すものが無ければ null（アドレスを書き換えない。ほかのパラメーターの書き方を変えない）
+ */
+export function withoutCampaignParams({ pathname, search, hash }: { pathname: string; search: string; hash: string }): string | null {
+  const params = new URLSearchParams(search);
+  if (!CAMPAIGN_PARAMS.some((name) => params.has(name))) return null;
+  for (const name of CAMPAIGN_PARAMS) params.delete(name);
+  const rest = params.toString();
+  return `${pathname}${rest ? `?${rest}` : ''}${hash}`;
+}
