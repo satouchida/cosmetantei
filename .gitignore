@@ -84,3 +84,6 @@ AGENTS.md
 /public/readings/v1/*
 !/public/readings/v1/SudachiDict-LEGAL.txt
 !/public/readings/v1/SudachiDict-LICENSE-2.0.txt
+
+# Stitch CLI のワークスペースの設定（stitch config set workspace …）。公開リポジトリには入れない。CI は秘密情報の STITCH_WORKSPACE
+/.stitch.json
