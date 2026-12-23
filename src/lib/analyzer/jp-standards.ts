@@ -7,6 +7,8 @@ import {
   StandardTable,
 } from '../data/cosmetic-standards-jp';
 import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
+import { BoundedCache } from '../utils/bounded-cache';
+import { MATCH_CACHE_MAX_NAME_LENGTH } from './ingredient-match';
 
 /**
  * 化粧品基準（cosmetic-standards-jp.ts）と成分表示の照合。
@@ -50,7 +52,28 @@ const EXCEPT: Partial<Record<string, RegExp>> = {
   オキシ塩化ビスマス以外のビスマス化合物: /オキシ塩化ビスマス|ビスマスオキシクロリド|bismuthoxy(de)?chloride|bismuthoxidechloride/,
 };
 
-let entryNames: { entry: StandardEntry; names: Set<string> }[] | undefined;
+/** 化粧品基準の項目の名前（正規化した名前と簡略形）→ その名前を持つ最初の項目の位置（表の順） */
+let exactIndex: Map<string, number> | undefined;
+/** 名前の形（namePattern）で当たる項目（表の順） */
+let patternEntries: StandardEntry[] | undefined;
+/**
+ * 照合の結果（当たらなかったことも null で）を、正規化した名前と簡略形ごとに覚える。結果は名前と表だけで決まる。
+ * 代わりの商品の確認は、保存した全製品の全成分を照合する（Workers の CPU の上限に入るように）
+ */
+const standardCache = new BoundedCache<StandardEntry | null>(5000);
+
+function buildIndex(): Map<string, number> {
+  const index = new Map<string, number>();
+  COSMETIC_STANDARD.forEach((entry, i) => {
+    // 表示はどちらの書き方もある（「ピリチオン亜鉛」「ピリチオンZn」）ので、簡略形も照合する
+    for (const n of entry.names) {
+      const norm = normalizeIngredientName(n);
+      if (!norm) continue;
+      for (const key of [norm, abbreviateIngredientName(norm)]) if (!index.has(key)) index.set(key, i);
+    }
+  });
+  return index;
+}
 
 /**
  * 成分名に当たる化粧品基準の項目。norm は normalizeIngredientName した名前、
@@ -58,26 +81,32 @@ let entryNames: { entry: StandardEntry; names: Set<string> }[] | undefined;
  */
 export function findStandardEntry(norm: string, abbreviated: string = norm): StandardEntry | undefined {
   if (!norm) return undefined;
-  entryNames ??= COSMETIC_STANDARD.map((entry) => ({
-    entry,
-    // 表示はどちらの書き方もある（「ピリチオン亜鉛」「ピリチオンZn」）ので、簡略形も照合する
-    names: new Set(
-      entry.names.flatMap((n) => {
-        const norm = normalizeIngredientName(n);
-        return norm ? [norm, abbreviateIngredientName(norm)] : [];
-      })
-    ),
-  }));
-  for (const { entry, names } of entryNames) {
-    if (names.has(norm) || names.has(abbreviated)) return entry;
-  }
-  for (const { entry } of entryNames) {
-    if (!entry.namePattern || !entry.namePattern.test(norm)) continue;
+  if (norm.length > MATCH_CACHE_MAX_NAME_LENGTH) return matchStandardEntry(norm, abbreviated);
+  const key = `${norm}\n${abbreviated}`;
+  const cached = standardCache.get(key);
+  if (cached !== undefined) return cached ?? undefined;
+  const found = matchStandardEntry(norm, abbreviated);
+  standardCache.set(key, found ?? null);
+  return found;
+}
+
+function matchStandardEntry(norm: string, abbreviated: string): StandardEntry | undefined {
+  exactIndex ??= buildIndex();
+  patternEntries ??= COSMETIC_STANDARD.filter((entry) => entry.namePattern);
+  // 名前の一致は、名前か簡略形の当たる、表で最初の項目（名前の形より先に見る）
+  const byName = Math.min(exactIndex.get(norm) ?? Infinity, exactIndex.get(abbreviated) ?? Infinity);
+  if (byName !== Infinity) return COSMETIC_STANDARD[byName];
+  for (const entry of patternEntries) {
+    if (!entry.namePattern!.test(norm)) continue;
     if (EXCEPT[entry.nameJa]?.test(norm)) continue;
     return entry;
   }
   return undefined;
 }
+
+/** テスト用：照合の結果のキャッシュの件数と、空にする */
+export const standardCacheSizeForTests = () => standardCache.size;
+export const clearStandardCacheForTests = () => standardCache.clear();
 
 function limitJa(limit: StandardLimit): string {
   if (limit === 'any') return '上限なし';

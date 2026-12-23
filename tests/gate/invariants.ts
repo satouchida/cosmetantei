@@ -240,7 +240,8 @@ const fail = (errors: string[], input: unknown): string | null =>
 
 const PROPERTIES: Property[] = [
   {
-    // 原因候補は、肌荒れしたコスメにあって使えるコスメに無い成分だけ。足りない・余計な候補が無い。数は summary と同じ
+    // culprits は、肌荒れしたコスメにあって使えるコスメに無い成分だけ。足りない・余計なものが無い。summary が原因候補と呼ぶ名前と数は、
+    // そのうち刺激の報告が少ない成分（safe）を除いたもの。safe しか残らなければ、候補も「原因候補を含まない商品」も出さない
     id: 'differential.culprits_are_bad_minus_safe',
     run: (rng) => {
       const { bad, safe } = routineOf(rng);
@@ -266,7 +267,16 @@ const PROPERTIES: Property[] = [
       if (result.culprits.length !== Math.min(MAX_CULPRITS, expected.size)) {
         errors.push(`${result.culprits.length} culprits shown, expected min(${MAX_CULPRITS}, ${expected.size})`);
       }
-      if (expected.size > 0 && !result.summaryJa.includes(` ${expected.size} 個`)) errors.push(`summary does not state ${expected.size} candidates`);
+      const isGentle = (nameJa: string) => rating(nameJa).riskLevel === 'safe';
+      const candidates = [...expected.values()].filter((e) => !isGentle(e.raw)).length;
+      if (candidates > 0 && !result.summaryJa.includes(` ${candidates} 個`)) errors.push(`summary does not state ${candidates} candidates`);
+      if (candidates === 0 && / \d+ 個|候補に挙が|候補として挙げ/.test(result.summaryJa)) errors.push(`no candidates but summary: ${result.summaryJa}`);
+      if (candidates === 0 && result.safeAlternatives.length > 0) errors.push('no candidates but alternatives free of them');
+      const named = /「(.*?)」(?:など|の) \d+ 個/.exec(result.summaryJa)?.[1] ?? '';
+      for (const c of result.culprits) {
+        if ((c.riskLevel === 'safe') !== isGentle(c.nameJa)) errors.push(`culprit ${c.nameJa} is rated ${c.riskLevel}`);
+        if (c.riskLevel === 'safe' && named.split('、').includes(c.nameJa)) errors.push(`summary names ${c.nameJa}, rated safe, as a candidate`);
+      }
       return fail(errors, { bad, safe });
     },
   },
