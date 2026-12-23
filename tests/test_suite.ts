@@ -507,7 +507,7 @@ test('13. Dynamic ingredient explanation generation & caching on uncataloged raw
 
   for (const ing of analysis.ingredients) {
     assert.ok(ing.matchedKnown, `Ingredient ${ing.rawName} must have matchedKnown`);
-    assert.ok(ing.matchedKnown.reasonJa, `Ingredient ${ing.rawName} must have reasonJa`);
+    assert.ok(ing.reasonJa, `Ingredient ${ing.rawName} must have reasonJa`);
     assert.ok(ing.matchedKnown.sensitiveSkinAdviceJa, `Ingredient ${ing.rawName} must have sensitiveSkinAdviceJa`);
   }
 });
@@ -4873,7 +4873,8 @@ test('87. Unrated ingredients are evaluated by AI one per call, shared, capped a
   assert.strictEqual(level('テスト油エー').riskLevel, 'safe');
   assert.strictEqual(level('テスト油エー').aiEvaluated, true);
   assert.strictEqual(level('テスト油エー').matchedKnown?.evidenceJa, 'CIR の安全性評価による。');
-  assert.deepStrictEqual(level('テスト油エー').matchedKnown?.aliases, ['テスト油エー']);
+  assert.strictEqual(level('テスト油エー').matchedKnown?.id, 'ai_x');
+  assert.strictEqual(level('テスト油エー').normalizedJa, 'テスト油エー');
   assert.strictEqual(level('香料').riskLevel, 'high_irritant');
   assert.strictEqual(level('香料').aiEvaluated, undefined);
   assert.strictEqual(level('ココ硫酸Na').riskLevel, 'moderate_irritant');
@@ -19015,6 +19016,54 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
     resetConsentForTests();
     resetSessionCookieStateForTests();
   }
+});
+
+test('318. Analysis results carry a slim matchedKnown (id, nameEn, sensitiveSkinAdviceJa, evidenceJa): no sources, aliases, reviewedAt, category, riskLevel, nameJa or reasonJa per ingredient; the name and reason the detail panel shows come from normalizedJa and reasonJa, which keep the matched item\'s values; the AI explanation uses the same projection', async () => {
+  const { analyzeProduct } = await import('../src/lib/analyzer/ingredient-analyzer');
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { toMatchedIngredientSummary } = await import('../src/lib/analyzer/matched-ingredient-summary');
+  const { readFileSync } = await import('node:fs');
+  const aiItem: import('../src/lib/types').KnownIngredient = {
+    id: 'ai_t318', nameJa: 'テスト油エー', nameEn: 'Test Oil A', aliases: ['テスト油エー'], category: 'other', riskLevel: 'safe',
+    reasonJa: '油性の成分です。', sensitiveSkinAdviceJa: '気になる場合は試してから使ってください。', evidenceJa: 'CIR の安全性評価による。',
+    sources: [{ title: 'x', url: 'https://example.com/x' }], reviewedAt: '2026-12-19',
+  };
+  const product = {
+    id: 't318', brand: 'テスト', name: 'テスト ローション', category: 'toner' as const, ingredientSource: 'web_page' as const, country: 'JP' as const,
+    ingredients: ['水', 'BG', 'グリセリン', '香料', 'ココ硫酸Na', 'メチルパラベン', 'テスト油エー'],
+  };
+  const result = analyzeProduct(product, new Map([['テスト油エー', aiItem]]));
+  const allowed = new Set(['id', 'nameEn', 'sensitiveSkinAdviceJa', 'evidenceJa']);
+  for (const ing of result.ingredients) {
+    assert.ok(ing.matchedKnown, ing.rawName);
+    for (const key of Object.keys(ing.matchedKnown)) assert.ok(allowed.has(key), `${ing.rawName}: ${key}`);
+    for (const key of ['sources', 'aliases', 'reviewedAt', 'category', 'riskLevel', 'nameJa', 'reasonJa']) {
+      assert.ok(!(key in ing.matchedKnown), `${ing.rawName}: ${key}`);
+    }
+    // 成分DBの成分：画面の名前・説明・アドバイスは、当たった項目と同じ
+    const known = ing.matchedKnown.id.startsWith('ai_') ? aiItem : findMatchingKnownIngredient(ing.rawName);
+    if (known && known.id === ing.matchedKnown.id) {
+      assert.deepStrictEqual(ing.matchedKnown, toMatchedIngredientSummary(known), ing.rawName);
+      assert.strictEqual(ing.normalizedJa, known.nameJa, ing.rawName);
+      assert.strictEqual(ing.reasonJa, known.reasonJa, ing.rawName);
+    }
+  }
+  const ai = result.ingredients.find((i) => i.rawName === 'テスト油エー')!;
+  assert.deepStrictEqual(ai.matchedKnown, { id: 'ai_t318', nameEn: 'Test Oil A', sensitiveSkinAdviceJa: aiItem.sensitiveSkinAdviceJa, evidenceJa: aiItem.evidenceJa });
+  assert.strictEqual(toMatchedIngredientSummary({ ...aiItem, evidenceJa: undefined }).evidenceJa, undefined);
+  assert.ok(!('evidenceJa' in toMatchedIngredientSummary({ ...aiItem, evidenceJa: undefined })));
+  const json = JSON.stringify(result);
+  for (const marker of ['"sources"', '"reviewedAt"', '"aliases"']) assert.ok(!json.includes(marker), marker);
+
+  // 画面：名前と説明は上の項目から読む。AI の解説も同じ形にして、名前を上の項目に入れる
+  const panel = readFileSync('src/components/chat/IngredientDetailPanel.tsx', 'utf8');
+  assert.match(panel, /\{selectedIngredient\.normalizedJa \|\| selectedIngredient\.rawName\}/);
+  assert.match(panel, /\{selectedIngredient\.reasonJa \|\| 'この成分の解説データはまだありません。'\}/);
+  assert.doesNotMatch(panel, /matchedKnown\?\.(nameJa|reasonJa)/);
+  const explain = readFileSync('src/components/chat/useIngredientExplanation.ts', 'utf8');
+  assert.match(explain, /matchedKnown: toMatchedIngredientSummary\(explained\),/);
+  assert.match(explain, /normalizedJa: explained\.nameJa,/);
+  assert.match(readFileSync('src/lib/analyzer/ingredient-analyzer.ts', 'utf8'), /matchedKnown: toMatchedIngredientSummary\(matched\),/);
 });
 
 test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European data center, Workers Logs 2026-12-22 18:00 UTC) logs one plain warning instead of an error per call, stops calling Yahoo! from that isolate for 10 minutes (Rakuten still runs), and a saved Yahoo! product whose refresh could not reach Yahoo! is a temporary failure, not "gone"', async () => {
