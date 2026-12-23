@@ -382,6 +382,7 @@ pnpm run deploy
 The project docs live in a separate private repo, `satouchida/cosmetantei-docs`, with the same
 `docs/` layout. Paths like `docs/walkthroughs/...` in code comments refer to that repo.
 
+- [`docs/notion-alignment.md`](docs/notion-alignment.md) and [`docs/notion-alignment.json`](docs/notion-alignment.json): canonical Notion project hub layout, `Composio` sharing checklist, and alignment manifest (validated offline in `pnpm test` and via `pnpm exec tsx scripts/check-notion-alignment.mts`).
 - `docs/PROGRESS.md`: the status page: what's done and what's next.
 - `docs/review/`: the original review findings.
 - `docs/plans/`: implementation plans (kept locally, not in either repo).
