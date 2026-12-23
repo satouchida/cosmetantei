@@ -66,7 +66,7 @@ export const IngredientDetailPanel: React.FC<IngredientDetailPanelProps> = ({
       ) : (
         <>
           <span className="font-semibold text-ink text-base">
-            {selectedIngredient.matchedKnown?.nameJa || selectedIngredient.rawName}
+            {selectedIngredient.normalizedJa || selectedIngredient.rawName}
           </span>
           {/* 英語の名前は英語として読み上げる */}
           <span
@@ -81,9 +81,7 @@ export const IngredientDetailPanel: React.FC<IngredientDetailPanelProps> = ({
       <span className={riskBadge(selectedIngredient.riskLevel)}>{riskLabelFor(selectedIngredient)}</span>
     </div>
     <p className="leading-relaxed">
-      {selectedIngredient.matchedKnown?.reasonJa ||
-        selectedIngredient.reasonJa ||
-        'この成分の解説データはまだありません。'}
+      {selectedIngredient.reasonJa || 'この成分の解説データはまだありません。'}
     </p>
     <p className="text-sage-800 font-medium leading-relaxed">
       <span aria-hidden>💡 </span>アドバイス: {adviceFor(selectedIngredient)}

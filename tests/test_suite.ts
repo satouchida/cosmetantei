@@ -507,7 +507,7 @@ test('13. Dynamic ingredient explanation generation & caching on uncataloged raw
 
   for (const ing of analysis.ingredients) {
     assert.ok(ing.matchedKnown, `Ingredient ${ing.rawName} must have matchedKnown`);
-    assert.ok(ing.matchedKnown.reasonJa, `Ingredient ${ing.rawName} must have reasonJa`);
+    assert.ok(ing.reasonJa, `Ingredient ${ing.rawName} must have reasonJa`);
     assert.ok(ing.matchedKnown.sensitiveSkinAdviceJa, `Ingredient ${ing.rawName} must have sensitiveSkinAdviceJa`);
   }
 });
@@ -4873,7 +4873,8 @@ test('87. Unrated ingredients are evaluated by AI one per call, shared, capped a
   assert.strictEqual(level('テスト油エー').riskLevel, 'safe');
   assert.strictEqual(level('テスト油エー').aiEvaluated, true);
   assert.strictEqual(level('テスト油エー').matchedKnown?.evidenceJa, 'CIR の安全性評価による。');
-  assert.deepStrictEqual(level('テスト油エー').matchedKnown?.aliases, ['テスト油エー']);
+  assert.strictEqual(level('テスト油エー').matchedKnown?.id, 'ai_x');
+  assert.strictEqual(level('テスト油エー').normalizedJa, 'テスト油エー');
   assert.strictEqual(level('香料').riskLevel, 'high_irritant');
   assert.strictEqual(level('香料').aiEvaluated, undefined);
   assert.strictEqual(level('ココ硫酸Na').riskLevel, 'moderate_irritant');
@@ -7223,6 +7224,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
+    'ui/ManualCopyField': 'inside InAppBrowserBanner, RoutineExportDialog and BugReportLink when copying fails (checked in /dev/gallery)',
     'ui/emoji': 'helper',
   };
   const components = readdirSync('src/components', { recursive: true, encoding: 'utf8' })
@@ -8054,7 +8056,9 @@ test('129. Launch readiness: terms and privacy state the β, the limits, bug rep
   assert.match(contact, /^'use client';/);
   assert.match(contact, /useSyncExternalStore\(\s*noSubscribe,\s*\(\) => true,\s*\(\) => false\s*\)/);
   assert.ok(contact.includes("if (!inBrowser) return <span>{CONTACT_EMAIL_TEXT}</span>;"));
-  assert.ok(contact.includes("href={inBrowser ? bugReportMailto() : '/terms#contact'}"));
+  // 不具合の報告：描画の前は窓口へのリンク、描画の後はメール（test 320：アドレスのコピー）
+  assert.match(contact, /if \(!inBrowser\) \{\s*return \(\s*<a href="\/terms#contact"/);
+  assert.ok(contact.includes('<a href={bugReportMailto()} className={className}>'));
   assert.ok(terms.includes('<h2 id="contact">お問い合わせ窓口</h2>'));
 
   // 利用規約：β版・上限（止まるものと使えるもの）・ご意見等。免責の言葉は足さない（test 109）
@@ -17304,8 +17308,9 @@ test('282. Sharing: the image dialog copies the share link (the same #r= link as
   const dialog = read('src/components/routine/RoutineExportDialog.tsx');
   assert.ok(dialog.includes('setResult({ includeData, rendered: { blob, url, shareUrl, qrSkipped: includeData && !shareUrl } });'));
   assert.ok(dialog.includes('const shareUrl = includeData ? await encodeShareLink(snapshot) : null;'));
-  assert.ok(dialog.includes('await navigator.clipboard.writeText(rendered.shareUrl);'));
-  assert.ok(dialog.includes("setStatus('共有リンクをコピーしました');") && dialog.includes("setStatus('コピーできませんでした。');"));
+  // コピーできないとき（アプリ内ブラウザなど）は、選んでコピーできる欄にリンクを出す（test 320）
+  assert.ok(dialog.includes('if (await copyText(url)) {'));
+  assert.ok(dialog.includes("setStatus('共有リンクをコピーしました');") && dialog.includes('setManualCopyUrl(url);'));
   assert.match(dialog, /\{rendered\?\.shareUrl && \(\s*<button type="button" onClick=\{copyLink\} className=\{`col-span-2 \$\{buttonSecondaryCompact\}`\}>/);
   assert.ok(dialog.includes('<span>共有リンクを<wbr />コピー</span>'));
   // 結果は role="status" の行に出る（読み上げられる）
@@ -18240,8 +18245,11 @@ test('301. Sample products (sample_, example ingredients under a real product na
   // 書き出しの画面：サンプルの比較の結果・サンプルの製品を渡さない（「保存しない製品」とも数えない）
   const transfer = readFileSync('src/components/chat/useRoutineTransfer.ts', 'utf8');
   assert.match(transfer, /find\(\(m\) => !m\.sample && m\.differentialAnalysis\)/);
-  assert.match(transfer, /badProducts: badProducts\.filter\(\(p\) => !isSampleProduct\(p\)\)/);
-  assert.match(transfer, /usable: usable\.filter\(\(e\) => !e\.sessionOnly && !isSampleProduct\(e\.product\)\)/);
+  // 書き出すリストは exportableSnapshot（アプリ内ブラウザから移すリンクと同じ。routine-handoff.ts）
+  assert.match(transfer, /snapshot: exportableSnapshot\(badProducts, usable\),/);
+  const handoffSource = readFileSync('src/lib/routine-handoff.ts', 'utf8');
+  assert.match(handoffSource, /badProducts: badProducts\.filter\(\(p\) => !isSampleProduct\(p\)\)/);
+  assert.match(handoffSource, /usable: usable\.filter\(\(e\) => !e\.sessionOnly && !isSampleProduct\(e\.product\)\)/);
   // サンプルだけのときは書き出しのボタンを押せない。読み込みの確認・リストの注記はサンプルを「入力した成分表示」と数えない
   assert.match(readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8'), /const isEmpty = !hasOwnProducts\(badProducts, usable\);/);
   assert.match(readFileSync('src/components/chat/ChatDialogs.tsx', 'utf8'), /filter\(\(p\) => !isSampleProduct\(p\) && !isPersistable\(p\)\)/);
@@ -19103,6 +19111,217 @@ test('317. The browser bundle does not carry the ingredient database: the four s
   assert.match(read('src/components/chat/RegisteredProducts.tsx'), /書き方の違う全成分（英語と日本語、「BG」と「ブチレングリコール」/);
   const bgOnly = p('e3', 'Torriden', 'ダイブイン セラム', { ingredients: jp.map((n) => (n === 'BG' ? 'ブチレングリコール' : n)) });
   assert.strictEqual(server.isRegisteredProduct(p('e4', 'torriden', 'dive in serum', { ingredients: jp }), [bgOnly]), true);
+});
+
+test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a dismissible banner that moves both lists to Safari or Chrome with a #r= link (copy, or a selectable field when the clipboard fails; LINE also opens the default browser), and the image path when the link does not fit; the export dialog no longer claims the image was saved (in-app browsers get long-press guidance and no download click) and shows the share link in a selectable field when copying fails; the bug report link offers a copyable address after hydration while the server HTML still has no address', async () => {
+  const { inAppBrowserOf, inAppBrowserNow, externalBrowserName, currentUserAgent, withLineExternalBrowser } = await import('../src/lib/client/in-app-browser');
+  const { copyText } = await import('../src/lib/client/clipboard');
+  const { exportableSnapshot, routineHandoff } = await import('../src/lib/routine-handoff');
+  const { decodeShareFragment, shareFragment } = await import('../src/lib/routine-share');
+  const fs = await import('node:fs');
+  const read = (file: string) => fs.readFileSync(file, 'utf8');
+
+  // 1. User-Agent
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+  const androidWv = 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/129.0.6668.81 Mobile Safari/537.36';
+  const cases: [string, string | null][] = [
+    [`${iphone} Instagram 357.0.0.25.101 (iPhone15,3; iOS 18_1; ja_JP; ja; scale=3.00; 1290x2796; 658118553)`, 'instagram'],
+    [`${androidWv} Instagram 352.1.0.41.100 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 8; shiba; shiba; ja_JP; 650389017)`, 'instagram'],
+    [`${iphone} Barcelona 357.0.0.36.101 (iPhone15,3; iOS 18_1; ja_JP; ja; scale=3.00; 1290x2796; 659327281)`, 'threads'],
+    [`${androidWv} Barcelona 357.0.0.38.109 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 8; shiba; shiba; ja_JP; 660104721)`, 'threads'],
+    [`${iphone} Safari Line/14.17.0`, 'line'],
+    [`${androidWv} Line/14.17.1/IAB`, 'line'],
+    [`${iphone} [FBAN/FBIOS;FBAV/485.0.0.40.107;FBBV/662812372;FBDV/iPhone15,3;FBMD/iPhone;FBSN/iOS;FBSV/18.1;FBSS/3;FBLC/ja_JP]`, 'facebook'],
+    [`${androidWv} [FB_IAB/FB4A;FBAV/485.0.0.48.80;]`, 'facebook'],
+    [iphone, 'webview'],
+    [androidWv, 'webview'],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1`, null],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1`, null],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15`, null],
+    // Google アプリ・DuckDuckGo（「Safari/」がある）
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/346.0.704810410 Mobile/15E148 Safari/604.1`, null],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Ddg/18.1 Safari/605.1.15`, null],
+    ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36', null],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15', null],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', null],
+    ['Pipeline/1.0', null],
+    ['', null],
+  ];
+  for (const [ua, expected] of cases) assert.strictEqual(inAppBrowserOf(ua), expected, ua);
+  assert.strictEqual(externalBrowserName(iphone), 'Safari');
+  assert.strictEqual(externalBrowserName(androidWv), 'Chrome');
+  assert.strictEqual(externalBrowserName('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'ブラウザ');
+  // サーバーでの描画（navigator が無い）でも例外を出さない
+  const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const setNavigator = (value: unknown) => Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+  try {
+    setNavigator(undefined);
+    assert.strictEqual(currentUserAgent(), '');
+    assert.strictEqual(inAppBrowserOf(currentUserAgent()), null);
+    assert.strictEqual(await copyText('x'), false);
+
+    // 2. クリップボード：書けた・断られた・無い
+    const written: string[] = [];
+    setNavigator({ userAgent: iphone, clipboard: { writeText: async (t: string) => void written.push(t) } });
+    assert.strictEqual(currentUserAgent(), iphone);
+    assert.strictEqual(await copyText('https://cosmetantei.app/#r=abc'), true);
+    assert.deepStrictEqual(written, ['https://cosmetantei.app/#r=abc']);
+    setNavigator({ clipboard: { writeText: async () => Promise.reject(new DOMException('denied', 'NotAllowedError')) } });
+    assert.strictEqual(await copyText('x'), false);
+    setNavigator({});
+    assert.strictEqual(await copyText('x'), false);
+
+    // ホーム画面に追加したアプリ（iPhone の standalone）は、User-Agent が WebView と同じ形でもアプリ内ブラウザとしない。
+    // 名前の分かるアプリ（Instagram など）はそのまま
+    const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const setWindow = (standalone: boolean) =>
+      Object.defineProperty(globalThis, 'window', { value: { matchMedia: (q: string) => ({ matches: standalone && q === '(display-mode: standalone)' }) }, configurable: true, writable: true });
+    try {
+      assert.strictEqual(inAppBrowserNow(), null, 'no window (server)');
+      setNavigator({ userAgent: iphone });
+      setWindow(false);
+      assert.strictEqual(inAppBrowserNow(), 'webview');
+      setWindow(true);
+      assert.strictEqual(inAppBrowserNow(), null, 'display-mode: standalone');
+      setWindow(false);
+      setNavigator({ userAgent: iphone, standalone: true });
+      assert.strictEqual(inAppBrowserNow(), null, 'navigator.standalone');
+      setNavigator({ userAgent: `${iphone} Instagram 357.0.0.25.101`, standalone: true });
+      assert.strictEqual(inAppBrowserNow(), 'instagram');
+    } finally {
+      if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow);
+      else delete (globalThis as { window?: unknown }).window;
+    }
+  } finally {
+    if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+
+  // 3. LINE：標準のブラウザで開くアドレス（# の後ろはそのまま）
+  assert.strictEqual(withLineExternalBrowser('https://cosmetantei.app/#r=abc'), 'https://cosmetantei.app/?openExternalBrowser=1#r=abc');
+  assert.strictEqual(withLineExternalBrowser('https://cosmetantei.app/'), 'https://cosmetantei.app/?openExternalBrowser=1');
+
+  // 4. 移すリスト：サンプル・保存しないコスメは入れない（画像での保存と同じ）
+  const bad = verifiedProduct({ id: 'obf_bad1', name: '肌荒れした化粧水', brand: 'テストA' });
+  const good = verifiedProduct({ id: 'obf_good1', name: '使える乳液', brand: 'テストB' });
+  const typed = verifiedProduct({ id: 'label_1', name: '入力した成分表示', ingredientSource: 'user_label' });
+  const sample = verifiedProduct({ id: 'sample_x', name: 'サンプル' });
+  const snapshot = exportableSnapshot([bad, typed, sample], [
+    { product: good, addedAt: 1, inUse: true },
+    { product: sample, addedAt: 1, inUse: true },
+    { product: verifiedProduct({ id: 'obf_session' }), addedAt: 1, inUse: true, sessionOnly: true },
+  ]);
+  assert.deepStrictEqual(snapshot.badProducts.map((p) => p.id), ['obf_bad1', 'label_1']);
+  assert.deepStrictEqual(snapshot.usable.map((e) => e.product.id), ['obf_good1']);
+
+  // 5. 移す方法：コスメなし・リンク（開くと2つのリストを読み込める）・入りきらない・作れない
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [], usable: [] }), { kind: 'empty' });
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [typed], usable: [{ product: sample, addedAt: 1, inUse: true }] }), { kind: 'empty' });
+  const handoff = await routineHandoff(snapshot);
+  assert.strictEqual(handoff.kind, 'link');
+  if (handoff.kind !== 'link') throw new Error('unreachable');
+  assert.strictEqual(handoff.excluded, 1);
+  assert.ok(handoff.url.startsWith('https://cosmetantei.app/#r='), 'the data stays after # (never sent to the server)');
+  const restored = await decodeShareFragment(shareFragment(handoff.url)!, Date.now());
+  assert.deepStrictEqual(restored?.badProducts.map((p) => p.id), ['obf_bad1']);
+  assert.deepStrictEqual(restored?.usable.map((e) => e.product.id), ['obf_good1']);
+  const many = Array.from({ length: 40 }, (_, i) => verifiedProduct({ id: `obf_${(i * 7919).toString(36)}x${i}`, name: `${['保湿', '美白', '鎮静', '洗顔', '日焼け止め'][i % 5]}クリーム ${(i * 104729).toString(36)}`, brand: `ブランド${(i * 31).toString(36)}` }));
+  assert.deepStrictEqual(await routineHandoff({ badProducts: many, usable: [] }), { kind: 'image', tooLarge: true, excluded: 0 });
+  const savedCompression = (globalThis as { CompressionStream?: unknown }).CompressionStream;
+  try {
+    delete (globalThis as { CompressionStream?: unknown }).CompressionStream;
+    assert.deepStrictEqual(await routineHandoff(snapshot), { kind: 'image', tooLarge: false, excluded: 1 });
+  } finally {
+    (globalThis as { CompressionStream?: unknown }).CompressionStream = savedCompression;
+  }
+
+  // 6. 案内のバー：上のバーの下に出し、閉じても端末には保存しない。3つの場合と、コピーできないときの欄
+  const banner = read('src/components/chat/InAppBrowserBanner.tsx');
+  const container = read('src/components/chat/ChatContainer.tsx');
+  assert.match(container, /<ChatHeader[\s\S]*?\/>\s*\{\/\*[^*]*\*\/\}\s*<InAppBrowserBanner/);
+  assert.match(container, /useMemo\(\(\) => exportableSnapshot\(badProducts, usable\), \[badProducts, usable\]\)/);
+  // 閉じたとき、タッチの端末では入力欄へ動かさない（キーボードが開く）
+  assert.match(container, /onDismissed=\{\(\) => \{\s*if \(window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) mainRef\.current\?\.focus\(\{ preventScroll: true \}\);\s*else inputRef\.current\?\.focus\(\);/);
+  // フックは standalone を見分ける inAppBrowserNow を使う
+  assert.match(read('src/components/ui/useInAppBrowser.ts'), /useSyncExternalStore\(noSubscribe, inAppBrowserNow, \(\) => null\)/);
+  assert.doesNotMatch(banner, /localStorage|sessionStorage|document\.cookie/);
+  assert.match(banner, /if \(!app \|\| dismissed\) return null;/);
+  for (const kind of ["'empty'", "'link'"]) assert.ok(banner.includes(`handoff.kind === ${kind}`), kind);
+  assert.match(banner, /onClick=\{onOpenExport\}/);
+  assert.match(banner, /linkCopy\?\.ok === false && <ManualCopyField value=\{handoff\.url\}/);
+  assert.match(banner, /app === 'line' && <OpenInBrowserLink/);
+  assert.match(read('src/components/ui/ManualCopyField.tsx'), /readOnly[\s\S]*text-base/);
+  assert.match(read('src/components/ui/ManualCopyField.tsx'), /input\.scrollIntoView\?\.\(\{ block: 'nearest' \}\)/);
+
+  // 7. 画像で保存・共有：「保存しました」とは書かない。アプリ内ブラウザではダウンロードを押さず、長押しを案内する
+  const exportDialog = read('src/components/routine/RoutineExportDialog.tsx');
+  assert.ok(!exportDialog.includes('画像を保存しました'));
+  const save = exportDialog.slice(exportDialog.indexOf('const save = () =>'), exportDialog.indexOf('return (', exportDialog.indexOf('const save = () =>')));
+  assert.ok(save.indexOf('if (inAppBrowser)') > 0 && save.indexOf('if (inAppBrowser)') < save.indexOf('a.click()'));
+  assert.match(save, /if \(inAppBrowser\) \{[\s\S]*?長押し[\s\S]*?return;\s*\}/);
+  assert.match(exportDialog, /if \(await copyText\(url\)\)[\s\S]*?setManualCopyUrl\(url\)/);
+  assert.match(exportDialog, /manualCopyUrl === rendered\.shareUrl && \(\s*<ManualCopyField value=\{rendered\.shareUrl\}/);
+  const imgStart = exportDialog.indexOf('<img');
+  assert.ok(imgStart >= 0, 'the preview <img> exists');
+  const img = exportDialog.slice(imgStart, exportDialog.indexOf('/>', imgStart));
+  assert.doesNotMatch(img, /pointer-events-none|select-none|touch-callout|onContextMenu/, 'the preview image can be long-pressed');
+
+  // 8. 不具合の報告：サーバーの HTML にはアドレスを書かない。ブラウザでは、コピーとコピーできないときの欄
+  const contact = read('src/components/legal/ContactEmail.tsx');
+  const bug = contact.slice(contact.indexOf('export const BugReportLink'));
+  assert.ok(bug.indexOf('if (!inBrowser)') < bug.indexOf('contactEmail()'), 'the address is assembled only after hydration');
+  assert.match(bug, /if \(!inBrowser\) \{\s*return \(\s*<a href="\/terms#contact"/);
+  assert.match(bug, /copyText\(email\)/);
+  assert.match(bug, /copy === 'failed' && <ManualCopyField value=\{email\}/);
+  assert.doesNotMatch(contact, /[\w.+-]+@[\w-]+\.[\w.]+/, 'no address written as one string');
+});
+
+test('318. Analysis results carry a slim matchedKnown (id, nameEn, sensitiveSkinAdviceJa, evidenceJa): no sources, aliases, reviewedAt, category, riskLevel, nameJa or reasonJa per ingredient; the name and reason the detail panel shows come from normalizedJa and reasonJa, which keep the matched item\'s values; the AI explanation uses the same projection', async () => {
+  const { analyzeProduct } = await import('../src/lib/analyzer/ingredient-analyzer');
+  const { findMatchingKnownIngredient } = await import('../src/lib/analyzer/ingredient-match');
+  const { toMatchedIngredientSummary } = await import('../src/lib/analyzer/matched-ingredient-summary');
+  const { readFileSync } = await import('node:fs');
+  const aiItem: import('../src/lib/types').KnownIngredient = {
+    id: 'ai_t318', nameJa: 'テスト油エー', nameEn: 'Test Oil A', aliases: ['テスト油エー'], category: 'other', riskLevel: 'safe',
+    reasonJa: '油性の成分です。', sensitiveSkinAdviceJa: '気になる場合は試してから使ってください。', evidenceJa: 'CIR の安全性評価による。',
+    sources: [{ title: 'x', url: 'https://example.com/x' }], reviewedAt: '2026-12-19',
+  };
+  const product = {
+    id: 't318', brand: 'テスト', name: 'テスト ローション', category: 'toner' as const, ingredientSource: 'web_page' as const, country: 'JP' as const,
+    ingredients: ['水', 'BG', 'グリセリン', '香料', 'ココ硫酸Na', 'メチルパラベン', 'テスト油エー'],
+  };
+  const result = analyzeProduct(product, new Map([['テスト油エー', aiItem]]));
+  const allowed = new Set(['id', 'nameEn', 'sensitiveSkinAdviceJa', 'evidenceJa']);
+  for (const ing of result.ingredients) {
+    assert.ok(ing.matchedKnown, ing.rawName);
+    for (const key of Object.keys(ing.matchedKnown)) assert.ok(allowed.has(key), `${ing.rawName}: ${key}`);
+    for (const key of ['sources', 'aliases', 'reviewedAt', 'category', 'riskLevel', 'nameJa', 'reasonJa']) {
+      assert.ok(!(key in ing.matchedKnown), `${ing.rawName}: ${key}`);
+    }
+    // 成分DBの成分：画面の名前・説明・アドバイスは、当たった項目と同じ
+    const known = ing.matchedKnown.id.startsWith('ai_') ? aiItem : findMatchingKnownIngredient(ing.rawName);
+    if (known && known.id === ing.matchedKnown.id) {
+      assert.deepStrictEqual(ing.matchedKnown, toMatchedIngredientSummary(known), ing.rawName);
+      assert.strictEqual(ing.normalizedJa, known.nameJa, ing.rawName);
+      assert.strictEqual(ing.reasonJa, known.reasonJa, ing.rawName);
+    }
+  }
+  const ai = result.ingredients.find((i) => i.rawName === 'テスト油エー')!;
+  assert.deepStrictEqual(ai.matchedKnown, { id: 'ai_t318', nameEn: 'Test Oil A', sensitiveSkinAdviceJa: aiItem.sensitiveSkinAdviceJa, evidenceJa: aiItem.evidenceJa });
+  assert.strictEqual(toMatchedIngredientSummary({ ...aiItem, evidenceJa: undefined }).evidenceJa, undefined);
+  assert.ok(!('evidenceJa' in toMatchedIngredientSummary({ ...aiItem, evidenceJa: undefined })));
+  const json = JSON.stringify(result);
+  for (const marker of ['"sources"', '"reviewedAt"', '"aliases"']) assert.ok(!json.includes(marker), marker);
+
+  // 画面：名前と説明は上の項目から読む。AI の解説も同じ形にして、名前を上の項目に入れる
+  const panel = readFileSync('src/components/chat/IngredientDetailPanel.tsx', 'utf8');
+  assert.match(panel, /\{selectedIngredient\.normalizedJa \|\| selectedIngredient\.rawName\}/);
+  assert.match(panel, /\{selectedIngredient\.reasonJa \|\| 'この成分の解説データはまだありません。'\}/);
+  assert.doesNotMatch(panel, /matchedKnown\?\.(nameJa|reasonJa)/);
+  const explain = readFileSync('src/components/chat/useIngredientExplanation.ts', 'utf8');
+  assert.match(explain, /matchedKnown: toMatchedIngredientSummary\(explained\),/);
+  assert.match(explain, /normalizedJa: explained\.nameJa,/);
+  assert.match(readFileSync('src/lib/analyzer/ingredient-analyzer.ts', 'utf8'), /matchedKnown: toMatchedIngredientSummary\(matched\),/);
 });
 
 test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European data center, Workers Logs 2026-12-22 18:00 UTC) logs one plain warning instead of an error per call, stops calling Yahoo! from that isolate for 10 minutes (Rakuten still runs), and a saved Yahoo! product whose refresh could not reach Yahoo! is a temporary failure, not "gone"', async () => {
