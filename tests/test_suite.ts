@@ -10645,7 +10645,7 @@ test('166. Sub-kinds: names → kind and sub-kind, the drop and rank rules, the 
     assert.ok(!cardIds.includes('sub_wash_foam') && !cardIds.includes('sub_cleanser_plain'), JSON.stringify(cardIds));
 
     // 比較リスト：肌荒れしたコスメに多い下位の種類（同数なら無し）
-    const hand1 = saved('bad_hand1', 'ワル ハンドクリーム', 'cream');
+    const hand1 = saved('bad_hand1', 'ワル ハンドクリーム', 'cream', { ingredients: ['水', '香料'] });
     const hand2 = saved('bad_hand2', 'ワル2 ハンドクリーム', 'cream');
     const milk1 = saved('bad_milk', 'ワル 乳液', 'cream');
     assert.strictEqual(mostCommonSubKind([hand1, hand2, milk1, saved('bad_toner', 'ワル 拭き取り化粧水', 'toner')], 'cream'), 'hand');
@@ -10841,7 +10841,7 @@ test('167. Form and use: read from names, rank (never drop) saved and shop candi
     const req = alternativeRequestFromProduct(mist);
     assert.deepStrictEqual(req.profile, { form: 'mist' });
     assert.ok(!JSON.stringify(req.profile).includes('アスリズム'));
-    const bads = [sun('bad1', 'ワルA UVスプレー'), sun('bad2', 'ワルB UVミスト'), sun('bad3', 'ワルC UVジェル')];
+    const bads = [sun('bad1', 'ワルA UVスプレー', { ingredients: ['水', '香料'] }), sun('bad2', 'ワルB UVミスト'), sun('bad3', 'ワルC UVジェル')];
     assert.strictEqual(mostCommonForm(bads, 'sunscreen'), 'mist');
     assert.strictEqual(mostCommonForm(bads.slice(1), 'sunscreen'), undefined, 'A tie gives no form');
     assert.deepStrictEqual(alternativeRequestFromRoutine({ currentlyUsing: [], badProducts: bads, safeProducts: [] })?.profile, { form: 'mist' });
@@ -15722,7 +15722,7 @@ test('257. Saved kinds: a product saved as 「その他」 gets its kind from it
   assert.notStrictEqual(soundKey('Serum 10'), soundKey('Serum 100'));
 
   // Step 4：メイク用品の肌荒れしたコスメは、その語で探す（種類の語かは AI が確かめる）
-  const powder = P('t257_powder', 'キャンメイク', 'マシュマロフィニッシュパウダー');
+  const powder = { ...P('t257_powder', 'キャンメイク', 'マシュマロフィニッシュパウダー'), ingredients: ['タルク', '香料'] };
   assert.strictEqual(makeupWordIn(powder.name), 'フェイスパウダー');
   const fromList = alternativeRequest('💡 原因候補を含まないアイテムは？', { badProducts: [powder], safeProducts: [], currentlyUsing: [] })!;
   assert.strictEqual(fromList.askedItem, 'フェイスパウダー');
@@ -19433,5 +19433,89 @@ test('328. Products with no known ingredients (an empty list, or only the placeh
   assert.deepStrictEqual(replies, []);
 
   // 8. 画像の「気をつけたい成分」に、刺激の報告が少ない成分を入れない
-  assert.ok(read('src/components/chat/useRoutineTransfer.ts').includes("latest?.culprits.filter((c) => c.riskLevel !== 'safe').map((c) => c.nameJa)"));
+  assert.ok(read('src/components/chat/useRoutineTransfer.ts').includes('splitCulprits(latest.culprits).candidates.map((c) => c.nameJa)'));
+});
+
+test('330. Ingredients rated safe (water, glycerin) are not called cause candidates: the summary, its count and the ranked list leave them out, the card keeps them in their own section, and when nothing else is left no candidate, no "free of the candidates" product and no button for one is offered', async () => {
+  const { splitCulprits } = await import('../src/lib/culprit-groups');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  const p = (id: string, ingredients: string[]) => verifiedProduct({ id: `t330_${id}`, name: `T330 ${id}`, category: 'toner', ingredients });
+  const mixed = p('mixed', ['水', 'グリセリン', 'BG', 'スクワラン', 'エタノール']);
+  const gentle = p('gentle', ['水', 'グリセリン', 'BG']);
+  const usable = p('usable', ['ミツロウ']);
+  const empty = p('empty', []);
+  const NOTICE = '皮膚科専門医にご相談ください';
+
+  // 1. 要約・数・助言は原因候補だけ。成分そのものは結果に残す（刺激の報告が少ない成分は後ろ）
+  const some = performDifferentialAnalysis([mixed], [usable]);
+  const groups = splitCulprits(some.culprits);
+  assert.deepStrictEqual(groups.candidates.map((c) => c.nameJa), ['エタノール（エチルアルコール）']);
+  assert.strictEqual(groups.gentle.length, 4);
+  assert.deepStrictEqual([...groups.candidates, ...groups.gentle], some.culprits);
+  assert.ok(some.summaryJa.includes('「エタノール（エチルアルコール）」の 1 個が候補に挙がりました'), some.summaryJa);
+  assert.doesNotMatch(performDifferentialAnalysis([mixed], []).summaryJa, /水|グリセリン/);
+  // 未評価の成分は、原因候補のまま
+  assert.strictEqual(splitCulprits(performDifferentialAnalysis([p('unrated', ['水', 'ズィクロモランE'])], [usable]).culprits).candidates.length, 1);
+  // 名前を挙げきれないときだけ「など」
+  assert.match(performDifferentialAnalysis([p('many', ['香料', 'エタノール', 'ラベンダー油', 'ズィクロモランF'])], [usable]).summaryJa, /」など 4 個の成分/);
+
+  // 2. 残ったのが刺激の報告が少ない成分だけ
+  for (const [bad, safe, summary] of [
+    [[gentle], [usable], /候補は見つかりませんでした/],
+    [[gentle], [], /使えるコスメが未登録/],
+    [[gentle], [empty], /使えるコスメの成分が分からない/],
+    [[gentle, empty], [usable], /原因になりうる成分が残っている可能性/],
+  ] as [Product[], Product[], RegExp][]) {
+    const r = performDifferentialAnalysis(bad, safe);
+    assert.strictEqual(splitCulprits(r.culprits).candidates.length, 0);
+    assert.ok(r.culprits.length > 0, 'They stay in the result');
+    assert.match(r.summaryJa, summary);
+    assert.match(r.summaryJa, /刺激の報告が少ない/);
+    assert.doesNotMatch(r.summaryJa, /候補に挙が|候補として挙げ|比較した結果.*未登録/);
+    assert.deepStrictEqual(r.safeAlternatives, []);
+    assert.ok(r.adviceJa.some((t) => t.includes(NOTICE)));
+    assert.ok(!r.adviceJa.some((t) => t.includes('これらの成分を含まない')));
+    // 比べていない肌荒れしたコスメがあるときは、成分以外が原因かもしれないと書かない
+    assert.strictEqual(r.adviceJa.some((t) => t.includes('摩擦')), !bad.includes(empty));
+    assert.ok(![r.summaryJa, ...r.adviceJa].some(hasProhibitedClaim));
+  }
+
+  // 3. カード：順位の一覧（ol）は原因候補だけ。刺激の報告が少ない成分は別の欄
+  const { execFileSync } = await import('node:child_process');
+  const requests: import('./render-cards').CardRequest[] = [some, performDifferentialAnalysis([gentle], [usable]), performDifferentialAnalysis([p('strong', ['エタノール'])], [usable])]
+    .map((result) => ({ card: 'differential', props: { result } }));
+  const [mixedHtml, gentleHtml, strongHtml] = JSON.parse(
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' })
+  ) as string[];
+  const ranked = (html: string) => /<ol.*?<\/ol>/s.exec(html)?.[0] ?? '';
+  assert.ok(ranked(mixedHtml).includes('エタノール') && !ranked(mixedHtml).includes('グリセリン'));
+  assert.ok(mixedHtml.includes('刺激の報告が少ない成分</') && mixedHtml.includes('グリセリン') && mixedHtml.includes('原因候補には数えていません'));
+  assert.strictEqual(ranked(gentleHtml), '');
+  assert.ok(gentleHtml.includes('候補は見つかりませんでした') && gentleHtml.includes('グリセリン'));
+  assert.ok(!strongHtml.includes('原因候補には数えていません'), 'No empty section');
+
+  // 4. チャットの返答：原因候補が無ければ、それを含まない商品のボタンを出さない
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const buttons = async (bad: Product) => {
+    const res = await POST(
+      new NextRequest('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.241' },
+        body: JSON.stringify({ action: 'differential', routine: { badProducts: [bad], safeProducts: [usable], currentlyUsing: [] } }),
+      })
+    );
+    assert.strictEqual(res.status, 200);
+    return ((await res.json()) as { quickReplies: string[] }).quickReplies;
+  };
+  const FREE_OF = '💡 原因候補を含まないアイテムは？';
+  assert.ok((await buttons(mixed)).includes(FREE_OF));
+  assert.deepStrictEqual(await buttons(gentle), ['🔍 別のコスメを追加する', '🔄 リセットする']);
+
+  // 5. 文章や前の吹き出しのボタンから頼まれても、原因候補の無いリストからは探さない。種類を書いた依頼は、その種類で探す
+  const { alternativeRequest, alternativeRequestFromRoutine } = await import('../src/lib/services/alternatives-service');
+  const routine = (bad: Product) => ({ badProducts: [bad], safeProducts: [usable], currentlyUsing: [] });
+  assert.strictEqual(alternativeRequestFromRoutine(routine(gentle)), null);
+  assert.ok(alternativeRequestFromRoutine(routine(mixed)));
+  assert.strictEqual(alternativeRequest('化粧水で代わりを探して', routine(gentle))?.category, 'toner');
 });
