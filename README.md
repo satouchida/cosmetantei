@@ -154,6 +154,21 @@ pnpm dev
 `pnpm dev` runs `scripts/dev.mjs`. It loads `.dev.vars` into the environment, then starts
 `next dev` on http://localhost:3001. Without `CF_AIG_TOKEN` the AI features can't call Gemini.
 
+To build the Worker (`pnpm build:cloudflare`), fetch the reading dictionary once:
+
+```sh
+pnpm fetch:sudachi                    # SudachiDict CSVs into data/sudachi/csv/ (about 35 MB download)
+pnpm build:cloudflare                 # runs build:readings, then the OpenNext build
+```
+
+The reading dictionary turns kanji words into katakana so searches match in any script. It is
+built from SudachiDict (Apache License 2.0), pinned with SHA-256 digests in
+`scripts/sudachi-pins.mts`. The CSVs (`data/sudachi/`) and the generated files
+(`public/readings/v1/*.json`) stay out of Git. The licence texts
+(`public/readings/v1/SudachiDict-LEGAL.txt` and `SudachiDict-LICENSE-2.0.txt`) are committed, so
+the link in Terms Art. 11(5) works in `pnpm dev` and `pnpm build` too. `pnpm dev`, `pnpm build`,
+`pnpm test` and `pnpm gate` don't need the dictionary; without it, searches just skip kanji readings.
+
 | Command | What it does |
 | --- | --- |
 | `pnpm dev` | Next dev server on http://localhost:3001; loads `.dev.vars` |
@@ -164,7 +179,9 @@ pnpm dev
 | `pnpm lint` | ESLint |
 | `pnpm check:responsive` | Layout check at 7 screen sizes, with `pnpm dev` running (see [Responsive check](#responsive-check)) |
 | `pnpm build` | Next production build |
-| `pnpm build:cloudflare` | Build the Worker into `.open-next/` |
+| `pnpm fetch:sudachi` | Download the pinned SudachiDict files into `data/sudachi/csv/` and check their SHA-256; files already there and verified are not downloaded again |
+| `pnpm build:readings` | Build the reading dictionary (`public/readings/v1/*.json`) from `data/sudachi/csv/`; fails with a hint to run `pnpm fetch:sudachi` if it is missing |
+| `pnpm build:cloudflare` | `build:readings`, then build the Worker into `.open-next/` |
 | `pnpm preview` | Build output run locally in `workerd` |
 | `pnpm deploy` | Deploy the existing `.open-next/` build to Cloudflare (`opennextjs-cloudflare deploy`). It doesn't build: run `pnpm build:cloudflare` first, or the previous build goes live |
 
@@ -330,9 +347,16 @@ and `docs/plans/ai-call-limits.md`.
 Deploys are manual. Set the secrets first (see above), then:
 
 ```sh
+pnpm run fetch:sudachi        # once per clone, and after the pinned version in scripts/sudachi-pins.mts changes
 pnpm run build:cloudflare
 pnpm run deploy
 ```
+
+- **Reading dictionary:** `build:cloudflare` stops if `data/sudachi/csv/` is missing; run
+  `pnpm fetch:sudachi`. To move to a new SudachiDict version, update the URLs and SHA-256 digests
+  in `scripts/sudachi-pins.mts`, replace the two committed licence texts in `public/readings/v1/`
+  with the new version's `LEGAL` and `LICENSE-2.0.txt` (the build checks they match), and run
+  `pnpm fetch:sudachi` again. CI caches `data/sudachi/csv/` by the hash of that file.
 
 - **Custom domain:** the `routes` entry for `cosmetantei.app` in `wrangler.toml` is **commented
   out**. Enable it once the domain's zone is in the Cloudflare account; deploying with it enabled

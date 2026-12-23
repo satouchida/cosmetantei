@@ -16,6 +16,7 @@
     "gate": "tsx tests/gate/gate.ts",
     "gate:update": "tsx tests/gate/gate.ts --update-golden",
     "check:responsive": "node scripts/check-responsive.mjs",
+    "fetch:sudachi": "tsx scripts/fetch-sudachi.mts",
     "build:readings": "tsx scripts/build-readings.mts",
     "build:cloudflare": "tsx scripts/build-readings.mts && opennextjs-cloudflare build",
     "preview": "opennextjs-cloudflare preview",

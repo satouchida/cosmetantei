@@ -19059,6 +19059,225 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
   }
 });
 
+test('331. SudachiDict is fetched from pinned URLs and checked by SHA-256 before anything lands in data/sudachi/csv/; a second run downloads nothing; build:readings asks for `pnpm fetch:sudachi` when the dictionary is missing, keeps the committed licence texts (Terms Art. 11(5)) and only replaces its generated files; CI builds the Worker with the cached dictionary (owner 2026-12-19)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const { deflateRawSync, crc32 } = await import('node:zlib');
+  const { spawnSync } = await import('node:child_process');
+  const fetchPath = '../scripts/fetch-sudachi.mts';
+  const buildPath = '../scripts/build-readings.mts';
+  const pinsPath = '../scripts/sudachi-pins.mts';
+  const { fetchSudachi } = (await import(fetchPath)) as {
+    fetchSudachi: (dir: string, files: unknown[], fetchImpl: typeof fetch, log: (line: string) => void, retryDelayMs?: number) => Promise<string[]>;
+  };
+  const { readingsBuildProblem, buildReadings } = (await import(buildPath)) as {
+    readingsBuildProblem: (root: string) => string | null;
+    buildReadings: (root: string) => Promise<void>;
+  };
+  const { SUDACHI_FILES, legalFileName } = (await import(pinsPath)) as {
+    SUDACHI_FILES: { name: string; url: string; sha256: string; archiveSha256?: string }[];
+    legalFileName: (name: string) => string;
+  };
+  const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+  // 1つのファイルを deflate で入れた zip（SudachiDict の sudachidict-raw と同じ形）
+  const zipOf = (name: string, content: Buffer): Buffer => {
+    const data = deflateRawSync(content);
+    const nameBytes = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc32(content), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(content.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc32(content), 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(content.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    const dirOffset = local.length + nameBytes.length + data.length;
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(1, 8);
+    end.writeUInt16LE(1, 10);
+    end.writeUInt32LE(central.length + nameBytes.length, 12);
+    end.writeUInt32LE(dirOffset, 16);
+    return Buffer.concat([local, nameBytes, data, central, nameBytes, end]);
+  };
+
+  // 本物の固定値：版のある S3 の zip と、タグのコミットの LEGAL・LICENSE。SHA-256 は 64桁の16進
+  assert.deepStrictEqual(SUDACHI_FILES.map((f) => f.name), ['small_lex.csv', 'core_lex.csv', 'LEGAL', 'LICENSE-2.0.txt']);
+  for (const f of SUDACHI_FILES) {
+    assert.match(f.sha256, /^[0-9a-f]{64}$/);
+    if (f.archiveSha256) assert.match(f.url, /^https:\/\/sudachi\.s3\.ap-northeast-1\.amazonaws\.com\/sudachidict-raw\/\d{8}\/(small|core)_lex\.zip$/);
+    else assert.match(f.url, /^https:\/\/raw\.githubusercontent\.com\/WorksApplications\/SudachiDict\/[0-9a-f]{40}\//);
+  }
+
+  // リポジトリに入っているライセンスの文：固定値と同じもの。.gitignore で外れていない。規約のリンク先
+  for (const name of ['LEGAL', 'LICENSE-2.0.txt']) {
+    const committed = `public/readings/v1/${legalFileName(name)}`;
+    assert.strictEqual(sha(fs.readFileSync(committed)), SUDACHI_FILES.find((f) => f.name === name)!.sha256, committed);
+    assert.strictEqual(spawnSync('git', ['check-ignore', '-q', committed]).status, 1, `${committed} must not be git-ignored`);
+  }
+  assert.strictEqual(spawnSync('git', ['check-ignore', '-q', 'public/readings/v1/4e00-0.json']).status, 0, 'generated shards stay out of Git');
+  assert.strictEqual(spawnSync('git', ['check-ignore', '-q', 'data/sudachi/.download/core_lex.csv']).status, 0, 'raw CSVs stay out of Git');
+  assert.match(fs.readFileSync('src/app/terms/page.tsx', 'utf8'), /href="\/readings\/v1\/SudachiDict-LEGAL\.txt"/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sudachi-'));
+  try {
+    const csv = Buffer.from('化粧,0,0,5000,化粧,名詞,普通名詞,一般,*,*,*,ケショウ\n');
+    const legal = Buffer.from('LEGAL NOTICE INFORMATION\n');
+    const files = [
+      { name: 'small_lex.csv', url: 'https://example.test/20990101/small_lex.zip', archiveSha256: '', sha256: sha(csv) },
+      { name: 'LEGAL', url: 'https://example.test/LEGAL', sha256: sha(legal) },
+    ];
+    const zip = zipOf('small_lex.csv', csv);
+    files[0].archiveSha256 = sha(zip);
+    let served: Record<string, Buffer> = { 'https://example.test/20990101/small_lex.zip': zip, 'https://example.test/LEGAL': legal };
+    const calls: string[] = [];
+    let failures: Response[] = [];
+    let duringFetch: (() => void) | null = null;
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(String(input));
+      duringFetch?.();
+      assert.ok(init?.signal instanceof AbortSignal, 'Every download has a time limit');
+      const failure = failures.shift();
+      if (failure) return failure;
+      const body = served[String(input)];
+      return body ? new Response(new Uint8Array(body)) : new Response('missing', { status: 404 });
+    }) as typeof fetch;
+    const dir = path.join(tmp, 'data/sudachi/csv');
+    const quiet = () => {};
+
+    // 1回目：取ってきて確かめ、置く。取ってくる途中の場所は残さない
+    assert.deepStrictEqual(await fetchSudachi(dir, files, fakeFetch, quiet, 0), ['small_lex.csv', 'LEGAL']);
+    assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'small_lex.csv')), csv);
+    assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'LEGAL')), legal);
+    assert.deepStrictEqual(calls, ['https://example.test/20990101/small_lex.zip', 'https://example.test/LEGAL']);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['LEGAL', 'small_lex.csv']);
+    // 2回目：置いてあって SHA-256 が合うので、通信しない
+    calls.length = 0;
+    assert.deepStrictEqual(await fetchSudachi(dir, files, fakeFetch, quiet, 0), []);
+    assert.deepStrictEqual(calls, []);
+    // 置いてあっても壊れている（途中で止まった・書き換えた）：取り直す
+    fs.writeFileSync(path.join(dir, 'LEGAL'), 'truncated');
+    assert.deepStrictEqual(await fetchSudachi(dir, files, fakeFetch, quiet, 0), ['LEGAL']);
+    assert.deepStrictEqual(fs.readFileSync(path.join(dir, 'LEGAL')), legal);
+    assert.deepStrictEqual(calls, ['https://example.test/LEGAL']);
+
+    // 書き換えられた zip・ファイル：SHA-256 が合わないので止まり、data/sudachi/csv/ には何も置かない
+    fs.rmSync(dir, { recursive: true, force: true });
+    served = { 'https://example.test/20990101/small_lex.zip': zipOf('small_lex.csv', Buffer.from('偽,0,0,1,偽,名詞,普通名詞,一般,*,*,*,ニセ\n')), 'https://example.test/LEGAL': legal };
+    await assert.rejects(fetchSudachi(dir, files, fakeFetch, quiet, 0), /SHA-256 [0-9a-f]{64} does not match the pinned/);
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+    served = { 'https://example.test/20990101/small_lex.zip': zip, 'https://example.test/LEGAL': Buffer.from('changed') };
+    await assert.rejects(fetchSudachi(dir, files, fakeFetch, quiet, 0), /LEGAL: SHA-256 [0-9a-f]{64} does not match the pinned/);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['small_lex.csv']);
+    // zip は合っているのに、中身が固定値と違う（取り出した後の SHA-256 でも止まる）
+    fs.rmSync(path.join(tmp, 'data'), { recursive: true, force: true });
+    served = { 'https://example.test/20990101/small_lex.zip': zip, 'https://example.test/LEGAL': legal };
+    await assert.rejects(fetchSudachi(dir, [{ ...files[0], sha256: sha('other') }], fakeFetch, quiet, 0), /small_lex\.csv SHA-256 [0-9a-f]{64} does not match the pinned/);
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+    // 途中で切れた zip：取り出せないので止まり、何も置かない
+    served = { 'https://example.test/20990101/small_lex.zip': zip.subarray(0, zip.length - 30), 'https://example.test/LEGAL': legal };
+    await assert.rejects(fetchSudachi(dir, [{ ...files[0], archiveSha256: sha(zip.subarray(0, zip.length - 30)) }], fakeFetch, quiet, 0));
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+    // 一時的に取れない（503・429）：やり直して取れる
+    served = { 'https://example.test/20990101/small_lex.zip': zip, 'https://example.test/LEGAL': legal };
+    failures = [new Response('busy', { status: 503 }), new Response('slow down', { status: 429 })];
+    calls.length = 0;
+    assert.deepStrictEqual(await fetchSudachi(dir, [files[1]], fakeFetch, quiet, 0), ['LEGAL']);
+    assert.strictEqual(calls.length, 3);
+    // 3回とも取れない：止まる
+    fs.rmSync(dir, { recursive: true, force: true });
+    failures = [503, 503, 503].map((status) => new Response('busy', { status }));
+    calls.length = 0;
+    await assert.rejects(fetchSudachi(dir, [files[1]], fakeFetch, quiet, 0), /HTTP 503/);
+    assert.strictEqual(calls.length, 3);
+    // 無い（404）・書き換えられた：やり直さずに止まる
+    failures = [];
+    served = {};
+    calls.length = 0;
+    await assert.rejects(fetchSudachi(dir, files, fakeFetch, quiet, 0), /HTTP 404/);
+    assert.strictEqual(calls.length, 1);
+    served = { 'https://example.test/LEGAL': Buffer.from('changed') };
+    calls.length = 0;
+    await assert.rejects(fetchSudachi(dir, [files[1]], fakeFetch, quiet, 0), /does not match the pinned/);
+    assert.strictEqual(calls.length, 1);
+    // data/sudachi/csv がシンボリックリンク：リンク先に置く（途中のファイルもリンク先の中）
+    const real = path.join(tmp, 'elsewhere');
+    fs.mkdirSync(real);
+    fs.rmSync(path.join(tmp, 'data'), { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    fs.symlinkSync(real, dir);
+    served = { 'https://example.test/LEGAL': legal };
+    let stagedInTarget = false;
+    duringFetch = () => (stagedInTarget = fs.existsSync(path.join(real, '.download')));
+    assert.deepStrictEqual(await fetchSudachi(dir, [files[1]], fakeFetch, quiet, 0), ['LEGAL']);
+    duringFetch = null;
+    assert.ok(stagedInTarget, 'Downloads are staged on the same disk as the target, so the rename cannot fail with EXDEV');
+    assert.deepStrictEqual(fs.readdirSync(real), ['LEGAL']);
+
+    // build:readings：辞書が無ければ pnpm fetch:sudachi を案内する（手元専用の計画のファイルは書かない）
+    const root = path.join(tmp, 'repo');
+    fs.mkdirSync(root);
+    const missing = readingsBuildProblem(root)!;
+    assert.match(missing, /small_lex\.csv, core_lex\.csv, LEGAL, LICENSE-2\.0\.txt not found/);
+    assert.match(missing, /Run `pnpm fetch:sudachi` first/);
+    assert.doesNotMatch(missing, /docs\/plans/);
+    await assert.rejects(buildReadings(root), /pnpm fetch:sudachi/);
+
+    // 辞書がある：読みのファイルを作り直し、リポジトリに入っているライセンスの文は消さない
+    const src = path.join(root, 'data/sudachi/csv');
+    const out = path.join(root, 'public/readings/v1');
+    fs.mkdirSync(src, { recursive: true });
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(src, 'small_lex.csv'), csv);
+    fs.writeFileSync(path.join(src, 'core_lex.csv'), '粘膜,0,0,6000,粘膜,名詞,普通名詞,一般,*,*,*,ネンマク\n');
+    fs.writeFileSync(path.join(src, 'LEGAL'), legal);
+    fs.writeFileSync(path.join(src, 'LICENSE-2.0.txt'), 'Apache License\n');
+    fs.writeFileSync(path.join(out, 'SudachiDict-LEGAL.txt'), legal);
+    fs.writeFileSync(path.join(out, 'SudachiDict-LICENSE-2.0.txt'), 'Apache License\n');
+    fs.writeFileSync(path.join(out, 'old.json'), '{}');
+    assert.strictEqual(readingsBuildProblem(root), null);
+    const log = console.log;
+    console.log = () => {};
+    try {
+      await buildReadings(root);
+    } finally {
+      console.log = log;
+    }
+    const written = fs.readdirSync(out).sort();
+    assert.ok(!written.includes('old.json'), 'Old generated files are removed');
+    assert.ok(written.includes('index.json'));
+    assert.deepStrictEqual(written.filter((f) => f.startsWith('SudachiDict-')), ['SudachiDict-LEGAL.txt', 'SudachiDict-LICENSE-2.0.txt']);
+    assert.deepStrictEqual(fs.readFileSync(path.join(out, 'SudachiDict-LEGAL.txt')), legal);
+    const shards = written.filter((f) => f.endsWith('.json') && f !== 'index.json');
+    const words = Object.assign({}, ...shards.map((f) => JSON.parse(fs.readFileSync(path.join(out, f), 'utf8'))));
+    assert.deepStrictEqual(words, { 化粧: 'ケショウ', 粘膜: 'ネンマク' });
+    // 取ってきたライセンスの文が、リポジトリのものと違う（版を変えたのに置き換えていない）：作らずに止まる
+    fs.writeFileSync(path.join(src, 'LEGAL'), 'newer LEGAL\n');
+    assert.match(readingsBuildProblem(root)!, /SudachiDict-LEGAL\.txt missing or different/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // package.json と CI：取ってくるコマンド、版ごとのキャッシュ、deploy と同じビルド
+  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  assert.strictEqual(pkg.scripts['fetch:sudachi'], 'tsx scripts/fetch-sudachi.mts');
+  assert.match(pkg.scripts['build:cloudflare'], /^tsx scripts\/build-readings\.mts && opennextjs-cloudflare build$/);
+  const ci = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(ci, /path: data\/sudachi\/csv\n\s+key: sudachi-\$\{\{ hashFiles\('scripts\/sudachi-pins\.mts'\) \}\}/);
+  assert.ok(ci.indexOf('pnpm fetch:sudachi') < ci.indexOf('pnpm build:cloudflare') && ci.includes('- run: pnpm build:cloudflare'));
+});
+
 test('323. Open Beauty Facts fields are checked before they are saved or shown, like a web page (page-reader.ts): a name or brand with a link, formatting, a line break or over 100 / 40 characters drops the product from name search (barcode lookup uses 「製品 (JAN: …)」 and 「ブランド未登録」 instead); a generic name with a link or an instruction is not the description; an ingredient list with one long, linked or instruction-like name is "not confirmed" and is not stored in the shared index; zero-width characters are removed first', async () => {
   const { searchOpenBeautyFacts } = await import('../src/lib/services/open-beauty-facts');
   const { fetchObfProduct } = await import('../src/lib/services/search-barcode-service');
