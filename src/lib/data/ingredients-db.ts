@@ -1,3 +1,4 @@
+import 'server-only';
 import { KnownIngredient, ReferenceLink } from '../types';
 
 /**
