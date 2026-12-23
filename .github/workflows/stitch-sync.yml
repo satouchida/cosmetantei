@@ -1,0 +1,64 @@
+name: Stitch sync
+
+# cosmetantei の運用データ（有料の呼び出しの利用量・今日と今月の見積もりの金額・エラーのログ・品質ゲート）を
+# Stitch Loop のワークスペースに送る。流れごとに context 1つを上書きする（scripts/stitch-sync.mts）。
+#
+# リポジトリの秘密情報（Settings → Secrets and variables → Actions）:
+#   STITCH_API_KEY                Stitch の API キー
+#   STITCH_WORKSPACE              送り先のワークスペースの ID（.stitch.json は公開リポジトリに入れないので）
+#   CLOUDFLARE_STITCH_READ_TOKEN  Cloudflare の API トークン。権限は Account Analytics Read と
+#                                 Workers Observability Read だけ（デプロイ用のトークンは使わない）
+
+on:
+  schedule:
+    # 19:00 UTC = 04:00 JST。予定の仕事（03:00・03:30 JST）の後
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Collect and validate only (stitch --dry-run); send nothing'
+        type: boolean
+        default: true
+
+concurrency:
+  group: stitch-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # pnpm gate の integrity は origin/main と比べる
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # ゲートが失敗しても、その結果を送るので止めない（gate-report.json に verdict が残る）
+      - name: Quality gate
+        run: pnpm gate || echo "gate exited $?"
+      - name: Install Stitch CLI
+        # context は Loop の資源で、新しいマシンでは「"context" requires Loop」で断られる
+        run: |
+          npm install -g @google/stitch@0.14.1
+          stitch enable loop --quiet
+      - name: Send to Stitch Loop
+        env:
+          STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
+          STITCH_WORKSPACE: ${{ secrets.STITCH_WORKSPACE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STITCH_READ_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            pnpm exec tsx scripts/stitch-sync.mts --dry-run
+          else
+            pnpm exec tsx scripts/stitch-sync.mts
+          fi
