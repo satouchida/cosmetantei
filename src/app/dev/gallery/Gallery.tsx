@@ -11,6 +11,7 @@ import { DifferentialResultCard } from '@/components/chat/DifferentialResultCard
 import { CurrentUseResultCard } from '@/components/chat/CurrentUseResultCard';
 import { PriceResultCard } from '@/components/chat/PriceResultCard';
 import { SpendLimitNotice } from '@/components/chat/SpendLimitNotice';
+import { InAppBrowserBanner } from '@/components/chat/InAppBrowserBanner';
 import { SPEND_LIMIT_REASONS } from '@/lib/spend-limit';
 import { AmazonAlternativeCard } from '@/components/chat/AmazonAlternativeCard';
 import { RoutineSidebar } from '@/components/routine/RoutineSidebar';
@@ -60,6 +61,13 @@ export interface GalleryResults {
 const noop = () => {};
 // 見本の画面を出すたびに変わらないよう、日時は固定する
 const NOW = Date.parse('2026-10-21T09:00:00+09:00');
+// アプリ内ブラウザの案内の見本：移すコスメが無い・リンクに入る・リンクに入りきらない（描画のたびに作り直さない）
+const HANDOFF_EMPTY = { badProducts: [], usable: [] };
+const HANDOFF_LINK = { badProducts: [melano], usable: [curel, ihada].map((product) => ({ product, addedAt: NOW, inUse: true })) };
+const HANDOFF_TOO_LARGE = {
+  badProducts: Array.from({ length: 24 }, (_, i) => ({ ...longJapanese, id: `obf_gallery_${i}`, name: `${longJapanese.name} ${i + 1}` })),
+  usable: usableEntries(NOW),
+};
 
 /** チャットの返信の吹き出し（MessageBubble と同じ幅・余白。結果のカードは幅いっぱい。文字が大きいときにアイコンを隠すのも同じ） */
 function Bubble({ children, card = true }: { children: React.ReactNode; card?: boolean }) {
@@ -379,6 +387,18 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
           <Bubble>
             <PriceResultCard result={priceUnavailable} />
           </Bubble>
+        </div>
+      ),
+    },
+    {
+      id: 'in-app-browser-banner',
+      title: 'アプリ内ブラウザの案内（移すコスメなし・リンク・入りきらない。「〜に移す」で開く）',
+      layout: 'chat',
+      render: () => (
+        <div className="max-w-[720px] mx-auto flex flex-col gap-4">
+          <InAppBrowserBanner forceApp="instagram" snapshot={HANDOFF_EMPTY} onOpenExport={noop} />
+          <InAppBrowserBanner forceApp="line" snapshot={HANDOFF_LINK} onOpenExport={noop} />
+          <InAppBrowserBanner forceApp="threads" snapshot={HANDOFF_TOO_LARGE} onOpenExport={noop} />
         </div>
       ),
     },

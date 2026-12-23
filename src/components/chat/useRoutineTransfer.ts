@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { ChatMessage, Product } from '@/lib/types';
 import { splitCulprits } from '@/lib/culprit-groups';
 import { getUsableSnapshot, isPersistable, MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
-import { isSampleProduct } from '@/lib/sample-routine';
 import {
   getExportReminderOffServerSnapshot,
   isExportReminderOff,
@@ -10,6 +9,7 @@ import {
   subscribeExportReminderOff,
 } from '@/lib/client/export-reminder';
 import { decodeShareFragment, isEmptySnapshot, RoutineSnapshot, shareFragment } from '@/lib/routine-share';
+import { exportableSnapshot } from '@/lib/routine-handoff';
 import {
   appendProducts,
   appendStats,
@@ -117,11 +117,8 @@ export function useRoutineTransfer({
     const latest = [...messages].reverse().find((m) => !m.sample && m.differentialAnalysis)?.differentialAnalysis;
     setIsSidebarOpen(false);
     setRoutineExport({
-      // サンプル（sample_・sessionOnly）は書き出さない（読み込むと保存されてしまう。画像では「保存しない製品」とも数えない）
-      snapshot: {
-        badProducts: badProducts.filter((p) => !isSampleProduct(p)),
-        usable: usable.filter((e) => !e.sessionOnly && !isSampleProduct(e.product)),
-      },
+      // サンプル（sample_・sessionOnly）は書き出さない（routine-handoff.ts。アプリ内ブラウザから移すリンクと同じ）
+      snapshot: exportableSnapshot(badProducts, usable),
       // 画像では「気をつけたい成分」と書くので、刺激の報告が少ない成分は入れない
       culprits: latest ? splitCulprits(latest.culprits).candidates.map((c) => c.nameJa) : [],
     });
