@@ -12932,7 +12932,7 @@ test('194. 「グリセリンフリー」「パラベンフリー」 avoid that 
   assert.match(read('src/components/chat/AnalysisCardHeader.tsx'), /\{brandLine\(product\)\}/);
   // リストの行は shownLabels（お店の商品は listingCardLabels、ほかは brandLine。docs/plans/shop-card-names-day3.md「Step 5」）
   assert.match(read('src/components/routine/ProductRow.tsx'), /const labels = shownLabels\(product\)[\s\S]*\{labels\.brand\}/);
-  assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 2);
+  assert.strictEqual((read('src/components/chat/DifferentialResultCard.tsx').match(/\{shownProductLabel\(p\)\}/g) ?? []).length, 3);
   for (const f of ['src/components/chat/AnalysisCardHeader.tsx', 'src/components/routine/ProductRow.tsx', 'src/components/chat/DifferentialResultCard.tsx', 'src/components/chat/AmazonAlternativeCard.tsx', 'src/components/search/ShopProductSummary.tsx', 'src/components/chat/ProductSuggestionCard.tsx']) {
     assert.doesNotMatch(read(f), /\{(p|product)\.brand\}/, f);
   }
@@ -19017,7 +19017,426 @@ test('313. A browser that cannot keep the session cookie gets a plain notice ins
   }
 });
 
-test('314. In-app browser detection, handoff banner states, RoutineExportDialog WebView/clipboard fallbacks, and BugReportLink copyable email fallback', async () => {
+test('314. Yahoo! JAPAN\'s EEA block page (a cron run that landed in a European data center, Workers Logs 2026-12-22 18:00 UTC) logs one plain warning instead of an error per call, stops calling Yahoo! from that isolate for 10 minutes (Rakuten still runs), and a saved Yahoo! product whose refresh could not reach Yahoo! is a temporary failure, not "gone"', async () => {
+  const { yahooItemSearch, yahooOffers, rakutenItemSearch, resetShopRegionBlockForTests } = await import('../src/lib/services/shop-apis');
+  const { matchingShopItems } = await import('../src/lib/services/shop-ingredients');
+  const { refreshNextProduct } = await import('../src/lib/services/seeding');
+  const { rememberVerifiedProducts, resetVerifiedIndexStateForTests, verifiedIndexEntries } = await import('../src/lib/data/cosmetics-db');
+  const { cacheGetJSON, cachePutJSON } = await import('../src/lib/server/cache');
+  const names = ['YAHOO_CLIENT_ID', 'RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY'] as const;
+  const saved = names.map((n) => process.env[n]);
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const originalWarn = console.warn;
+  const originalLog = console.log;
+  const realNow = Date.now;
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  console.error = (...args: unknown[]) => void errors.push(args.map(String).join(' '));
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
+  console.log = () => {};
+  const hosts: string[] = [];
+  // Cloudflare が返す Yahoo! JAPAN の EEA のページ（Workers Logs の head: "EEA - Yahoo! JAPAN ..."）
+  const eeaPage = () =>
+    new Response('<!DOCTYPE html><html><head><title>EEA - Yahoo! JAPAN</title></head><body><p>Yahoo! JAPAN is not available in the EEA.</p></body></html>', {
+      status: 403,
+      headers: { 'content-type': 'text/html', server: 'cloudflare' },
+    });
+  let yahooAnswer: () => Response = eeaPage;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'shopping.yahooapis.jp') return yahooAnswer();
+    if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  process.env.YAHOO_CLIENT_ID = 'test-yahoo-client-314';
+  process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app-314';
+  process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-access-314';
+  resetShopRegionBlockForTests();
+  try {
+    // 1回目：失敗（null）。エラーではなく、理由の分かる警告を1行（検索語・キーは出さない）
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /^Yahoo item search refused: Yahoo! JAPAN does not serve the EEA, .*Cloudflare data center.* 10 minutes$/);
+    assert.ok(!/T314|test-yahoo/.test(warnings[0]), warnings[0]);
+    // 同時に送っていた呼び出しが後から断られても、警告は1回だけ
+    resetShopRegionBlockForTests();
+    warnings.length = 0;
+    assert.deepStrictEqual(await Promise.all([yahooItemSearch('キュレル T314'), yahooItemSearch('ミノン T314')]), [null, null]);
+    assert.strictEqual(warnings.length, 1);
+    // このアイソレートでは、しばらく Yahoo! を呼ばない（価格の検索も同じ）。楽天は今までどおり呼ぶ
+    hosts.length = 0;
+    assert.strictEqual(await yahooOffers('キュレル T314 クリーム'), null);
+    assert.deepStrictEqual(await rakutenItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['openapi.rakuten.co.jp']);
+    assert.strictEqual(warnings.length, 1, 'Logged once, not per call');
+    // お店の商品を集めるところは、Yahoo! を調べられなかったことを返す
+    const matches = await matchingShopItems('キュレル 潤浸保湿 T314 クリーム');
+    assert.ok(matches, 'The brand resolves');
+    assert.strictEqual(matches!.yahooFailed, true);
+    assert.deepStrictEqual(matches!.yahoo, []);
+
+    // 10分たったら、また Yahoo! を呼ぶ
+    const later = realNow() + 10 * 60_000 + 1;
+    Date.now = () => later;
+    yahooAnswer = () => Response.json({ hits: [] });
+    hosts.length = 0;
+    assert.deepStrictEqual(await yahooItemSearch('キュレル T314'), []);
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    assert.strictEqual((await matchingShopItems('キュレル 潤浸保湿 T314 クリーム'))?.yahooFailed, undefined);
+    Date.now = realNow;
+
+    // ほかの 403 のページでは止めない（今までどおりエラーを出し、次もまた呼ぶ。test 150）
+    resetShopRegionBlockForTests();
+    yahooAnswer = () => new Response('<html><title>403 Forbidden</title></html>', { status: 403, headers: { 'content-type': 'text/html', server: 'cloudflare' } });
+    assert.strictEqual(await yahooItemSearch('キュレル T314'), null);
+    assert.match(errors.at(-1) ?? '', /^Yahoo item search failed: 403 \{/);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+    // 楽天の 403 の HTML は、EEA の文があっても Yahoo! の地域の断りとは見なさない
+    yahooAnswer = eeaPage;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      hosts.push(url.hostname);
+      return url.hostname === 'shopping.yahooapis.jp' ? Response.json({ hits: [] }) : eeaPage();
+    }) as typeof fetch;
+    warnings.length = 0;
+    assert.strictEqual(await rakutenItemSearch('キュレル T314'), null);
+    assert.deepStrictEqual(warnings, []);
+    hosts.length = 0;
+    await yahooItemSearch('キュレル T314');
+    assert.deepStrictEqual(hosts, ['shopping.yahooapis.jp']);
+
+    // 毎日の調べ直し：Yahoo! の商品説明で保存した製品は、Yahoo! に断られても「もう無い」とせず、一時的な失敗にする
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'shopping.yahooapis.jp') return eeaPage();
+      if (url.hostname === 'openapi.rakuten.co.jp') return Response.json({ items: [] });
+      return new Response('offline in tests', { status: 503 });
+    }) as typeof fetch;
+    resetShopRegionBlockForTests();
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+    const DAY = 24 * 60 * 60 * 1000;
+    const t0 = Date.UTC(2026, 10, 20, 18);
+    const now = t0 + 24 * DAY;
+    const stored = {
+      ...verifiedProduct({ id: 'yahoo_4901301000314', name: 'キュレル 潤浸保湿 T314 クリーム 40g', brand: 'キュレル', category: 'cream' }),
+      ingredientSource: 'shop_yahoo' as const,
+      sourceUrl: 'https://store.shopping.yahoo.co.jp/kao/314.html',
+    };
+    await rememberVerifiedProducts([stored], { now: t0 });
+    assert.deepStrictEqual(await refreshNextProduct(now), { result: 'failed', paid: false, productId: stored.id });
+    // 期限で捨てる印（もう無い製品）は付けない。保存した日時もそのまま
+    const gone = (await cacheGetJSON<Record<string, number>>('seed:refresh:gone', { fresh: true })) ?? {};
+    assert.strictEqual(gone[stored.id], undefined);
+    assert.strictEqual((await verifiedIndexEntries(now)).find((e) => e.product.id === stored.id)?.savedAt, t0);
+
+    // 自動の保存（SELF で呼ぶ fetch）を東京の近くで動かす（予定の仕事そのものには placement が効かない）
+    const toml = (await import('node:fs')).readFileSync('wrangler.toml', 'utf8');
+    assert.match(toml, /^\[placement\]\nregion = "gcp:asia-northeast1"$/m);
+    assert.match(toml, /^\[\[services\]\]\nbinding = "SELF"\nservice = "cosmetantei"$/m);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+    console.warn = originalWarn;
+    console.log = originalLog;
+    Date.now = realNow;
+    resetShopRegionBlockForTests();
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])));
+    await cachePutJSON(VERIFIED_INDEX_KEY, [], 60);
+    resetVerifiedIndexStateForTests();
+  }
+});
+
+test('324. Stitch sync: usage rows are priced like the spend cap (Gemini cached input at the cached price, thought tokens as output, the 2027-01-01 price step), capped and cache_hit cost nothing, web searches count ok and error, and the spend snapshot gives the share of SPEND_BUDGET_USD', async () => {
+  const { estimateCostMicros, spendSnapshot, parseBudget, usageSql, utcPeriodStarts } = await import('../scripts/stitch-sync-lib');
+  const row = (over: Record<string, unknown>) => ({
+    route: '/api/chat', kind: 'gemini', task: 'chat_reply', model: 'gemini-3.8-flash', outcome: 'ok',
+    calls: 1, prompt_tokens: 0, output_tokens: 0, thought_tokens: 0, cached_tokens: 0, ms: 0, ...over,
+  });
+  const dec17 = Date.UTC(2026, 11, 17, 9);
+  const gemini = row({ calls: 3, prompt_tokens: 1_000_000, cached_tokens: 200_000, output_tokens: 100_000, thought_tokens: 100_000 });
+  assert.strictEqual(estimateCostMicros(gemini, dec17), 800_000 * 0.75 + 200_000 * 0.075 + 200_000 * 3.75);
+  assert.strictEqual(estimateCostMicros(gemini, Date.UTC(2027, 0, 2)), 800_000 * 1.5 + 200_000 * 0.15 + 200_000 * 7.5);
+  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'capped' }, dec17), 0);
+  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'cache_hit' }, dec17), 0);
+  const exa = row({ kind: 'web_search', task: 'web_search', model: 'exa', calls: 10 });
+  assert.strictEqual(estimateCostMicros(exa, dec17), 73_500);
+  assert.strictEqual(estimateCostMicros(row({ kind: 'web_search', model: 'linkup', outcome: 'error', calls: 2 }), dec17), 10_500);
+  assert.strictEqual(estimateCostMicros(row({ kind: 'workers_ai', model: '@cf/cloudflare/clef', calls: 4, prompt_tokens: 1000 }), dec17), 240);
+
+  assert.deepStrictEqual(parseBudget('10/100'), { day: 10, month: 100 });
+  assert.strictEqual(parseBudget('ten'), null);
+  assert.deepStrictEqual(utcPeriodStarts(dec17), { day: '2026-12-17T00:00:00.000Z', month: '2026-12-01T00:00:00.000Z' });
+  const { usageSnapshot } = await import('../scripts/stitch-sync-lib');
+  const usage = usageSnapshot([gemini, exa, row({ kind: 'web_search', model: 'newsearch', calls: 7 })], { from: 'a', to: 'b' }, dec17);
+  assert.deepStrictEqual(usage.totals, { calls: 20, est_cost_usd: 1.4385, unpriced_calls: 7 });
+  const capped = row({ outcome: 'capped', calls: 5 });
+  const snap = spendSnapshot([gemini, exa, capped], [gemini, exa, capped, gemini], { day: 10, month: 100 }, dec17, 0.5);
+  assert.strictEqual(snap.today.est_cost_usd, 1.4385);
+  assert.strictEqual(snap.today.budget_share, 0.144);
+  assert.strictEqual(snap.today.tightened, false);
+  assert.deepStrictEqual(snap.today.by_kind.gemini, { calls: 8, capped: 5, est_cost_usd: 1.365 });
+  assert.strictEqual(snap.month.est_cost_usd, 2.8035);
+  assert.strictEqual(spendSnapshot([gemini], [], { day: 2, month: 100 }, dec17, 0.5).today.tightened, true);
+  assert.strictEqual(spendSnapshot([gemini], [], null, dec17, 0.5).today.budget_share, null);
+
+  // SQL に入るのは ISO の UTC 時刻だけ
+  assert.match(usageSql('2026-12-16T09:00:00.000Z', '2026-12-17T09:00:00.000Z'), /timestamp >= toDateTime\('2026-12-16 09:00:00'\) AND timestamp < toDateTime\('2026-12-17 09:00:00'\)/);
+  assert.throws(() => usageSql("2026-12-16'; DROP TABLE x; --", '2026-12-17T09:00:00.000Z'));
+});
+
+test('325. Stitch sync: log lines are masked before they leave (URLs cut to host and first path segment, request paths to three segments, email addresses, long digit runs such as barcodes), grouped by message shape, and [trusted-sites] lines are counted per host', async () => {
+  const { sanitizeMessage, errorSnapshot } = await import('../scripts/stitch-sync-lib');
+  // URL はホストと最初の段まで（パス・クエリの検索語や商品名は残さない）
+  assert.strictEqual(
+    sanitizeMessage('Fetch https://shop.example/search/%E6%95%8F%E6%84%9F%E8%82%8C/page?q=敏感肌#top failed for a.b+c@mail.example.jp code 4901234567894'),
+    'Fetch https://shop.example/search/… failed for <email> code <digits>'
+  );
+  assert.strictEqual(sanitizeMessage('read https://www.kose.co.jp/ ok'), 'read https://www.kose.co.jp/ ok');
+  assert.strictEqual(sanitizeMessage('bad http://[::1 url'), 'bad <url> url');
+  assert.strictEqual(sanitizeMessage('x '.repeat(200)).length, 300);
+  // アプリ自身の文言は ASCII だけ。混ざった商品名・成分名は <text>、IP と鍵のような長い並びも伏せる（時刻は残す）
+  assert.strictEqual(
+    sanitizeMessage('Parse failed for 敏感肌用 ローション from 203.0.113.7 / 2001:db8::1 key dummyTokenValue0123456789abcdef at 12:30:45'),
+    'Parse failed for <text> <text> from <ip> / <ip> key <token> at 12:30:45'
+  );
+  const at = (h: number) => Date.UTC(2026, 11, 17, h);
+  const events = [
+    { timestamp: at(1), $metadata: { level: 'error', message: 'Gemini timed out after 1200 ms', trigger: 'POST /api/chat' } },
+    { timestamp: at(3), $metadata: { level: 'error', message: 'Gemini timed out after 3400 ms', trigger: 'GET /api/products/search/extra?q=敏感肌' } },
+    { timestamp: at(2), $metadata: { level: 'warn', message: 'Web search skipped: spend cap reached' } },
+    { timestamp: at(2), $metadata: { level: 'error' } },
+  ];
+  const trusted = [
+    { $metadata: { message: '[trusted-sites] {"trusted":true,"host":"www.kose.co.jp","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] not json' } },
+  ];
+  const snap = errorSnapshot(events, trusted, { from: 'a', to: 'b' });
+  assert.deepStrictEqual(snap.totals, { events: 4, error: 3, warn: 1, groups: 2 });
+  assert.deepStrictEqual(snap.groups[0], {
+    level: 'error', count: 2, first_seen: new Date(at(1)).toISOString(), last_seen: new Date(at(3)).toISOString(),
+    sample: 'Gemini timed out after 1200 ms', triggers: ['GET /api/products/search', 'POST /api/chat'],
+  });
+  assert.deepStrictEqual(snap.trusted_sites, {
+    lines: 4,
+    hosts: [{ host: 'blog.example', trusted: 0, untrusted: 2 }, { host: 'www.kose.co.jp', trusted: 1, untrusted: 0 }],
+  });
+});
+
+test('326. Stitch sync: a context body has only the fields stitch create context accepts, expires 14 days on, is tagged with app and stream so the next run edits it in place, and its data is cut to fit one command-line argument (counted in UTF-8 bytes); a stitch answer that failed in any way is an error, and an unreadable context list stops the run', async () => {
+  const { contextBody, fitData, findContextId, hasMorePages, listContexts, readStitchAnswer, STREAM_META, STREAM_IDS, MAX_DATA_BYTES, gateSnapshot, evalSetSummary } = await import('../scripts/stitch-sync-lib');
+  const now = Date.UTC(2026, 11, 17);
+  const body = contextBody('usage', { rows: [{ a: 1 }] }, now);
+  assert.deepStrictEqual(Object.keys(body).sort(), ['annotations', 'data', 'dataSource', 'description', 'expireTime', 'schema']);
+  assert.strictEqual(body.expireTime, '2026-12-31T00:00:00.000Z');
+  assert.deepStrictEqual(body.annotations, { app: 'cosmetantei', stream: 'usage', generator: 'scripts/stitch-sync.mts' });
+
+  const big = { window: { from: 'a', to: 'b' }, rows: Array.from({ length: 1000 }, (_, i) => ({ i, s: 'x'.repeat(100) })) };
+  const fitted = fitData(big, 10_000);
+  assert.ok(JSON.stringify(fitted).length <= 10_000);
+  assert.strictEqual(fitted.rows.length + (fitted.truncated?.rows ?? 0), 1000);
+  assert.strictEqual(fitted.rows[0].i, 0, 'the first (largest) rows are kept');
+  assert.strictEqual(big.rows.length, 1000, 'the input is not changed');
+  assert.strictEqual(fitData({ rows: [1] }).truncated, undefined);
+  // 日本語は UTF-8 で1字3バイト。引数1つの上限（128 KiB）はバイトで数える
+  const japanese = contextBody('errors', { groups: Array.from({ length: 2000 }, () => ({ sample: '成分表示の読み取りに失敗しました'.repeat(3) })) }, now);
+  assert.ok(Buffer.byteLength(JSON.stringify(japanese)) < 128 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify(japanese.data)) <= MAX_DATA_BYTES);
+  assert.ok((japanese.data.truncated?.groups ?? 0) > 0);
+  assert.strictEqual(japanese.data.generated_at, '2026-12-17T00:00:00.000Z');
+
+  const answer = {
+    success: true,
+    data: {
+      contexts: [
+        { id: 'not-ours', annotations: { app: 'other', stream: 'usage' } },
+        { name: 'workspaces/w1/contexts/ctx-usage', annotations: { app: 'cosmetantei', stream: 'usage' } },
+        { id: 'ctx-gate', annotations: { app: 'cosmetantei', stream: 'gate' } },
+      ],
+    },
+  };
+  assert.strictEqual(findContextId(answer, 'usage'), 'ctx-usage');
+  assert.strictEqual(findContextId(answer, 'gate'), 'ctx-gate');
+  assert.strictEqual(findContextId(answer, 'spend'), null);
+  assert.strictEqual(findContextId({ data: [{ id: 'flat', annotations: { app: 'cosmetantei', stream: 'errors' } }] }, 'errors'), 'flat');
+  // stitch 0.14.1 の本物の一覧の形：annotations は返らないので、流れごとの dataSource で見分ける（他の context は無視）
+  const real = {
+    success: true,
+    data: {
+      resource: 'contexts',
+      items: [
+        { id: 'ctx-site', dataSource: 'https://cosmetantei.app', description: 'Our app location', createTime: '2026-12-01T00:00:00Z', name: 'workspaces/w1/contexts/ctx-site' },
+        { id: 'ctx-spend', dataSource: STREAM_META.spend.dataSource, description: STREAM_META.spend.description, name: 'workspaces/w1/contexts/ctx-spend' },
+      ],
+      returnedCount: 2,
+      isTruncated: false,
+    },
+  };
+  assert.strictEqual(findContextId(real, 'spend'), 'ctx-spend');
+  assert.strictEqual(findContextId(real, 'usage'), null);
+  assert.strictEqual(hasMorePages(real), false);
+  assert.strictEqual(hasMorePages({ ...real, data: { ...real.data, isTruncated: true } }), true);
+  assert.strictEqual(new Set(STREAM_IDS.map((s) => STREAM_META[s].dataSource)).size, STREAM_IDS.length);
+  // 一覧が読めない答えは null（呼ぶ側が create を止め、重複を作らない）
+  assert.strictEqual(listContexts({ success: true, data: { nextPageToken: 'x' } }), null);
+  assert.deepStrictEqual(listContexts({ success: true, data: { contexts: [] } }), []);
+  // 続きのページがあれば、見つからなかった流れを create しない（重複を作らない）
+  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: 'p2' } }), true);
+  assert.strictEqual(hasMorePages({ contexts: [], nextPageToken: 'p2' }), true);
+  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: '' } }), false);
+  assert.strictEqual(hasMorePages({ success: true, data: [] }), false);
+
+  // stitch の出力：0 以外の終わり方・JSON でない・success: false・error はどれも失敗
+  assert.deepStrictEqual(readStitchAnswer('stitch x', '{"success":true,"data":{"id":"c1"}}', false), { success: true, data: { id: 'c1' } });
+  assert.throws(() => readStitchAnswer('stitch x', '{"data":{}}', true, 'boom'), /stitch x: exit boom/);
+  assert.throws(() => readStitchAnswer('stitch x', '{"error":{"code":"AUTH","message":"not signed in"}}', false), /AUTH not signed in/);
+  assert.throws(() => readStitchAnswer('stitch x', '{"success":false,"error":{"code":"VALIDATION_ERROR","message":"bad"}}', false), /VALIDATION_ERROR/);
+  assert.throws(() => readStitchAnswer('stitch x', 'Opening your browser…', false), /not JSON/);
+
+  assert.throws(() => gateSnapshot({ schema: 'other' }));
+  const gate = gateSnapshot({ schema: 'cosmetantei-gate/1', verdict: 'PASS', pass: true, checks: [{ id: 'tests', pass: true, metric: 'failed', value: 0, duration_ms: 5, log: 'x' }] });
+  assert.deepStrictEqual(gate.checks, [{ id: 'tests', pass: true, metric: 'failed', value: 0, error: null, duration_ms: 5 }]);
+  assert.deepStrictEqual(evalSetSummary('s', '{"label":"yes","items":["a","b"]}\n{"label":"no","items":["c"]}\nnot json\n'), {
+    name: 's', groups: 2, items: 3, labels: { yes: 2, no: 1 }, invalid_lines: 1,
+  });
+});
+
+test('328. Products with no known ingredients (an empty list, or only the placeholder sentence) are left out of the comparison and named, never reported as "no difference", as "compared", or as a suspect themselves; they cannot be added to either list; and ingredients rated safe are not badged 「注意成分」 (repository review 2026-12-22)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(f, 'utf8');
+  const { hasKnownIngredients } = await import('../src/lib/listed-ingredients');
+  const { alternativeRequestFromRoutine } = await import('../src/lib/services/alternatives-service');
+  const { hasProhibitedClaim } = await import('../src/lib/wording');
+  const PLACEHOLDER = '成分情報はGoogle検索およびオンラインマーケットプレイスより補完';
+  const p = (id: string, ingredients: string[], extra: Partial<Product> = {}) =>
+    verifiedProduct({ id: `t328_${id}`, name: `T328 ${id}`, category: 'toner', ingredients, ...extra });
+  const empty = p('empty', []);
+  const placeholder = p('placeholder', [PLACEHOLDER]);
+  const irritating = p('irritating', ['水', 'エタノール', '香料']);
+  const gentle = p('gentle', ['水', 'グリセリン', 'BG']);
+
+  // 1. 成分が分かる製品か
+  assert.deepStrictEqual([empty, placeholder, irritating].map(hasKnownIngredients), [false, false, true]);
+  assert.strictEqual(hasKnownIngredients(p('blank', [' ', '・', '-'])), false);
+  assert.strictEqual(hasKnownIngredients(p('actives', [], { activeIngredientsJa: ['トラネキサム酸'] })), true, 'actives count');
+  assert.strictEqual(hasKnownIngredients(p('mixed', [PLACEHOLDER, '水'])), true);
+
+  // 2. 肌荒れしたコスメの成分がどれも分からない：「差異なし」・摩擦などの助言・候補・代わりの商品を出さない
+  for (const bad of [[empty], [placeholder], [empty, placeholder]]) {
+    const r = performDifferentialAnalysis(bad, [gentle]);
+    assert.deepStrictEqual([r.badProducts, r.culprits, r.adviceJa, r.safeAlternatives], [[], [], [], []]);
+    assert.deepStrictEqual(r.notComparedProducts, bad);
+    assert.match(r.summaryJa, /成分が分からないため、比較できませんでした/);
+    assert.doesNotMatch(r.summaryJa, /差異|未登録|指定されていません/);
+    assert.ok(!hasProhibitedClaim(r.summaryJa));
+    assert.strictEqual(alternativeRequestFromRoutine({ badProducts: bad, safeProducts: [gentle], currentlyUsing: [] }), null);
+  }
+  assert.match(performDifferentialAnalysis([], [gentle]).summaryJa, /指定されていません/);
+
+  // 3. 一部だけ分からない：分かる製品だけで比べ、外した製品を伝える。登録した製品なので代わりには出さない
+  const some = performDifferentialAnalysis([irritating, placeholder], [gentle, empty]);
+  assert.deepStrictEqual(some.badProducts, [irritating]);
+  assert.deepStrictEqual(some.safeProducts, [gentle]);
+  assert.deepStrictEqual(some.notComparedProducts, [placeholder, empty]);
+  assert.deepStrictEqual(some.culprits, performDifferentialAnalysis([irritating], [gentle]).culprits);
+  assert.ok(some.culprits.length > 0 && some.culprits.every((c) => c.absenceConfirmedInSafeCount === 1));
+  assert.ok(!some.safeAlternatives.some((a) => a.id === placeholder.id || a.id === empty.id));
+  // 本物の成分に混じったプレースホルダーの文も、候補にしない
+  assert.ok(performDifferentialAnalysis([p('mixed2', [PLACEHOLDER, 'エタノール'])], []).culprits.every((c) => c.nameJa !== PLACEHOLDER));
+  // 分かる製品に差異が無くても、比べていない肌荒れしたコスメがあれば「摩擦など」と結論づけない（使えるコスメを外しただけなら結論は同じ）
+  const noDiff = performDifferentialAnalysis([gentle, empty], [gentle]);
+  assert.deepStrictEqual(noDiff.culprits, []);
+  assert.match(noDiff.summaryJa, /成分が分からない肌荒れしたコスメは比べていないため/);
+  assert.ok(![noDiff.summaryJa, ...noDiff.adviceJa].some((t) => t.includes('摩擦') || hasProhibitedClaim(t)));
+  assert.strictEqual(performDifferentialAnalysis([gentle], [gentle, empty]).summaryJa, performDifferentialAnalysis([gentle], [gentle]).summaryJa);
+  // 使えるコスメの成分だけが分からない：「比較した結果」とも「未登録」とも言わない
+  for (const safe of [empty, placeholder]) {
+    const r = performDifferentialAnalysis([irritating], [safe]);
+    assert.deepStrictEqual(r.safeProducts, []);
+    assert.match(r.summaryJa, /使えるコスメの成分が分からないため、比較による絞り込みはしていません/);
+    assert.doesNotMatch(r.summaryJa, /比較した結果|未登録/);
+    assert.ok(r.culprits.every((c) => c.absenceConfirmedInSafeCount === 0));
+  }
+  assert.ok(!('notComparedProducts' in performDifferentialAnalysis([irritating], [gentle])));
+
+  // 4. チャットの返答：結果のカードは出さず、理由と成分表示の入力を案内する
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const res = await POST(
+    new NextRequest('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.240' },
+      body: JSON.stringify({ action: 'differential', routine: { badProducts: [placeholder], safeProducts: [gentle], currentlyUsing: [] } }),
+    })
+  );
+  assert.strictEqual(res.status, 200);
+  const data = (await res.json()) as { reply: string; differentialAnalysis?: unknown; quickReplies: string[] };
+  assert.match(data.reply, /成分が分からないため、比較できませんでした/);
+  assert.ok(data.reply.includes('T328 placeholder'), 'The skipped product is named');
+  assert.strictEqual(data.differentialAnalysis, undefined);
+  assert.ok(data.quickReplies.includes('📝 成分表示を入力する'));
+
+  // 5. カード（別のプロセスで実際に描いて確かめる。tests/render-cards.tsx）
+  const { execFileSync } = await import('node:child_process');
+  const render = (requests: import('./render-cards').CardRequest[]): string[] =>
+    JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
+  const analysis = (product: Product) => ({ card: 'analysis' as const, props: { analysis: analyzeProduct(product) } });
+  const suggestion = (product: Product) => ({ card: 'suggestion' as const, props: { products: [product] } });
+  const [gentleHtml, someHtml, noDiffHtml, knownAnalysis, knownSuggestion, ...unknownCards] = render([
+    { card: 'differential', props: { result: performDifferentialAnalysis([gentle], []) } },
+    { card: 'differential', props: { result: some } },
+    { card: 'differential', props: { result: noDiff } },
+    analysis(irritating),
+    suggestion(irritating),
+    ...[empty, placeholder].flatMap((product) => [analysis(product), suggestion(product)]),
+  ]);
+  assert.ok(gentleHtml.includes('グリセリン') && gentleHtml.includes('刺激の報告が少ない'));
+  assert.ok(!gentleHtml.includes('注意成分'), 'Safe ingredients are not badged as cautions');
+  assert.ok(!gentleHtml.includes('刺激性のデータがない'), 'A rated ingredient (水) is not described as having no data');
+  assert.ok(!gentleHtml.includes('比較に入れていません'));
+  assert.ok(someHtml.includes('成分が分からないため、次のコスメは比較に入れていません') && someHtml.includes('T328 placeholder') && someHtml.includes('T328 empty'));
+
+  assert.ok(noDiffHtml.includes('候補は見つかりませんでした') && !noDiffHtml.includes('摩擦'));
+
+  // 6. 登録のボタン：成分の分からない製品には出さない
+  assert.match(knownAnalysis, /「肌荒れしたコスメ」に登録/);
+  assert.match(knownSuggestion, /肌荒れした（/);
+  assert.strictEqual(unknownCards.length, 4);
+  for (const html of unknownCards) {
+    assert.ok(html.includes('T328 '), 'The card itself is still shown');
+    assert.doesNotMatch(html, /に登録|肌荒れした（|使えている（/);
+  }
+  assert.ok(read('src/components/search/LiveSearchCandidateTray.tsx').includes('{hasKnownIngredients(product) && ('));
+
+  // 7. 前の吹き出しのボタンなどから呼ばれても、リストに入れない（返答も「追加しました」と言わない）
+  const lists = read('src/components/chat/useRoutineLists.ts');
+  assert.strictEqual((lists.match(/if \(!hasKnownIngredients\(product\)\) \{\s*showToast\(NO_INGREDIENTS_TOAST, 'error'\);\s*return 'no_ingredients';/g) ?? []).length, 2);
+  const { dispatchQuickReply } = await import('../src/components/chat/quick-reply-dispatch');
+  const noop = () => {};
+  const replies: string[] = [];
+  const handlers = {
+    openScanner: noop, openLabelInput: noop, isBusy: () => false, showToast: noop, isUsed: () => false, markUsed: noop,
+    takeRetry: () => undefined, sendMessage: noop, addToBad: () => 'no_ingredients' as const, addToUsable: () => 'no_ingredients' as const,
+    priceLookup: noop, researchProduct: noop, clearBad: noop, runSample: noop, focusInput: noop,
+    appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
+  };
+  const bubble = { id: 't328', role: 'assistant' as const, content: '', timestamp: 0, singleAnalysis: analyzeProduct(placeholder) };
+  dispatchQuickReply('🚨 このアイテムで肌荒れした（原因をさがす）', bubble, handlers);
+  dispatchQuickReply('✅ 使えている（リストに追加）', bubble, handlers);
+  assert.deepStrictEqual(replies, []);
+
+  // 8. 画像の「気をつけたい成分」に、刺激の報告が少ない成分を入れない
+  assert.ok(read('src/components/chat/useRoutineTransfer.ts').includes("latest?.culprits.filter((c) => c.riskLevel !== 'safe').map((c) => c.nameJa)"));
+});
+
+test('329. In-app browser detection, handoff banner states, RoutineExportDialog WebView/clipboard fallbacks, and BugReportLink copyable email fallback', async () => {
   const { readFileSync } = await import('node:fs');
   const {
     countPersistableProducts,
@@ -19192,160 +19611,4 @@ test('314. In-app browser detection, handoff banner states, RoutineExportDialog 
   assert.ok(bugSection.indexOf('if (!inBrowser)') < bugSection.indexOf('const email = contactEmail()'));
   assert.ok(contactSrc.includes('navigator.clipboard?.writeText') && contactSrc.includes('アドレスをコピー'));
   assert.ok(contactSrc.includes('aria-label="不具合報告用メールアドレス"') && contactSrc.includes('readOnly'));
-});
-
-test('324. Stitch sync: usage rows are priced like the spend cap (Gemini cached input at the cached price, thought tokens as output, the 2027-01-01 price step), capped and cache_hit cost nothing, web searches count ok and error, and the spend snapshot gives the share of SPEND_BUDGET_USD', async () => {
-  const { estimateCostMicros, spendSnapshot, parseBudget, usageSql, utcPeriodStarts } = await import('../scripts/stitch-sync-lib');
-  const row = (over: Record<string, unknown>) => ({
-    route: '/api/chat', kind: 'gemini', task: 'chat_reply', model: 'gemini-3.8-flash', outcome: 'ok',
-    calls: 1, prompt_tokens: 0, output_tokens: 0, thought_tokens: 0, cached_tokens: 0, ms: 0, ...over,
-  });
-  const dec17 = Date.UTC(2026, 11, 17, 9);
-  const gemini = row({ calls: 3, prompt_tokens: 1_000_000, cached_tokens: 200_000, output_tokens: 100_000, thought_tokens: 100_000 });
-  assert.strictEqual(estimateCostMicros(gemini, dec17), 800_000 * 0.75 + 200_000 * 0.075 + 200_000 * 3.75);
-  assert.strictEqual(estimateCostMicros(gemini, Date.UTC(2027, 0, 2)), 800_000 * 1.5 + 200_000 * 0.15 + 200_000 * 7.5);
-  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'capped' }, dec17), 0);
-  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'cache_hit' }, dec17), 0);
-  const exa = row({ kind: 'web_search', task: 'web_search', model: 'exa', calls: 10 });
-  assert.strictEqual(estimateCostMicros(exa, dec17), 73_500);
-  assert.strictEqual(estimateCostMicros(row({ kind: 'web_search', model: 'linkup', outcome: 'error', calls: 2 }), dec17), 10_500);
-  assert.strictEqual(estimateCostMicros(row({ kind: 'workers_ai', model: '@cf/cloudflare/clef', calls: 4, prompt_tokens: 1000 }), dec17), 240);
-
-  assert.deepStrictEqual(parseBudget('10/100'), { day: 10, month: 100 });
-  assert.strictEqual(parseBudget('ten'), null);
-  assert.deepStrictEqual(utcPeriodStarts(dec17), { day: '2026-12-17T00:00:00.000Z', month: '2026-12-01T00:00:00.000Z' });
-  const { usageSnapshot } = await import('../scripts/stitch-sync-lib');
-  const usage = usageSnapshot([gemini, exa, row({ kind: 'web_search', model: 'newsearch', calls: 7 })], { from: 'a', to: 'b' }, dec17);
-  assert.deepStrictEqual(usage.totals, { calls: 20, est_cost_usd: 1.4385, unpriced_calls: 7 });
-  const capped = row({ outcome: 'capped', calls: 5 });
-  const snap = spendSnapshot([gemini, exa, capped], [gemini, exa, capped, gemini], { day: 10, month: 100 }, dec17, 0.5);
-  assert.strictEqual(snap.today.est_cost_usd, 1.4385);
-  assert.strictEqual(snap.today.budget_share, 0.144);
-  assert.strictEqual(snap.today.tightened, false);
-  assert.deepStrictEqual(snap.today.by_kind.gemini, { calls: 8, capped: 5, est_cost_usd: 1.365 });
-  assert.strictEqual(snap.month.est_cost_usd, 2.8035);
-  assert.strictEqual(spendSnapshot([gemini], [], { day: 2, month: 100 }, dec17, 0.5).today.tightened, true);
-  assert.strictEqual(spendSnapshot([gemini], [], null, dec17, 0.5).today.budget_share, null);
-
-  // SQL に入るのは ISO の UTC 時刻だけ
-  assert.match(usageSql('2026-12-16T09:00:00.000Z', '2026-12-17T09:00:00.000Z'), /timestamp >= toDateTime\('2026-12-16 09:00:00'\) AND timestamp < toDateTime\('2026-12-17 09:00:00'\)/);
-  assert.throws(() => usageSql("2026-12-16'; DROP TABLE x; --", '2026-12-17T09:00:00.000Z'));
-});
-
-test('325. Stitch sync: log lines are masked before they leave (URLs cut to host and first path segment, request paths to three segments, email addresses, long digit runs such as barcodes), grouped by message shape, and [trusted-sites] lines are counted per host', async () => {
-  const { sanitizeMessage, errorSnapshot } = await import('../scripts/stitch-sync-lib');
-  // URL はホストと最初の段まで（パス・クエリの検索語や商品名は残さない）
-  assert.strictEqual(
-    sanitizeMessage('Fetch https://shop.example/search/%E6%95%8F%E6%84%9F%E8%82%8C/page?q=敏感肌#top failed for a.b+c@mail.example.jp code 4901234567894'),
-    'Fetch https://shop.example/search/… failed for <email> code <digits>'
-  );
-  assert.strictEqual(sanitizeMessage('read https://www.kose.co.jp/ ok'), 'read https://www.kose.co.jp/ ok');
-  assert.strictEqual(sanitizeMessage('bad http://[::1 url'), 'bad <url> url');
-  assert.strictEqual(sanitizeMessage('x '.repeat(200)).length, 300);
-  // アプリ自身の文言は ASCII だけ。混ざった商品名・成分名は <text>、IP と鍵のような長い並びも伏せる（時刻は残す）
-  assert.strictEqual(
-    sanitizeMessage('Parse failed for 敏感肌用 ローション from 203.0.113.7 / 2001:db8::1 key dummyTokenValue0123456789abcdef at 12:30:45'),
-    'Parse failed for <text> <text> from <ip> / <ip> key <token> at 12:30:45'
-  );
-  const at = (h: number) => Date.UTC(2026, 11, 17, h);
-  const events = [
-    { timestamp: at(1), $metadata: { level: 'error', message: 'Gemini timed out after 1200 ms', trigger: 'POST /api/chat' } },
-    { timestamp: at(3), $metadata: { level: 'error', message: 'Gemini timed out after 3400 ms', trigger: 'GET /api/products/search/extra?q=敏感肌' } },
-    { timestamp: at(2), $metadata: { level: 'warn', message: 'Web search skipped: spend cap reached' } },
-    { timestamp: at(2), $metadata: { level: 'error' } },
-  ];
-  const trusted = [
-    { $metadata: { message: '[trusted-sites] {"trusted":true,"host":"www.kose.co.jp","task":"page_read"}' } },
-    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
-    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
-    { $metadata: { message: '[trusted-sites] not json' } },
-  ];
-  const snap = errorSnapshot(events, trusted, { from: 'a', to: 'b' });
-  assert.deepStrictEqual(snap.totals, { events: 4, error: 3, warn: 1, groups: 2 });
-  assert.deepStrictEqual(snap.groups[0], {
-    level: 'error', count: 2, first_seen: new Date(at(1)).toISOString(), last_seen: new Date(at(3)).toISOString(),
-    sample: 'Gemini timed out after 1200 ms', triggers: ['GET /api/products/search', 'POST /api/chat'],
-  });
-  assert.deepStrictEqual(snap.trusted_sites, {
-    lines: 4,
-    hosts: [{ host: 'blog.example', trusted: 0, untrusted: 2 }, { host: 'www.kose.co.jp', trusted: 1, untrusted: 0 }],
-  });
-});
-
-test('326. Stitch sync: a context body has only the fields stitch create context accepts, expires 14 days on, is tagged with app and stream so the next run edits it in place, and its data is cut to fit one command-line argument (counted in UTF-8 bytes); a stitch answer that failed in any way is an error, and an unreadable context list stops the run', async () => {
-  const { contextBody, fitData, findContextId, hasMorePages, listContexts, readStitchAnswer, STREAM_META, STREAM_IDS, MAX_DATA_BYTES, gateSnapshot, evalSetSummary } = await import('../scripts/stitch-sync-lib');
-  const now = Date.UTC(2026, 11, 17);
-  const body = contextBody('usage', { rows: [{ a: 1 }] }, now);
-  assert.deepStrictEqual(Object.keys(body).sort(), ['annotations', 'data', 'dataSource', 'description', 'expireTime', 'schema']);
-  assert.strictEqual(body.expireTime, '2026-12-31T00:00:00.000Z');
-  assert.deepStrictEqual(body.annotations, { app: 'cosmetantei', stream: 'usage', generator: 'scripts/stitch-sync.mts' });
-
-  const big = { window: { from: 'a', to: 'b' }, rows: Array.from({ length: 1000 }, (_, i) => ({ i, s: 'x'.repeat(100) })) };
-  const fitted = fitData(big, 10_000);
-  assert.ok(JSON.stringify(fitted).length <= 10_000);
-  assert.strictEqual(fitted.rows.length + (fitted.truncated?.rows ?? 0), 1000);
-  assert.strictEqual(fitted.rows[0].i, 0, 'the first (largest) rows are kept');
-  assert.strictEqual(big.rows.length, 1000, 'the input is not changed');
-  assert.strictEqual(fitData({ rows: [1] }).truncated, undefined);
-  // 日本語は UTF-8 で1字3バイト。引数1つの上限（128 KiB）はバイトで数える
-  const japanese = contextBody('errors', { groups: Array.from({ length: 2000 }, () => ({ sample: '成分表示の読み取りに失敗しました'.repeat(3) })) }, now);
-  assert.ok(Buffer.byteLength(JSON.stringify(japanese)) < 128 * 1024);
-  assert.ok(Buffer.byteLength(JSON.stringify(japanese.data)) <= MAX_DATA_BYTES);
-  assert.ok((japanese.data.truncated?.groups ?? 0) > 0);
-  assert.strictEqual(japanese.data.generated_at, '2026-12-17T00:00:00.000Z');
-
-  const answer = {
-    success: true,
-    data: {
-      contexts: [
-        { id: 'not-ours', annotations: { app: 'other', stream: 'usage' } },
-        { name: 'workspaces/w1/contexts/ctx-usage', annotations: { app: 'cosmetantei', stream: 'usage' } },
-        { id: 'ctx-gate', annotations: { app: 'cosmetantei', stream: 'gate' } },
-      ],
-    },
-  };
-  assert.strictEqual(findContextId(answer, 'usage'), 'ctx-usage');
-  assert.strictEqual(findContextId(answer, 'gate'), 'ctx-gate');
-  assert.strictEqual(findContextId(answer, 'spend'), null);
-  assert.strictEqual(findContextId({ data: [{ id: 'flat', annotations: { app: 'cosmetantei', stream: 'errors' } }] }, 'errors'), 'flat');
-  // stitch 0.14.1 の本物の一覧の形：annotations は返らないので、流れごとの dataSource で見分ける（他の context は無視）
-  const real = {
-    success: true,
-    data: {
-      resource: 'contexts',
-      items: [
-        { id: 'ctx-site', dataSource: 'https://cosmetantei.app', description: 'Our app location', createTime: '2026-12-01T00:00:00Z', name: 'workspaces/w1/contexts/ctx-site' },
-        { id: 'ctx-spend', dataSource: STREAM_META.spend.dataSource, description: STREAM_META.spend.description, name: 'workspaces/w1/contexts/ctx-spend' },
-      ],
-      returnedCount: 2,
-      isTruncated: false,
-    },
-  };
-  assert.strictEqual(findContextId(real, 'spend'), 'ctx-spend');
-  assert.strictEqual(findContextId(real, 'usage'), null);
-  assert.strictEqual(hasMorePages(real), false);
-  assert.strictEqual(hasMorePages({ ...real, data: { ...real.data, isTruncated: true } }), true);
-  assert.strictEqual(new Set(STREAM_IDS.map((s) => STREAM_META[s].dataSource)).size, STREAM_IDS.length);
-  // 一覧が読めない答えは null（呼ぶ側が create を止め、重複を作らない）
-  assert.strictEqual(listContexts({ success: true, data: { nextPageToken: 'x' } }), null);
-  assert.deepStrictEqual(listContexts({ success: true, data: { contexts: [] } }), []);
-  // 続きのページがあれば、見つからなかった流れを create しない（重複を作らない）
-  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: 'p2' } }), true);
-  assert.strictEqual(hasMorePages({ contexts: [], nextPageToken: 'p2' }), true);
-  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: '' } }), false);
-  assert.strictEqual(hasMorePages({ success: true, data: [] }), false);
-
-  // stitch の出力：0 以外の終わり方・JSON でない・success: false・error はどれも失敗
-  assert.deepStrictEqual(readStitchAnswer('stitch x', '{"success":true,"data":{"id":"c1"}}', false), { success: true, data: { id: 'c1' } });
-  assert.throws(() => readStitchAnswer('stitch x', '{"data":{}}', true, 'boom'), /stitch x: exit boom/);
-  assert.throws(() => readStitchAnswer('stitch x', '{"error":{"code":"AUTH","message":"not signed in"}}', false), /AUTH not signed in/);
-  assert.throws(() => readStitchAnswer('stitch x', '{"success":false,"error":{"code":"VALIDATION_ERROR","message":"bad"}}', false), /VALIDATION_ERROR/);
-  assert.throws(() => readStitchAnswer('stitch x', 'Opening your browser…', false), /not JSON/);
-
-  assert.throws(() => gateSnapshot({ schema: 'other' }));
-  const gate = gateSnapshot({ schema: 'cosmetantei-gate/1', verdict: 'PASS', pass: true, checks: [{ id: 'tests', pass: true, metric: 'failed', value: 0, duration_ms: 5, log: 'x' }] });
-  assert.deepStrictEqual(gate.checks, [{ id: 'tests', pass: true, metric: 'failed', value: 0, error: null, duration_ms: 5 }]);
-  assert.deepStrictEqual(evalSetSummary('s', '{"label":"yes","items":["a","b"]}\n{"label":"no","items":["c"]}\nnot json\n'), {
-    name: 's', groups: 2, items: 3, labels: { yes: 2, no: 1 }, invalid_lines: 1,
-  });
 });
