@@ -3,18 +3,20 @@
 import React from 'react';
 import { CulpritIngredient, DifferentialAnalysisResult, Product } from '@/lib/types';
 import { splitCulprits } from '@/lib/culprit-groups';
-import { AlertCircle, CheckCircle2, Flame, ShieldAlert, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Flame, Share2, ShieldAlert, Sparkles } from 'lucide-react';
 import { shownProductLabel } from '@/lib/display-brand';
 import { AmazonAlternativeCard } from './AmazonAlternativeCard';
 import { PairFindingList } from './PairFindingList';
 import { MedicalNotice } from './MedicalNotice';
-import { badge, card, panel, riskBadge, riskOf } from '../ui/design';
+import { badge, buttonPrimary, card, panel, riskBadge, riskOf } from '../ui/design';
 import { SAMPLE_NOTE } from '@/lib/sample-routine';
 
 interface DifferentialResultCardProps {
   result: DifferentialAnalysisResult;
   /** 代わりの商品の価格を調べる */
   onPriceLookup?: (product: Product) => void;
+  /** 比較結果とリストを画像で保存・共有する */
+  onExportImage?: () => void;
   busy?: boolean;
   /** サンプル（例）の比較（「サンプル」と、利用者の結果でも商品の評価でもないことを書く） */
   sample?: boolean;
@@ -68,7 +70,13 @@ function CulpritItem({ culprit: c, rank }: { culprit: CulpritIngredient; rank?: 
   );
 }
 
-export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ result, onPriceLookup, busy = false, sample = false }) => {
+export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({
+  result,
+  onPriceLookup,
+  onExportImage,
+  busy = false,
+  sample = false,
+}) => {
   const { badProducts, safeProducts, notComparedProducts = [], culprits, summaryJa, adviceJa, safeAlternatives, pairFindings } = result;
   const { candidates, gentle } = splitCulprits(culprits);
 
@@ -216,6 +224,13 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({ 
             ))}
           </ul>
         </section>
+      )}
+
+      {!sample && onExportImage && (
+        <button type="button" onClick={onExportImage} className={`w-full ${buttonPrimary}`}>
+          <Share2 className="w-5 h-5 shrink-0" aria-hidden />
+          <span>結果を<wbr />画像で<wbr />保存・共有</span>
+        </button>
       )}
 
       {/* 結果だけが共有されても伝わるよう、カードの中にいつも出す */}

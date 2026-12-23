@@ -56,6 +56,11 @@ export function excludedCount(snapshot: RoutineSnapshot): number {
   return all.filter((p) => !isPersistable(p)).length;
 }
 
+/** 読み込み用のデータ（QR コード・PNG のファイルデータ）に入れられる製品が1つ以上あるか */
+export function hasPersistableProducts(snapshot: RoutineSnapshot): boolean {
+  return snapshot.badProducts.some(isPersistable) || snapshot.usable.some((e) => !e.sessionOnly && isPersistable(e.product));
+}
+
 /** ファイルの中に入れるデータ（JSON） */
 export function serializeRoutine(snapshot: RoutineSnapshot, now: number): string {
   return JSON.stringify({

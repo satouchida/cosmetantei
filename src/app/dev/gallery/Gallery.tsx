@@ -345,10 +345,10 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => (
         <div className="space-y-4">
           <Bubble>
-            <DifferentialResultCard result={r.differential} />
+            <DifferentialResultCard result={r.differential} onExportImage={noop} />
           </Bubble>
           <Bubble>
-            <DifferentialResultCard result={r.differentialBadOnly} />
+            <DifferentialResultCard result={r.differentialBadOnly} onExportImage={noop} />
           </Bubble>
           <Bubble>
             <DifferentialResultCard result={r.differentialNotCompared} />
