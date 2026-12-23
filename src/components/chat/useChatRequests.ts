@@ -21,6 +21,8 @@ import { dispatchQuickReply } from './quick-reply-dispatch';
 import { withoutSizeVariants } from '@/lib/search/size-option';
 import type { AddResult, ShowToast } from './useRoutineLists';
 import { narrowedRoutine } from '@/lib/symptom-tags';
+import { hasConsented } from '@/lib/consent';
+import type { ConsentReason } from '../legal/consent-reasons';
 
 /** useChatRequests が使う、ほかのフック・ChatContainer の値と処理 */
 export interface ChatRequestDeps {
@@ -45,7 +47,12 @@ export interface ChatRequestDeps {
   offerExportAfterResult: () => void;
   /** 「💡 サンプル（例）で比較を試す」（ChatContainer。通信しない） */
   runSample: (label: string) => void;
+  /** 同意していなければ確認画面で確かめる（同意したら true。useConsentGate.tsx） */
+  ensureConsent: (reason: ConsentReason) => Promise<boolean>;
 }
+
+/** 同意を確かめても送らなかったときに、成分表示の入力の画面に出す文 */
+const NOT_CONSENTED_MESSAGE = '同意していないため、送りませんでした。分析するには「分析する」を押して、同意してください。';
 
 /** サーバーに頼む操作（送信・バーコード・成分表示・比較・組み合わせ・価格・代わりの商品）と、クイック返信ボタン */
 export function useChatRequests(deps: ChatRequestDeps) {
@@ -67,6 +74,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     updateBad,
     offerExportAfterResult,
     runSample,
+    ensureConsent,
   } = deps;
   const [isLoading, setIsLoading] = useState(false);
   // 一度押した有料の調べもののボタン（吹き出しの id と文言）。同じ吹き出しで何度も調べない
@@ -93,6 +101,12 @@ export function useChatRequests(deps: ChatRequestDeps) {
   const abortRequest = () => abortRef.current?.abort();
 
   /**
+   * サーバーに送る前に、利用規約・Cookie の使用への同意を確かめる。同意していれば待たない（応答待ちの判定を続けて行う）。
+   * 確認画面を閉じたら false（押した操作はしない。入力した文もそのまま）
+   */
+  const consentToSend = async () => hasConsented() || (await ensureConsent('server'));
+
+  /**
    * サーバーに頼む操作の共通の流れ：利用者の吹き出し → 返答の吹き出し（失敗ならサーバーの文か決まった文）。
    * 応答待ちの間は受け付けず、案内を出して null を返す
    */
@@ -116,6 +130,14 @@ export function useChatRequests(deps: ChatRequestDeps) {
     if (busyRef.current) {
       showToast(WAIT_MESSAGE, 'error');
       return null;
+    }
+    // 同意していなければ確認画面を開き、同意したらそのまま送る（閉じたら何もしない。吹き出しも出さない）
+    if (!hasConsented()) {
+      if (!(await ensureConsent('server'))) return null;
+      if (busyRef.current) {
+        showToast(WAIT_MESSAGE, 'error');
+        return null;
+      }
     }
     busyRef.current = true;
     const loading = options.loadingText ?? DEFAULT_LOADING_TEXT;
@@ -184,6 +206,8 @@ export function useChatRequests(deps: ChatRequestDeps) {
       showToast(WAIT_MESSAGE, 'error');
       return;
     }
+    // 入力欄を空にする前に確かめる（確認画面を閉じたら、入力した文はそのまま残す）
+    if (!(await consentToSend())) return;
     setInput('');
     setIsTrayOpen(false);
     const data = await runChatAction(
@@ -272,6 +296,9 @@ export function useChatRequests(deps: ChatRequestDeps) {
   /** 入力された成分表示を分析する（サーバーはパーサーと成分DBだけで分析し、保存しない） */
   const handleLabelSubmit = async (label: LabelInput): Promise<boolean | string> => {
     // 前の応答を待っている間は受け付けない（返信の順序が入れ替わらないように）。理由は入力の画面に出す
+    if (busyRef.current) return WAIT_MESSAGE;
+    // 入力の画面を閉じる前に確かめる（確認画面は入力の画面の上に重ね、閉じたら入力の画面に戻る）
+    if (!(await consentToSend())) return NOT_CONSENTED_MESSAGE;
     if (busyRef.current) return WAIT_MESSAGE;
     setIsLabelInputOpen(false);
     const data = await runChatAction(

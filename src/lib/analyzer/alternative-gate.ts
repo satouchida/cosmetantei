@@ -6,6 +6,7 @@ import { ProductIdentity, registeredMatcher } from '../search/product-identity';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
 import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
 import { findStandardEntry, productUseType, standardNote } from './jp-standards';
+import type { StandardEntry } from '../data/cosmetic-standards-jp';
 import { candidateSubKind, isMakeupName, KindSource, productCategory, SubKind, subKindFit, subKindFromKindText } from './product-category';
 import { FormProfile, formProfile, formSimilarity, hasFormProfile } from './product-form';
 import { findMatchingKnownIngredient, hasCredibleList, labelIngredients } from './ingredient-match';
@@ -32,6 +33,41 @@ function isStrongIrritant(rating: KnownIngredient): boolean {
 /** 成分DBの評価、無ければルールの評価 */
 function ratingOf(raw: string): KnownIngredient {
   return findMatchingKnownIngredient(raw) ?? getOrGenerateIngredientExplanation(raw);
+}
+
+/**
+ * 1回の呼び出しの中の成分の評価（ratingOf）。同じ名前（水・BG・グリセリン等）は多くの製品にあるので使い回す。
+ * findSafeAlternatives は、確認（gateReason）と並べ替え（cautionCounts）で同じものを使う
+ */
+type Ratings = Map<string, KnownIngredient>;
+function ratingIn(ratings: Ratings, raw: string): KnownIngredient {
+  let rating = ratings.get(raw);
+  if (rating === undefined) {
+    rating = ratingOf(raw);
+    ratings.set(raw, rating);
+  }
+  return rating;
+}
+
+/**
+ * 確認の中の、1つの成分名について決まること（名前だけで決まる）。同じ名前は多くの製品にあるので、確認の関数ごとに1回だけ作る。
+ * standard は医薬部外品でない製品で初めて要るときに照合する（未照合は 'unchecked'）
+ */
+interface NameFacts {
+  norm: string;
+  known: KnownIngredient | undefined;
+  standard: StandardEntry | undefined | 'unchecked';
+}
+
+/** 成分DBの成分の、正規化した日本語名と英語名（避ける成分の名前と比べる。成分ごとに1回だけ作る） */
+const knownNamesCache = new WeakMap<KnownIngredient, readonly [string, string]>();
+function normalizedKnownNames(known: KnownIngredient): readonly [string, string] {
+  let names = knownNamesCache.get(known);
+  if (!names) {
+    names = [normalizeIngredientName(known.nameJa), normalizeIngredientName(known.nameEn)];
+    knownNamesCache.set(known, names);
+  }
+  return names;
 }
 
 /** 注意を書いて出す強い刺激成分か（香料・精油・乾燥性のアルコール） */
@@ -197,7 +233,30 @@ export function alternativeGateReason(
    */
   cautionAvoids: (CulpritIngredient | { nameJa: string; nameEn?: string })[] = avoidCulprits
 ): (product: Product, options?: AlternativeGateOptions) => AlternativeGateReason {
+  return gateReason(avoidCulprits, avoidWords, cautionAvoids, new Map());
+}
+
+/** alternativeGateReason の確認。ratings：成分の評価を使い回す表（findSafeAlternatives は並べ替えと同じものを渡す） */
+function gateReason(
+  avoidCulprits: (CulpritIngredient | { nameJa: string; nameEn?: string })[],
+  avoidWords: readonly string[],
+  cautionAvoids: (CulpritIngredient | { nameJa: string; nameEn?: string })[],
+  ratings: Ratings
+): (product: Product, options?: AlternativeGateOptions) => AlternativeGateReason {
   const { ids: avoidIds, names: avoidNames } = avoidedIngredients(avoidCulprits);
+  const factsByName = new Map<string, NameFacts>();
+  const factsOf = (raw: string): NameFacts => {
+    let facts = factsByName.get(raw);
+    if (!facts) {
+      facts = { norm: normalizeIngredientName(raw), known: findMatchingKnownIngredient(raw), standard: 'unchecked' };
+      factsByName.set(raw, facts);
+    }
+    return facts;
+  };
+  const standardOf = (facts: NameFacts): StandardEntry | undefined => {
+    if (facts.standard === 'unchecked') facts.standard = findStandardEntry(facts.norm, abbreviateIngredientName(facts.norm));
+    return facts.standard;
+  };
   const words = avoidWords.map(normalizeIngredientName).filter(Boolean);
   // 鉱物油を避けるとき、名前で決まらない炭化水素（イソパラフィン等）は AI の判定で「鉱物油でない」ものだけ通す
   // （判定は確認の前に取ってくる。services/mineral-oil-judge.ts）
@@ -224,27 +283,30 @@ export function alternativeGateReason(
     const useType = productUseType(product);
     let rated = 0;
     for (const { raw } of label) {
+      const facts = factsOf(raw);
+      const { norm, known } = facts;
       if (!product.isQuasiDrug) {
-        const norm = normalizeIngredientName(raw);
-        const standard = findStandardEntry(norm, abbreviateIngredientName(norm));
+        const standard = standardOf(facts);
         if (standard && standardNote(standard, useType).notAllowedHere) return 'standard';
       }
-      const known = findMatchingKnownIngredient(raw);
       if (known && avoidIds.has(known.id)) return 'suspect';
       if (avoidsMineralOil && mayBeMineralOil(raw)) return 'suspect';
       if (words.some((word) => mayContainAvoidedWord(word, raw))) return 'suspect';
       // 原因成分以外でも、強い刺激成分を含む製品は代替品として推奨しない（成分DBに無い精油などはルールの評価で見る）。
       // 香料・精油・アルコールは、避けると言われていなければ外さない（カードに注意を書く）
-      const rating = known ?? getOrGenerateIngredientExplanation(raw);
+      const rating = known ?? ratingIn(ratings, raw);
       if (blocks(rating)) return 'irritant';
       if (rating.riskLevel !== 'unknown') rated++;
 
-      const names = [normalizeIngredientName(raw)];
-      if (known) names.push(normalizeIngredientName(known.nameJa), normalizeIngredientName(known.nameEn));
-      // 名前の一部での一致は、成分DBで何の成分か分からない名前だけ（「フェノキシエタノール」は防腐剤で、
-      // 「エタノール」を避けても除かない。DBで別の成分と分かる名前は、上の ID の照合で決める）
-      for (const avoid of avoidNames) {
-        if (names.some((n) => n === avoid || (!known && n.includes(avoid)))) return 'suspect';
+      // 避ける成分の名前と同じ名前（成分表示の名前、成分DBの成分なら日本語名・英語名）
+      if (avoidNames.has(norm)) return 'suspect';
+      if (known) {
+        const [nameJa, nameEn] = normalizedKnownNames(known);
+        if (avoidNames.has(nameJa) || avoidNames.has(nameEn)) return 'suspect';
+      } else {
+        // 名前の一部での一致は、成分DBで何の成分か分からない名前だけ（「フェノキシエタノール」は防腐剤で、
+        // 「エタノール」を避けても除かない。DBで別の成分と分かる名前は、上の ID の照合で決める）
+        for (const avoid of avoidNames) if (norm.includes(avoid)) return 'suspect';
       }
     }
     if (options.minRatedShare && label.length > 0 && rated / label.length < options.minRatedShare) return 'unrated';
@@ -303,7 +365,10 @@ export function findSafeAlternatives(
     pool?: readonly Product[];
   } = {}
 ): Product[] {
-  const passes = alternativeGate(avoidCulprits, options.avoidWords);
+  // 成分の評価は、確認と並べ替え（cautionCounts）で使い回す（1つの名前は1回の呼び出しで1回だけ評価する）
+  const ratings: Ratings = new Map();
+  const reason = gateReason(avoidCulprits, options.avoidWords ?? [], avoidCulprits, ratings);
+  const passes = (product: Product, gateOptions: AlternativeGateOptions) => reason(product, gateOptions) === 'ok';
   const excludedIds = new Set(excluded.filter((e): e is string => typeof e === 'string'));
   const isExcluded = registeredMatcher(excluded.filter((e): e is ProductIdentity => typeof e !== 'string'));
   const sheet = options.category === 'mask' && options.subKind === 'sheet';
@@ -329,7 +394,6 @@ export function findSafeAlternatives(
     category && subKindFit(options.subKind, candidateSubKindOf(p, category, options.subKind), category) === 'same' ? 1 : 0;
   const similarity = (p: Product) =>
     hasFormProfile(profile) ? formSimilarity(profile, formProfile(p.name, category === 'other' ? undefined : category)) : 0;
-  const ratings = new Map<string, KnownIngredient>();
   const ranked = safeItems.map((product) => ({
     product,
     subKind: sameSubKind(product),
@@ -355,17 +419,12 @@ export function findSafeAlternatives(
  * 「アクティブ成分」の数・「やや注意」の成分の数と、カードに注意を書く成分（alternativeCautions と同じ。強い刺激成分の
  * うち、香料・精油・アルコール以外を含む製品は確認で外してある）
  */
-function cautionCounts(product: Product, ratings: Map<string, KnownIngredient>): { active: number; caution: number; cautions: string[] } {
+function cautionCounts(product: Product, ratings: Ratings): { active: number; caution: number; cautions: string[] } {
   let active = 0;
   let caution = 0;
   const cautions = new Set<string>();
   for (const { raw } of labelIngredients(product)) {
-    // 同じ名前（水・BG・グリセリン等）は多くの製品にあるので、1回の呼び出しの中で評価を使い回す
-    let rating = ratings.get(raw);
-    if (rating === undefined) {
-      rating = ratingOf(raw);
-      ratings.set(raw, rating);
-    }
+    const rating = ratingIn(ratings, raw);
     if (rating.riskLevel === 'active_caution') active++;
     else if (rating.riskLevel === 'low_caution') caution++;
     else if (isCautionIrritant(rating)) cautions.add(raw);

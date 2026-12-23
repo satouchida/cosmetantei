@@ -4,9 +4,10 @@ import { buildAmazonAffiliateUrl } from '../services/amazon-affiliate';
 import { cacheGetJSON, cacheGetJSONStrict, cachePutJSON } from '../server/cache';
 import { hasStaleLabel } from '../analyzer/label-parser';
 import { mayShareWebProduct } from './trusted-sites';
-import { freeOfFlags } from '../analyzer/free-of';
+import { FREE_OF_FORMAT, freeOfFlags } from '../analyzer/free-of';
 import { withCleanNames } from '../utils/saved-name';
 import { categoryFromText } from '../analyzer/product-category';
+import { CacheBatch } from './cache-batch';
 
 /**
  * 【動的コスメキャッシュ】
@@ -87,52 +88,64 @@ function isWeakerDuplicate(prev: Product, next: Product): boolean {
   return prev.id !== next.id && prev.ingredientSource === 'open_beauty_facts' && next.ingredientSource === 'web_page';
 }
 
-export function addProductToDynamicCache(input: Product): Product {
-  if (!isShareable(input)) return input;
-  // 名前・ブランド名は半角の英数字にそろえ、種類の数の書き添え（「(全2種)」）を外す（保存・読み込みのどちらも通る。
-  // docs/plans/small-data-fixes.md「Step 3」「Step 4」）
-  const product: Product = withCleanNames(input);
-  const existingIdx = RUNTIME_CACHE.findIndex((p) => isSameProduct(p, product));
-
-  // 無香料・アルコールフリーの印は全成分から付け直す（印を持たずに保存された Web のページ・お店の製品にも付く）
-  // 種類が「その他」で保存された製品は、名前の種類の語で直す（「キュレル 潤浸保湿 乳液」→ クリーム。保存・読み込みのどちらも通る。
-  // docs/plans/makeup-and-saved-kinds.md「Step 1」）
+/**
+ * キャッシュに入れる形の名前・種類・リンク（印のほかは、保存・読み込みのどちらも通る）：
+ * - 名前・ブランド名は半角の英数字にそろえ、種類の数の書き添え（「(全2種)」）を外す（docs/plans/small-data-fixes.md「Step 3」「Step 4」）
+ * - 種類が「その他」の製品は、名前の種類の語で直す（「キュレル 潤浸保湿 乳液」→ クリーム。docs/plans/makeup-and-saved-kinds.md「Step 1」）
+ */
+function withCacheFields(input: Product): Product {
+  const product = withCleanNames(input);
   const fromName = product.category === 'other' ? categoryFromText(product.name) : undefined;
-  const enrichedProduct: Product = {
+  return {
     ...product,
     ...(fromName && { category: fromName }),
-    ...freeOfFlags(product),
     amazonSearchUrl: product.amazonSearchUrl || buildAmazonAffiliateUrl(product.brand, product.name),
   };
+}
+
+/**
+ * キャッシュ・一覧に入れる形。無香料・アルコールフリーの印は全成分から付け直す（印を持たずに保存された Web のページ・
+ * お店の製品にも付く。印が違って渡された製品も直す）
+ */
+function cacheReady(input: Product): Product {
+  const product = withCacheFields(input);
+  return { ...product, ...freeOfFlags(product) };
+}
+
+/** 同じ製品として先にある existing を、next で置き換えずに残すか */
+function keepsExisting(existing: Product, next: Product): boolean {
+  return (
+    // 確認済みの成分データを AI 推定で上書きしない。保存したお店の説明（Yahoo!）も、保存しない製品では上書きしない
+    // （確認済みの製品での置き換えは受け付ける）
+    (isVerifiedSource(existing) && !isVerifiedSource(next)) ||
+    (isStoredSource(existing) && !isStoredSource(next)) ||
+    // 同じ製品（同じページから作った同じ id）の確認済みの成分データを、別の内容で置き換えない
+    // （検索語の細工で同じページを読み違えさせ、全員の分析を変えさせない）
+    (isVerifiedSource(existing) && isRejectedReplacement(existing, next))
+  );
+}
+
+export function addProductToDynamicCache(input: Product): Product {
+  if (!isShareable(input)) return input;
+  const product = cacheReady(input);
 
   // 最初に当たった製品だけでなく、当たる製品すべてで確かめる（同じ名前のお店の製品が先に当たっても、
   // 同じバーコードの Open Beauty Facts の製品を Web のページの製品で隠さない）
-  const stronger = RUNTIME_CACHE.find((p) => isSameProduct(p, product) && isWeakerDuplicate(p, enrichedProduct));
+  const stronger = RUNTIME_CACHE.find((p) => isSameProduct(p, product) && isWeakerDuplicate(p, product));
   if (stronger) return stronger;
 
+  const existingIdx = RUNTIME_CACHE.findIndex((p) => isSameProduct(p, product));
   if (existingIdx >= 0) {
     const existing = RUNTIME_CACHE[existingIdx];
-    // 確認済みの成分データを AI 推定で上書きしない。保存したお店の説明（Yahoo!）も、保存しない製品では上書きしない
-    // （確認済みの製品での置き換えは受け付ける）
-    if (isVerifiedSource(existing) && !isVerifiedSource(enrichedProduct)) {
-      return existing;
-    }
-    if (isStoredSource(existing) && !isStoredSource(enrichedProduct)) {
-      return existing;
-    }
-    // 同じ製品（同じページから作った同じ id）の確認済みの成分データを、別の内容で置き換えない
-    // （検索語の細工で同じページを読み違えさせ、全員の分析を変えさせない）
-    if (isVerifiedSource(existing) && isRejectedReplacement(existing, enrichedProduct)) {
-      return existing;
-    }
+    if (keepsExisting(existing, product)) return existing;
     RUNTIME_CACHE.splice(existingIdx, 1);
   }
-  RUNTIME_CACHE.unshift(enrichedProduct);
+  RUNTIME_CACHE.unshift(product);
   if (RUNTIME_CACHE.length > MAX_CACHED_PRODUCTS) {
     RUNTIME_CACHE.length = MAX_CACHED_PRODUCTS;
   }
 
-  return enrichedProduct;
+  return product;
 }
 
 /** メモリのキャッシュから製品を外す（保存の期限が切れた製品・調べ直して置き換える製品） */
@@ -169,6 +182,18 @@ export interface VerifiedEntry {
   product: Product;
   /** 一覧に入れた（調べ直して取り直した）日時（ミリ秒） */
   savedAt: number;
+  /**
+   * product の無香料・アルコールフリーの印を付けた版（FREE_OF_FORMAT）。今の版なら、読み込むときに付け直さない。
+   * 2026-12-19 より前に書いた項目には無い（読み込むときに付け直す。書き直すか、30日で入れ替わる）
+   */
+  freeOfFormat?: number;
+}
+
+const isFlag = (v: unknown): boolean => v === undefined || typeof v === 'boolean';
+
+/** 項目の製品が、今の版で付けた印を持つか（付け直さずに使ってよいか） */
+function hasCurrentFreeOfFlags(e: VerifiedEntry): boolean {
+  return e.freeOfFormat === FREE_OF_FORMAT && isFlag(e.product.fragranceFree) && isFlag(e.product.alcoholFree);
 }
 
 /** このアイソレートが知っている、一覧の製品の savedAt（期限が切れた製品をメモリのキャッシュから外すため） */
@@ -246,7 +271,8 @@ export async function rememberVerifiedProducts(
   products: Product[],
   { now = Date.now(), refresh = false }: { now?: number; refresh?: boolean } = {}
 ): Promise<void> {
-  const verified = products.filter((p) => isStoredSource(p) && isShareable(p));
+  // 読み込むときと同じ形にして保存する（名前・種類・リンク・印。印は版と一緒に持ち、読み込むときに付け直さない）
+  const verified = products.filter((p) => isStoredSource(p) && isShareable(p)).map(cacheReady);
   if (verified.length === 0) return;
 
   // ほかのアイソレートが書いたばかりの一覧の上に足す（60秒のメモリの写しの上に書いて、その製品を消さない）。
@@ -288,7 +314,7 @@ export async function rememberVerifiedProducts(
     return known !== undefined && isPlausibleSavedAt(known, now) ? known : now;
   };
   const combined: VerifiedEntry[] = [
-    ...fresh.map((product) => ({ product, savedAt: savedAtOf(product.id) })),
+    ...fresh.map((product) => ({ product, savedAt: savedAtOf(product.id), freeOfFormat: FREE_OF_FORMAT })),
     ...stored.filter((e) => !fresh.some((v) => v.id === e.product.id)),
   ];
   // 先に保存した Web のページの製品も、同じ製品の Open Beauty Facts の製品が入ったら外す
@@ -329,11 +355,13 @@ export async function hydrateVerifiedProducts({
   now = Date.now(),
 }: { recheck?: boolean; now?: number } = {}): Promise<void> {
   // 期限が切れた製品は、読み直しの間隔に関係なくメモリから外す（30日を過ぎて出さない）
+  const expired = new Set<string>();
   for (const [id, savedAt] of savedAtById) {
     if (!isExpired(savedAt, now)) continue;
     savedAtById.delete(id);
-    removeFromDynamicCache(id);
+    expired.add(id);
   }
+  if (expired.size > 0) removeFirstWithIds(expired);
   if (recheck) {
     if (now - lastRecheckedAt < RECHECK_INTERVAL_MS) return;
     lastRecheckedAt = now;
@@ -345,19 +373,52 @@ export async function hydrateVerifiedProducts({
   // 読み直しは、このアイソレートのメモリの写し（60 秒）ではなく KV を読む
   const raw = await cacheGetJSON<unknown>(VERIFIED_INDEX_KEY, { fresh: recheck });
   lastHydratedAt = now;
-  // 古い順に追加し、新しいものがキャッシュの先頭に来るようにする
-  for (const { product, savedAt } of liveEntries(raw, now).reverse()) {
-    if (hasStaleLabel(product)) continue;
-    const known = savedAtById.get(product.id);
-    savedAtById.set(product.id, savedAt);
-    // 一覧の成分表示が正：ほかのアイソレートが調べ直した製品（savedAt が新しい）、利用者の検索で別の内容が
-    // メモリに入った製品は、一覧の内容に入れ替える（英語の成分表示を訳した版は、置き換えとして残す）
-    const inMemory = RUNTIME_CACHE.find((p) => p.id === product.id);
-    if (inMemory && ((known !== undefined && savedAt > known) || isRejectedReplacement(product, inMemory))) {
-      removeFromDynamicCache(product.id);
+  // 製品ごとに配列を探して足すと、300 件で CPU 時間の上限（10ms）に近づくため、索引を作ってまとめて変える
+  // （結果は、addProductToDynamicCache を古い順に1件ずつ呼んだときと同じ）
+  const batch = new CacheBatch(RUNTIME_CACHE, MAX_CACHED_PRODUCTS);
+  try {
+    // 古い順に追加し、新しいものがキャッシュの先頭に来るようにする
+    for (const entry of liveEntries(raw, now).reverse()) {
+      const { product, savedAt } = entry;
+      if (hasStaleLabel(product)) continue;
+      const known = savedAtById.get(product.id);
+      savedAtById.set(product.id, savedAt);
+      // 一覧の成分表示が正：ほかのアイソレートが調べ直した製品（savedAt が新しい）、利用者の検索で別の内容が
+      // メモリに入った製品は、一覧の内容に入れ替える（英語の成分表示を訳した版は、置き換えとして残す）
+      const inMemory = batch.firstWithId(product.id);
+      if (inMemory && ((known !== undefined && savedAt > known) || isRejectedReplacement(product, inMemory.product))) {
+        batch.remove(inMemory);
+      }
+      if (!batch.firstWithId(product.id)) addToBatch(batch, entry);
     }
-    if (!RUNTIME_CACHE.some((p) => p.id === product.id)) addProductToDynamicCache(product);
+  } finally {
+    // 壊れた項目で途中に例外が出ても、それまでに足した製品は入れる（1件ずつ足していたときと同じ）
+    batch.commit();
   }
+}
+
+/**
+ * 一覧の項目を、addProductToDynamicCache と同じ決まりでまとめての変更に足す。今の版の印を持つ項目は、印を付け直さない
+ * （300 件の全成分の照合が、読み込みの時間のほとんどを占める）。呼ぶ側は、同じ id の製品がメモリに無いことを確かめてから呼ぶ
+ */
+function addToBatch(batch: CacheBatch, entry: VerifiedEntry): void {
+  if (!isShareable(entry.product)) return;
+  const product = hasCurrentFreeOfFlags(entry) ? withCacheFields(entry.product) : cacheReady(entry.product);
+  // 同じ id の製品が無いので、isWeakerDuplicate の id の違いはいつも満たす
+  if (product.ingredientSource === 'web_page' && batch.hasOpenBeautyFactsMatch(product)) return;
+  const existing = batch.firstSame(product);
+  if (existing) {
+    if (keepsExisting(existing.product, product)) return;
+    batch.remove(existing);
+  }
+  batch.insertAtHead(product);
+}
+
+/** 各 id のいちばん先頭に近い製品を外す（removeFromDynamicCache を id ごとに呼ぶのと同じ。配列は一度だけ書き直す） */
+function removeFirstWithIds(ids: ReadonlySet<string>): void {
+  const pending = new Set(ids);
+  const kept = RUNTIME_CACHE.filter((p) => !pending.delete(p.id));
+  if (kept.length !== RUNTIME_CACHE.length) RUNTIME_CACHE.splice(0, RUNTIME_CACHE.length, ...kept);
 }
 
 /** テスト用：このアイソレートが覚えている一覧の状態を消す */
