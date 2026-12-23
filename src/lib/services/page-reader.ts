@@ -10,11 +10,10 @@ import { canonicalSiteUrl, isSiteReadable, readSitePage } from './site-readers';
 import { matchesProductWords, withNameAliases } from '../search/product-match';
 import { normalizeUrl } from './page-search';
 import {
+  arePlainIngredients,
   HARMLESS_INVISIBLE,
-  isInstructionLikeIngredient,
   MAX_ACTIVE_INGREDIENTS,
   MAX_BRAND_LENGTH,
-  MAX_INGREDIENT_LENGTH,
   MAX_INGREDIENTS,
   MAX_NAME_LENGTH,
   MIN_INGREDIENTS,
@@ -285,11 +284,7 @@ export async function readProductPages(
       label.ingredients.length >= MIN_INGREDIENTS &&
       label.ingredients.length <= MAX_INGREDIENTS &&
       actives.length <= MAX_ACTIVE_INGREDIENTS &&
-      // 1つでもリンク・書式・見えない文字・指示のような文が混じった成分表示は、全体を「成分未確認」にする
-      // （全員に共有するキャッシュに入り、画面とAIの評価に使われるため）
-      [...label.ingredients, ...actives].every(
-        (i) => i.length <= MAX_INGREDIENT_LENGTH && isPlainLabelText(i) && !isInstructionLikeIngredient(i)
-      );
+      arePlainIngredients([...label.ingredients, ...actives]);
     const ingredients = plausible ? [...new Set(label.ingredients)] : [];
     const barcode =
       typeof item.barcode === 'string' && /^[0-9]{8,14}$/.test(item.barcode.trim()) ? item.barcode.trim() : undefined;
