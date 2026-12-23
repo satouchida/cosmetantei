@@ -5442,7 +5442,7 @@ test('91. Spread-out abuse: /24 and cloud-network caps, caps that tighten as the
     assert.ok((await one('ip:b', 400_000)).allowed);
     const late = await one('ip:c', 200_000);
     assert.strictEqual(late.allowed, false, 'After half the day budget, a new client gets $0.15');
-    assert.strictEqual(late.reason, 'client');
+    assert.strictEqual(late.reason, 'tightened');
     assert.ok((await one('ip:c', 150_000)).allowed);
   } finally {
     resetSpendCap();
@@ -16996,6 +16996,220 @@ test('273. Spend caps: after the 2027-01-01 Gemini price rise, a 3-page read sto
     clearGatewayEnv();
     resetSpendCap();
     for (const n of names) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+  }
+});
+
+test('273b. Spend caps in tightened mode: at $5.00 daily spend on 2027-01-02, a new visitor (new_session + ip) completes a 3-page lookup with recitation retries; follow-up refusal returns tightened reason, network/hosting still tighten to 30%, SPEND_PER_CLIENT_USD="0" still blocks, and SpendCapObject validates tightenedFloorMicros', async (t) => {
+  const { readFileSync } = await import('node:fs');
+  const { readProductPages } = await import('../src/lib/services/page-reader');
+  const { currentSpendLimit, withUsageRoute } = await import('../src/lib/server/usage');
+  const { reserveSpend, resetSpendCap } = await import('../src/lib/server/spend-cap');
+  const { WEB_SEARCH_COST_MICROS } = await import('../src/lib/server/prices');
+  const { SPEND_LIMIT_HEADER, spendLimitMessage, spendLimitUntil } = await import('../src/lib/spend-limit');
+  const { apiRoute } = await import('../src/lib/server/api-route');
+  const { SpendCapObject } = await import('../src/worker/spend-cap-object');
+
+  const vars = readFileSync('wrangler.toml', 'utf8');
+  const varVal = (name: string): string => {
+    const m = vars.match(new RegExp(`^${name} = "([^"]+)"$`, 'm'));
+    assert.ok(m, `${name} is set in wrangler.toml`);
+    return m[1];
+  };
+
+  const urls = ['https://shop-a.example/p/1', 'https://shop-b.example/p/2', 'https://shop-c.example/p/3'];
+  let singleReads = 0;
+  const reply = (finishReason: string, promptTokenCount: number, candidatesTokenCount: number) =>
+    new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: finishReason === 'STOP' ? '[]' : '' }] }, finishReason }],
+        usageMetadata: { promptTokenCount, candidatesTokenCount },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    if (!String(url).includes('generateContent')) return new Response('offline in tests', { status: 503 });
+    const sent = String(init?.body);
+    const pages = urls.filter((u) => sent.includes(u)).length;
+    if (pages > 1) return reply('RECITATION', 650, 0);
+    singleReads += 1;
+    return reply('STOP', 43_000, 1_000);
+  }) as typeof fetch;
+
+  const envNames = [
+    'SPEND_BUDGET_USD',
+    'SPEND_PER_CLIENT_USD',
+    'SPEND_PER_NEW_SESSION_USD',
+    'SPEND_PER_NETWORK_USD',
+    'SPEND_PER_HOSTING_NETWORK_USD',
+    'SPEND_PER_OWNER_USD',
+    'SPEND_TIGHTEN_AFTER_SHARE',
+    'SPEND_TIGHTENED_PERCENT',
+    'SPEND_PER_REQUEST_USD',
+    'TURNSTILE_SITE_KEY',
+  ];
+  const saved = Object.fromEntries(envNames.map((n) => [n, process.env[n]]));
+  const originalFetch = globalThis.fetch;
+  const now = Date.parse('2027-01-02T00:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+
+  try {
+    setGatewayEnv();
+    globalThis.fetch = fetchFn;
+    resetSpendCap();
+    for (const n of envNames) {
+      if (n === 'TURNSTILE_SITE_KEY') delete process.env[n];
+      else process.env[n] = varVal(n);
+    }
+
+    // Pre-fill daily spend to tightenAfterMicros ($5.00 of $10.00 daily budget)
+    assert.ok(await reserveSpend('gemini', 5_000_000), 'Pre-fill reaches tightenAfterMicros');
+
+    // A new visitor (new_session + ip) completes Exa search + 3-page read + 3 single-page recitation retries
+    const visitor = [
+      { kind: 'ip' as const, key: 'ip:203.0.113.55' },
+      { kind: 'new_session' as const, key: 'sess:t273b' },
+    ];
+    await withUsageRoute(
+      'chat',
+      async () => {
+        assert.ok(await reserveSpend('web_search', WEB_SEARCH_COST_MICROS.exa), 'Exa search fits in tightened mode');
+        await readProductPages(urls, 'テストブランド 化粧水', { skipCache: true });
+        assert.strictEqual(currentSpendLimit(), null, 'No refusal during the initial lookup');
+      },
+      visitor
+    )();
+    assert.strictEqual(singleReads, 3, 'All 3 single-page recitation retries succeed in tightened mode');
+
+    // A follow-up paid call exceeding the tightened cap is refused with reason 'tightened'
+    const followUp = await withUsageRoute(
+      'chat',
+      async () => {
+        const ticket = await reserveSpend('gemini', 450_000);
+        return { ticket, limit: currentSpendLimit() };
+      },
+      visitor
+    )();
+    assert.strictEqual(followUp.ticket, null, 'Follow-up call exceeding tightened floor is refused');
+    assert.strictEqual(followUp.limit, 'tightened', 'Refusal reason is tightened, not client');
+
+    // API route sets X-Spend-Limit: tightened and spendLimitMessage explains temporary high traffic
+    const route = apiRoute(
+      'test',
+      async () => {
+        await reserveSpend('gemini', 450_000);
+        return Response.json({ ok: true });
+      },
+      { requireSession: false }
+    );
+    const res = await route(new Request('https://app.example/api/x', { headers: { 'cf-connecting-ip': '203.0.113.55' } }));
+    assert.strictEqual(res.headers.get(SPEND_LIMIT_HEADER), 'tightened');
+    const msg = spendLimitMessage('tightened');
+    assert.ok(msg.includes('アクセスが集中'), 'Tightened message explains high traffic');
+    assert.ok(!msg.includes('午前9時'), 'Tightened message does not claim a daily lock until 9:00 AM JST');
+    assert.ok(!msg.includes('この端末'), 'Tightened message does not blame the visitor daily device quota');
+    assert.strictEqual(spendLimitUntil('tightened', now), now + 60_000);
+
+    // network (/24) and hosting ASNs still tighten to 30% without the floor; owner stays exempt
+    const netOk = await withUsageRoute('chat', () => reserveSpend('gemini', 600_000), [{ kind: 'network', key: 'net:198.51.101.0/24' }])();
+    assert.ok(netOk, 'network tightened cap is 30% of $2.00 = $0.60');
+    const netOver = await withUsageRoute(
+      'chat',
+      async () => ({ ticket: await reserveSpend('gemini', 1_000), limit: currentSpendLimit() }),
+      [{ kind: 'network', key: 'net:198.51.101.0/24' }]
+    )();
+    assert.strictEqual(netOver.ticket, null, 'network refuses spend above tightened 30% ($0.60)');
+    assert.strictEqual(netOver.limit, 'tightened');
+
+    const hostOver = await withUsageRoute(
+      'chat',
+      async () => ({ ticket: await reserveSpend('gemini', 350_000), limit: currentSpendLimit() }),
+      [{ kind: 'hosting', key: 'asn:14061' }]
+    )();
+    assert.strictEqual(hostOver.ticket, null, 'hosting tightened cap stays at 30% of $1.00 = $0.30 (no $0.45 floor)');
+    assert.strictEqual(hostOver.limit, 'tightened');
+
+    // owner remains exempt from tightening (30% of $5.00 would be $1.50, so $2.00 succeeds only because owner is fixed)
+    process.env.SPEND_PER_REQUEST_USD = '2';
+    const ownerOk = await withUsageRoute('chat', () => reserveSpend('gemini', 2_000_000), [{ kind: 'owner', key: 'owner' }])();
+    assert.ok(ownerOk, 'owner client remains exempt in tightened mode');
+    process.env.SPEND_PER_REQUEST_USD = varVal('SPEND_PER_REQUEST_USD');
+
+    // Explicit SPEND_PER_CLIENT_USD="0" still refuses all paid calls (floor clamped to dayMicros = 0)
+    process.env.SPEND_PER_CLIENT_USD = '0';
+    const zeroClient = await withUsageRoute(
+      'chat',
+      async () => ({ ticket: await reserveSpend('gemini', 1_000), limit: currentSpendLimit() }),
+      [{ kind: 'ip', key: 'ip:203.0.113.99' }, { kind: 'new_session', key: 'sess:zero' }]
+    )();
+    assert.strictEqual(zeroClient.ticket, null, 'SPEND_PER_CLIENT_USD="0" refuses paid calls even in tightened mode');
+    assert.strictEqual(zeroClient.limit, 'client', 'Zero cap refusal reports client, not tightened');
+
+    // SpendCapObject backward compatibility and validation of tightenedFloorMicros
+    const map = new Map<string, unknown>();
+    const getFromMap = async <T>(keyOrKeys: string | string[]): Promise<T | undefined | Map<string, T>> => {
+      if (Array.isArray(keyOrKeys)) {
+        const found = new Map<string, T>();
+        for (const k of keyOrKeys) if (map.has(k)) found.set(k, map.get(k) as T);
+        return found;
+      }
+      return map.get(keyOrKeys) as T | undefined;
+    };
+    const putToMap = async <T>(keyOrEntries: string | Record<string, T>, value?: T): Promise<void> => {
+      if (typeof keyOrEntries === 'string') map.set(keyOrEntries, value);
+      else for (const [k, v] of Object.entries(keyOrEntries)) map.set(k, v);
+    };
+    const obj = new SpendCapObject({
+      storage: {
+        get: getFromMap as {
+          <T>(key: string): Promise<T | undefined>;
+          <T>(keys: string[]): Promise<Map<string, T>>;
+        },
+        put: putToMap as {
+          <T>(key: string, value: T): Promise<void>;
+          <T>(entries: Record<string, T>): Promise<void>;
+        },
+        list: async <T>() => new Map<string, T>(),
+        delete: async () => 0,
+        setAlarm: async () => undefined,
+      },
+    });
+    const postConsume = (clients: unknown) =>
+      obj.fetch(
+        new Request('https://spend-cap/consume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bucket: 'gemini',
+            limits: { perMinute: 100, dayMicros: 10_000_000, monthMicros: 100_000_000, tightenAfterMicros: 5_000_000, tightenedPercent: 30 },
+            costMicros: 100_000,
+            clients,
+          }),
+        })
+      );
+    assert.strictEqual((await postConsume([{ key: 'ip:1', dayMicros: 1_000_000 }])).status, 200, 'Old payload without tightenedFloorMicros is accepted');
+    assert.strictEqual(
+      (await postConsume([{ key: 'ip:1', dayMicros: 1_000_000, tightenedFloorMicros: 450_000 }])).status,
+      200,
+      'New payload with valid tightenedFloorMicros is accepted'
+    );
+    assert.strictEqual(
+      (await postConsume([{ key: 'ip:1', dayMicros: 1_000_000, tightenedFloorMicros: -1 }])).status,
+      400,
+      'Negative tightenedFloorMicros is rejected with HTTP 400'
+    );
+    assert.strictEqual(
+      (await postConsume([{ key: 'ip:1', dayMicros: 1_000_000, tightenedFloorMicros: 450_000.5 }])).status,
+      400,
+      'Non-integer tightenedFloorMicros is rejected with HTTP 400'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    resetSpendCap();
+    for (const n of envNames) {
       if (saved[n] === undefined) delete process.env[n];
       else process.env[n] = saved[n];
     }

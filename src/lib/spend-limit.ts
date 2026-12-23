@@ -6,7 +6,7 @@
  */
 
 /** 上限の種類。強い順（同じ要求で複数断られたら強いほうを伝える） */
-export const SPEND_LIMIT_REASONS = ['month', 'day', 'client', 'minute', 'unavailable'] as const;
+export const SPEND_LIMIT_REASONS = ['month', 'day', 'client', 'tightened', 'minute', 'unavailable'] as const;
 export type SpendLimitReason = (typeof SPEND_LIMIT_REASONS)[number];
 
 export const SPEND_LIMIT_HEADER = 'X-Spend-Limit';
@@ -31,6 +31,7 @@ const MESSAGES: Record<SpendLimitReason, string> = {
   month: `今月の検索の上限（サービス全体で使える量）に達しました。毎月1日の午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
   day: `本日の検索の上限（サービス全体で使える量）に達しました。毎日午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
   client: `この端末・ネットワークからの本日の検索の上限に達しました。毎日午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
+  tightened: `ただいまアクセスが集中しているため、一時的に検索の利用を制限しています。少し時間をおいてから、もう一度お試しください。${STILL_AVAILABLE}`,
   minute: `いま検索が混み合っています。1分ほど待ってから、もう一度お試しください。${STILL_AVAILABLE}`,
   unavailable: `検索が一時的に使えません。少し時間をおいてから、もう一度お試しください。${STILL_AVAILABLE}`,
 };
