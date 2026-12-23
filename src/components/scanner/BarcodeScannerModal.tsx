@@ -68,10 +68,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <ModalDialog labelledBy="barcode-scanner-title" onClose={onClose} fallbackFocus={fallbackFocus}>
-      <div>
-        {/* Header */}
-        <div className="sticky top-0 z-10 bg-white flex items-center justify-between gap-2 pl-5 pr-1 py-1 min-h-14 border-b border-sand-200">
+    <ModalDialog
+      labelledBy="barcode-scanner-title"
+      onClose={onClose}
+      fallbackFocus={fallbackFocus}
+      header={
+        <div className="bg-white flex items-center justify-between gap-2 pl-5 pr-1 py-1 min-h-14 border-b border-sand-200">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 shrink-0 rounded-full bg-primary text-on-primary flex items-center justify-center">
               <Camera className="w-4 h-4" aria-hidden />
@@ -90,9 +92,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <X className="w-6 h-6" aria-hidden />
           </button>
         </div>
-
-        {/* Scanner Viewport */}
-        <div className="p-4 sm:p-6">
+      }
+    >
+      {/* Scanner Viewport */}
+      <div className="p-4 sm:p-6">
           <div className="relative rounded-xl overflow-hidden bg-gray-900 aspect-[4/3] flex items-center justify-center border-2 border-dashed border-sage-300">
             <div id={readerElementId} className="w-full h-full" />
 
@@ -220,7 +223,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
         </div>
-      </div>
     </ModalDialog>
   );
 };
