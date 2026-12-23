@@ -21,6 +21,8 @@ interface ModalDialogProps {
    * 後ろの暗い部分を押して閉じられる（既定は dismissible と同じ）。入力した文を失いやすいダイアログでは false にする
    */
   lightDismiss?: boolean;
+  /** 上部に固定してスクロールさせない見出し領域（指定すると本文だけがスクロールする） */
+  header?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -53,6 +55,7 @@ export function ModalDialog({
   fallbackFocus,
   dismissible = true,
   lightDismiss = dismissible,
+  header,
   children,
 }: ModalDialogProps) {
   const ref = useRef<HTMLDialogElement | null>(null);
@@ -80,6 +83,9 @@ export function ModalDialog({
       if (isFocusable(target)) target.focus();
     };
   }, []);
+
+  const hasHeader = header !== undefined && header !== null && header !== false;
+  const scrollLayout = hasHeader ? 'open:flex flex-col overflow-hidden' : 'overflow-y-auto';
 
   const position = sheet
     ? 'mt-auto mb-0 w-full max-w-none max-h-[92dvh] rounded-t-2xl sm:m-auto sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl'
@@ -112,9 +118,16 @@ export function ModalDialog({
         // StrictMode の閉じ直しや、閉じるときの close() では、開き直している／外れているので何もしない
         if (!e.currentTarget.open && e.currentTarget.isConnected) onClose();
       }}
-      className={`p-0 bg-white text-ink shadow-2xl overflow-y-auto backdrop:bg-gray-900/40 animate-fade-in ${position} ${className}`}
+      className={`p-0 bg-white text-ink shadow-2xl ${scrollLayout} backdrop:bg-gray-900/40 animate-fade-in ${position} ${className}`}
     >
-      {children}
+      {hasHeader ? (
+        <>
+          <div className="shrink-0">{header}</div>
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-py-2">{children}</div>
+        </>
+      ) : (
+        children
+      )}
     </dialog>
   );
 }

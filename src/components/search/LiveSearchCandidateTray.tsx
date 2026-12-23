@@ -5,6 +5,7 @@ import { ApiCredits } from '../ui/ApiCredits';
 import { Product, SHOP_ID_PREFIX } from '@/lib/types';
 import { Search, X, Sparkles, AlertTriangle, ShieldCheck, Tag } from 'lucide-react';
 import { savedCardLabels } from '@/lib/display-brand';
+import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { isSellerTextProduct } from '@/lib/product-source';
 import { ordinaryIngredients, quasiDrugActives } from '@/lib/quasi-drug';
 import {
@@ -134,7 +135,7 @@ export const LiveSearchCandidateTray: React.FC<LiveSearchCandidateTrayProps> = (
 
       {/* Candidates List / Cards Grid */}
       {candidates.length > 0 && (
-        <ScrollWithFade className="max-h-[min(420px,50dvh)]">
+        <ScrollWithFade aria-label="検索候補の一覧" className="max-h-[min(420px,50dvh)]">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {candidates.map((product) => {
               const actives = quasiDrugActives(product);
@@ -198,7 +199,7 @@ export const LiveSearchCandidateTray: React.FC<LiveSearchCandidateTrayProps> = (
                       <span>成分を<wbr />詳しく<wbr />チェック</span>
                     </button>
                     {/* 成分の分からない製品はリストに入れない（比較・組み合わせのチェックに使えない） */}
-                    {product.ingredients.length > 0 && (
+                    {hasKnownIngredients(product) && (
                       <div className={routineActionGrid}>
                         <button
                           type="button"

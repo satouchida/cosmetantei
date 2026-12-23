@@ -134,10 +134,23 @@ export interface Product {
   sizeVariants?: Product[];
 }
 
+/**
+ * 分析結果の成分に付ける、当たった成分（成分DB・ルール・AI）の項目。画面で使う項目だけ（名前・説明・評価・分類は
+ * AnalyzedIngredient の normalizedJa・reasonJa・riskLevel・category にある）。作るのは toMatchedIngredientSummary
+ */
+export interface MatchedIngredientSummary {
+  /** 成分DBの id。ルールの推論は dyn_、AI は ai_ で始まる */
+  id: string;
+  nameEn: string;
+  sensitiveSkinAdviceJa: string;
+  /** AI の評価・解説の根拠の種類（id が ai_ の項目だけ） */
+  evidenceJa?: string;
+}
+
 export interface AnalyzedIngredient {
   rawName: string;
   normalizedJa: string;
-  matchedKnown?: KnownIngredient;
+  matchedKnown?: MatchedIngredientSummary;
   riskLevel: IngredientRiskLevel;
   isSuspect: boolean;
   category: IngredientCategory;
@@ -218,8 +231,12 @@ export interface CurrentUseCheckResult {
 }
 
 export interface DifferentialAnalysisResult {
+  /** 比べた肌荒れしたコスメ・使えるコスメ（成分が分かる製品だけ） */
   badProducts: Product[];
   safeProducts: Product[];
+  /** 登録されているが、成分が分からないため比べなかった製品（無ければ付けない） */
+  notComparedProducts?: Product[];
+  /** 肌荒れしたコスメだけに入っている成分（刺激の報告が少ない成分も含む。見せるときは splitCulprits で分ける） */
   culprits: CulpritIngredient[];
   /** 肌荒れした製品を一緒に使っていた場合の、組み合わせの注意 */
   pairFindings?: PairFinding[];

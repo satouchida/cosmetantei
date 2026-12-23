@@ -3,10 +3,11 @@ import { MOBILE_QUERY } from './chat-helpers';
 import type { ShowToast } from './useRoutineLists';
 
 /**
- * 画面のまわり：下に出す短い案内（トースト）、スマホのルーティン引き出し（開閉・フォーカス・キー操作）、
- * 同意した直後のフォーカス。consented は利用規約・Cookie の使用への同意（null はまだ分からない）
+ * 画面のまわり：下に出す短い案内（トースト）、スマホのルーティン引き出し（開閉・フォーカス・キー操作）。
+ * 同意した直後のフォーカスは動かさない（確認画面は押したボタンから開き、閉じたらそのボタンに戻る。続けた操作の
+ * フォーカスを奪わない。src/components/legal/useConsentGate.tsx）
  */
-export function usePageChrome({ consented }: { consented: boolean | null }) {
+export function usePageChrome() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   // info: 確認（緑のチェック）/ error: 受け付けなかった・失敗（長めに出す）/ progress: 処理中（終わるまで出す）
   const [toastKind, setToastKind] = useState<'info' | 'error' | 'progress'>('info');
@@ -26,18 +27,6 @@ export function usePageChrome({ consented }: { consented: boolean | null }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
-
-  // 確認画面で同意したら入力欄へ（確認画面を開いたボタンは無いので、閉じても戻す先が無い）。
-  // タッチの端末では会話の欄へ（入力欄だとキーボードが開き、iOS では画面がずれる）。
-  // 前に同意していた人が開いたとき（null → true）はフォーカスを動かさない
-  const wasConsented = useRef(consented);
-  useEffect(() => {
-    if (wasConsented.current === false && consented) {
-      if (window.matchMedia('(pointer: coarse)').matches) mainRef.current?.focus({ preventScroll: true });
-      else inputRef.current?.focus();
-    }
-    wasConsented.current = consented;
-  }, [consented]);
 
   // スマホの幅（Tailwind の lg = 64rem 未満）か。引き出しをモーダルとして扱うかどうかに使う
   const isMobileViewport = useSyncExternalStore(

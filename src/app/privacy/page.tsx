@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { ExternalLink, LegalPage, LegalTable } from '@/components/legal/LegalPage';
-import { formatLegalDate, LEGAL_ENACTED, LEGAL_REVISED } from '@/lib/site';
+import { formatLegalDate, LEGAL_ENACTED, PRIVACY_REVISED } from '@/lib/site';
 import { ContactEmail } from '@/components/legal/ContactEmail';
 
 // 公開版（このファイルが正）。原稿は手元の docs/legal/privacy-policy.md（git には入れない。原稿との違いはその冒頭に記載）。
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="コスメ探偵（CosmeTantei） プライバシーポリシー" enactedOn={formatLegalDate(LEGAL_ENACTED)} revisedOn={formatLegalDate(LEGAL_REVISED)}>
+    <LegalPage title="コスメ探偵（CosmeTantei） プライバシーポリシー" enactedOn={formatLegalDate(LEGAL_ENACTED)} revisedOn={formatLegalDate(PRIVACY_REVISED)}>
       <p>
         コスメ探偵（以下「当サービス」といいます。）の運営者（以下「当方」といいます。）は、ウェブサービス「コスメ探偵（CosmeTantei）」（https://cosmetantei.app、以下「本サイト」といいます。）において取り扱う利用者の情報（以下「利用者情報」といいます。）の保護について、個人情報の保護に関する法律（以下「個人情報保護法」といいます。）、電気通信事業法、関連法令、およびガイドラインを遵守し、以下のとおりプライバシーポリシー（以下「本ポリシー」といいます。）を定めます。
       </p>
@@ -49,6 +49,7 @@ export default function PrivacyPage() {
           <ul>
             <li>セッション識別子、有効期限、HMAC暗号署名を含むCookie（名称：<code>__Host-session</code>）</li>
             <li>ボット対策（Cloudflare Turnstile認証）の検証および1日あたりのAPI濫用防止（Spend Cap）のみに使用され、氏名やメールアドレス等の個人属性は一切含まれません（有効期間：24時間）。</li>
+            <li>Cloudflare のボット検知の結果を記録するCookie（名称：<code>cf_clearance</code>、有効期間：最長1年）。Cloudflare が、ページを開いた時点で発行します（第7条3.、第8条第1項）。</li>
           </ul>
         </li>
         <li>
@@ -144,8 +145,8 @@ export default function PrivacyPage() {
           <tr>
             <td><strong>Cloudflare</strong>（Cloudflare, Inc.）</td>
             <td>米国</td>
-            <td>IPアドレス、アクセスログ、リクエストヘッダー、Turnstile検証データ、チャットの入力文・検索語（Workers AI による判定のため）、ページの表示に関する計測情報（Web Analytics）</td>
-            <td>エッジサーバー配信、ボット防御（Turnstile）、入力内容の種類の判定・検索結果の絞り込み（Workers AI）、キャッシュ（KV）、予算制御（Durable Object）、ページの閲覧数・表示速度の集計（Web Analytics）</td>
+            <td>IPアドレス、アクセスログ、リクエストヘッダー、Turnstile検証データ、ボット検知のためのブラウザの環境に関する情報（JavaScript Detections）、チャットの入力文・検索語（Workers AI による判定のため）、ページの表示に関する計測情報（Web Analytics）</td>
+            <td>エッジサーバー配信、ボット防御（Turnstile、JavaScript Detections）、入力内容の種類の判定・検索結果の絞り込み（Workers AI）、キャッシュ（KV）、予算制御（Durable Object）、ページの閲覧数・表示速度の集計（Web Analytics）</td>
           </tr>
           <tr>
             <td><strong>Google Gemini API</strong>（Google LLC）</td>
@@ -327,6 +328,16 @@ export default function PrivacyPage() {
           </ul>
         </li>
         <li>
+          <strong>ボット検知（Cloudflare JavaScript Detections）とCookie（<code>cf_clearance</code>）</strong>
+          <ul>
+            <li>送信先：Cloudflare, Inc.（米国）</li>
+            <li>送信情報：接続元IPアドレス、ブラウザの環境に関する情報、HTTPヘッダー、Cookie（<code>cf_clearance</code>）</li>
+            <li>利用目的：自動化されたアクセス（ボット）を見分け、サービスの安定提供を維持するため</li>
+            <li>時期・有効期間：ページを開いた時点で、Cloudflare がページに加えるスクリプトが動き、検知の結果を記録するCookieを発行します（有効期間は最長1年）。</li>
+            <li>プライバシーポリシー：<ExternalLink href="https://www.cloudflare.com/privacypolicy/">Cloudflare Privacy Policy</ExternalLink></li>
+          </ul>
+        </li>
+        <li>
           <strong>ファーストパーティ・セッションCookie（<code>__Host-session</code>）</strong>
           <ul>
             <li>送信先：当方のサーバー（https://cosmetantei.app）</li>
@@ -356,11 +367,11 @@ export default function PrivacyPage() {
       <h2>第8条（Cookieおよびローカルストレージの取扱い）</h2>
       <ol>
         <li>
-          <strong>Cookie（クッキー）の利用</strong>：本サービスは、初めてご利用いただく際に表示する確認画面で、利用規約および本ポリシー（Cookieの使用を含みます。）への同意をいただいてから利用を開始します。同意をいただく前は、ボット対策（Cloudflare Turnstile）を読み込まず、Cookieも発行しません。本サービスでは、セキュリティ認証およびレート制限のため、ファーストパーティCookie（<code>__Host-session</code>）を使用しています。このCookieは、ブラウザを再読み込みした際の一時的認証状態の維持に使用され、第三者企業による行動ターゲティング広告等には利用されません。
+          <strong>Cookie（クッキー）の利用</strong>：本サービスのトップ画面の閲覧と、通信を行わないサンプルの比較は、同意をいただく前でもご利用いただけます。商品の検索、成分の分析等のサーバーを利用する機能、販売ページ（PR）へのリンク、またはリストの読み込みを初めてご利用いただく際に確認画面を表示し、利用規約および本ポリシー（Cookieの使用を含みます。）への同意をいただいてから、それらの機能をご利用いただけるようにします。同意をいただく前は、サーバーを利用する機能のための送信を行わず、ボット対策（Cloudflare Turnstile）を読み込まず、Cookie（<code>__Host-session</code>）も発行せず、販売ページ（PR）へのリンクも開きません。確認画面を同意せずに閉じた場合は、押した機能は実行しません。本サービスでは、セキュリティ認証およびレート制限のため、ファーストパーティCookie（<code>__Host-session</code>）を使用しています。このCookieは、ブラウザを再読み込みした際の一時的認証状態の維持に使用され、第三者企業による行動ターゲティング広告等には利用されません。これとは別に、本サイトを配信する Cloudflare が、ボット検知のためのCookie（<code>cf_clearance</code>、有効期間は最長1年）を、同意をいただく前でも、ページを開いた時点で発行します（第7条3.）。当方は、このCookieを広告や利用者の追跡には使用しません。
           ユーザーは、ブラウザの設定によりCookieの受け入れを拒否することができますが、その場合、ボット対策チェックを通過できず、AI機能等の本サービスの一部が利用できなくなることがあります。
         </li>
         <li>
-          <strong>ローカルストレージ（localStorage）の利用</strong>：本サービスは、ユーザーが登録した「使えるコスメ」のリスト、利用規約等への同意、および画像で保存するおすすめの表示の設定を端末内に保持するため、ブラウザのローカルストレージ機能を利用しています（第2条第4号）。「使えるコスメ」のリストは、画面の「使えるコスメのリストをクリア」または各製品の削除ボタンで、いつでも消去することができます。すべてのデータは、ブラウザのサイトデータの削除によっても消去できます。
+          <strong>ローカルストレージ（localStorage）の利用</strong>：本サービスは、ユーザーが登録した「使えるコスメ」のリスト、利用規約等への同意、および画像で保存するおすすめの表示の設定を端末内に保持するため、ブラウザのローカルストレージ機能を利用しています（第2条第4号）。同意をいただく前は、ローカルストレージに新たに書き込みません（サンプルの比較で使うリストは、ページを開いている間だけ保持します。以前に同意して保存したリストの変更・削除は、そのまま反映します）。「使えるコスメ」のリストは、画面の「使えるコスメのリストをクリア」または各製品の削除ボタンで、いつでも消去することができます。すべてのデータは、ブラウザのサイトデータの削除によっても消去できます。
         </li>
       </ol>
 

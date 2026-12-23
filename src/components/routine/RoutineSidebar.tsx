@@ -10,6 +10,7 @@ import { BadProductsSection } from './BadProductsSection';
 import { UsableProductsSection } from './UsableProductsSection';
 import { RoutineImageButtons } from './RoutineImageButtons';
 import { DifferentialAction } from './DifferentialAction';
+import { ScrollRegion } from '../ui/ScrollRegion';
 
 // 差分分析を始めるボタンの文言（React を読まずに使えるよう routine-labels.ts に置く）
 
@@ -106,7 +107,7 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
         </button>
       </div>
 
-      <div className="relative flex-1 overflow-y-auto p-4 space-y-6">
+      <ScrollRegion aria-label="比較リストの内容" className="flex-1 p-4 space-y-6">
         {/* 肌荒れしたコスメ（このページを開いている間だけ） */}
         <BadProductsSection
           id={BAD_SECTION_ID}
@@ -139,7 +140,7 @@ export const RoutineSidebar: React.FC<RoutineSidebarProps> = ({
           onImportImage={onImportImage}
           onLoadSample={onLoadSample}
         />
-      </div>
+      </ScrollRegion>
 
       {/* Differential Action Trigger（画面下に固定） */}
       <DifferentialAction badProducts={badProducts} usable={usable} onRunDifferential={onRunDifferential} busy={busy} />

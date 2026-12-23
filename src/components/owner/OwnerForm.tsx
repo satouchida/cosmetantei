@@ -1,12 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
+import { LiveRegion } from '../ui/LiveRegion';
+import { useFormField } from '../ui/FormField';
 
 /** 運営者の鍵を送って、このブラウザに利用枠の Cookie を付ける・消す（src/app/api/owner/route.ts） */
 export const OwnerForm: React.FC = () => {
   const [key, setKey] = useState('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const isError = Boolean(message && !message.ok);
+  const keyField = useFormField({ id: 'owner-key', required: true, invalid: isError });
 
   const send = async (method: 'POST' | 'DELETE') => {
     setBusy(true);
@@ -39,15 +43,18 @@ export const OwnerForm: React.FC = () => {
         void send('POST');
       }}
     >
-      <label className="block text-sm font-semibold" htmlFor="owner-key">
+      <label className="block text-sm font-semibold" {...keyField.labelProps}>
         運営者の鍵
       </label>
       <input
-        id="owner-key"
+        {...keyField.inputProps}
         type="password"
         autoComplete="current-password"
         value={key}
-        onChange={(e) => setKey(e.target.value)}
+        onChange={(e) => {
+          setKey(e.target.value);
+          if (isError) setMessage(null);
+        }}
         className="w-full min-h-11 rounded-lg border border-sand-200 bg-white px-3 text-base"
       />
       <div className="flex gap-2">
@@ -67,11 +74,12 @@ export const OwnerForm: React.FC = () => {
           外す
         </button>
       </div>
-      {message && (
-        <p role="status" className={message.ok ? 'text-sm text-green-800' : 'text-sm text-red-700'}>
-          {message.text}
-        </p>
-      )}
+      <LiveRegion mode="polite" as="p" className="text-sm text-green-800">
+        {message?.ok ? message.text : null}
+      </LiveRegion>
+      <LiveRegion mode="assertive" as="p" id={keyField.errorId} className="text-sm text-red-700">
+        {isError ? message?.text : null}
+      </LiveRegion>
     </form>
   );
 };

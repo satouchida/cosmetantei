@@ -93,7 +93,7 @@ These are public settings, committed to the repo. For local runs, `.dev.vars` ca
 | `AI_GATEWAY_ID` | AI Gateway name (`cosmetantei-prod`; local runs use `cosmetantei-dev`) |
 | `CHAT_GATE_MODE` | Clef chat gate: `enforce`, `shadow` or `off` |
 | `SEARCH_FILTER_MODE` | Clef search-result filter: `off`, `shadow` or `enforce` (default `off`) |
-| `TRUSTED_SITES_MODE` | Share web results only from trusted sites (`src/lib/data/trusted-sites.ts`): `off`, `shadow` (log hosts only) or `enforce` (default `off`; production `shadow`) |
+| `TRUSTED_SITES_MODE` | Share web results only from trusted sites (`src/lib/data/site-groups.ts`, checked in `site-registry.json`; see [Trusted sites registry](#trusted-sites-registry)): `enforce` (default and production: untrusted pages stay with the requester and are read in their own batch), `shadow` (log hosts only) or `off`. Unset, empty or unknown values mean `enforce`; set `shadow` or `off` only for local checks or an emergency rollback |
 | `SPEND_BUDGET_USD` | Global budget in USD as `day/month` (UTC), for Gemini, Workers AI and web search together |
 | `SPEND_PER_CLIENT_USD` | Daily budget per IP (IPv6 per /48) and per session |
 | `SPEND_PER_NEW_SESSION_USD`, `SPEND_NEW_SESSION_MINUTES` | Smaller daily budget for a Turnstile session until it is this many minutes old |
@@ -154,6 +154,21 @@ pnpm dev
 `pnpm dev` runs `scripts/dev.mjs`. It loads `.dev.vars` into the environment, then starts
 `next dev` on http://localhost:3001. Without `CF_AIG_TOKEN` the AI features can't call Gemini.
 
+To build the Worker (`pnpm build:cloudflare`), fetch the reading dictionary once:
+
+```sh
+pnpm fetch:sudachi                    # SudachiDict CSVs into data/sudachi/csv/ (about 35 MB download)
+pnpm build:cloudflare                 # runs build:readings, then the OpenNext build
+```
+
+The reading dictionary turns kanji words into katakana so searches match in any script. It is
+built from SudachiDict (Apache License 2.0), pinned with SHA-256 digests in
+`scripts/sudachi-pins.mts`. The CSVs (`data/sudachi/`) and the generated files
+(`public/readings/v1/*.json`) stay out of Git. The licence texts
+(`public/readings/v1/SudachiDict-LEGAL.txt` and `SudachiDict-LICENSE-2.0.txt`) are committed, so
+the link in Terms Art. 11(5) works in `pnpm dev` and `pnpm build` too. `pnpm dev`, `pnpm build`,
+`pnpm test` and `pnpm gate` don't need the dictionary; without it, searches just skip kanji readings.
+
 | Command | What it does |
 | --- | --- |
 | `pnpm dev` | Next dev server on http://localhost:3001; loads `.dev.vars` |
@@ -164,7 +179,9 @@ pnpm dev
 | `pnpm lint` | ESLint |
 | `pnpm check:responsive` | Layout check at 7 screen sizes, with `pnpm dev` running (see [Responsive check](#responsive-check)) |
 | `pnpm build` | Next production build |
-| `pnpm build:cloudflare` | Build the Worker into `.open-next/` |
+| `pnpm fetch:sudachi` | Download the pinned SudachiDict files into `data/sudachi/csv/` and check their SHA-256; files already there and verified are not downloaded again |
+| `pnpm build:readings` | Build the reading dictionary (`public/readings/v1/*.json`) from `data/sudachi/csv/`; fails with a hint to run `pnpm fetch:sudachi` if it is missing |
+| `pnpm build:cloudflare` | `build:readings`, then build the Worker into `.open-next/` |
 | `pnpm preview` | Build output run locally in `workerd` |
 | `pnpm deploy` | Deploy the existing `.open-next/` build to Cloudflare (`opennextjs-cloudflare deploy`). It doesn't build: run `pnpm build:cloudflare` first, or the previous build goes live |
 
@@ -226,6 +243,53 @@ itself against a page with planted defects; run it after changing the detection 
 
 The plan and history are in [docs/plans/responsive-design.md](docs/plans/responsive-design.md).
 
+### Trusted sites registry
+
+Only brands' official sites and vetted retailers feed the shared caches and the alternatives.
+The plan is [docs/plans/site-trust-from-scratch.md](docs/plans/site-trust-from-scratch.md).
+
+- **The lists** are in `src/lib/data/site-groups.ts`:
+  - `SITE_GROUPS` holds each company group's official domains and brands. An official page is
+    trusted only for its own group's listed brands.
+  - `SITE_RETAILERS` holds shops whose product pages show 全成分. Only `vetted: true` shops are
+    trusted.
+  - Marketplaces and C2C flea markets and auctions (メルカリ, ラクマ, PayPayフリマ,
+    Yahoo!オークション, ジモティー) are in `NEVER_TRUSTED_DOMAINS`. Their pages are never read.
+- **Monthly check** (run it also after adding a domain). It reads JPRS WHOIS, gBizINFO and
+  each site's top page, and calls no AI or search API:
+
+  ```bash
+  GBIZINFO_API_TOKEN="$(op read 'op://VAULT/ITEM/FIELD')" npx tsx --conditions=react-server scripts/build-site-registry.mts
+  ```
+
+  - It writes `src/lib/data/site-registry.json`. Review it with `git diff` before committing.
+  - A domain marked `failed` is not trusted until someone re-checks it and fixes the entry.
+    A domain fails when its WHOIS organization or 法人番号 changes, when it has no
+    registration, or when it redirects to an unlisted domain.
+  - Pass the token only on the command line as shown. Never put it in a `.env` file, because
+    the Cloudflare build embeds `.env` files into the Worker. `--dry-run` prints the results
+    without writing.
+  - The `op://` reference above is a placeholder. Use the token item's own reference: in
+    1Password, open the item, then choose Copy Secret Reference on the key field.
+  - gBizINFO's API terms (API・データダウンロード利用規約) limit use to the purpose declared in the
+    API application. They also forbid heavy or rapid access and the use of more than one token.
+    The script pauses 1.5 s between requests and makes up to two per `.jp` domain: a name search,
+    then a read by 法人番号, because search results carry no website or closure date.
+  - Credit gBizINFO wherever its data is shown, in the format its 利用規約 asks for:
+    出典：「Gビズインフォ」（経済産業省）（https://info.gbiz.go.jp/）. The registry stores only 法人番号,
+    which are public numbers.
+- **Retailer agreement:** the Worker logs one `[source-agreement]` line each time a shop's
+  ingredient list is compared with a trusted copy. The line has only the host, whether the lists
+  agreed, and what they were compared with. Run
+  `npx tsx --conditions=react-server scripts/retailer-agreement.mts <workers-logs export>…` to
+  get each shop's agreement rate.
+  - A shop that meets the bar (50 comparisons, 95%) can be added to `SITE_RETAILERS`.
+  - The counts are comparisons, not distinct products: the log holds no product, so the same
+    product searched twice counts twice. Open a few of the shop's product pages before vetting it.
+  - A domain the registry marks `failed` stays failed on later runs until someone fixes its entry.
+    If WHOIS gives no readable answer, the run keeps the previous entry.
+  - The owner decides whether it becomes `vetted: true`.
+
 ### Version pins
 
 `next` is pinned to **16.3.8**. With Next 16.4, the Worker returns 500 on every page because
@@ -239,8 +303,8 @@ depend on the Next runtime.
 ## Security and abuse limits
 
 There is no login, so the app limits what one visitor can spend. Details are in
-[`docs/walkthroughs/2026-10-14-cost-tracking.md`](docs/walkthroughs/2026-10-14-cost-tracking.md)
-and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
+`docs/walkthroughs/2026-10-14-cost-tracking.md` (in the private docs repo, see [Docs](#docs))
+and `docs/plans/ai-call-limits.md`.
 
 - **Same-origin only** (`src/lib/server/api-route.ts`): API routes refuse cross-site calls
   (`Sec-Fetch-Site`, `Origin`) and POSTs that aren't `application/json`. Each route caps its body
@@ -283,9 +347,16 @@ and [`docs/plans/ai-call-limits.md`](docs/plans/ai-call-limits.md).
 Deploys are manual. Set the secrets first (see above), then:
 
 ```sh
+pnpm run fetch:sudachi        # once per clone, and after the pinned version in scripts/sudachi-pins.mts changes
 pnpm run build:cloudflare
 pnpm run deploy
 ```
+
+- **Reading dictionary:** `build:cloudflare` stops if `data/sudachi/csv/` is missing; run
+  `pnpm fetch:sudachi`. To move to a new SudachiDict version, update the URLs and SHA-256 digests
+  in `scripts/sudachi-pins.mts`, replace the two committed licence texts in `public/readings/v1/`
+  with the new version's `LEGAL` and `LICENSE-2.0.txt` (the build checks they match), and run
+  `pnpm fetch:sudachi` again. CI caches `data/sudachi/csv/` by the hash of that file.
 
 - **Custom domain:** the `routes` entry for `cosmetantei.app` in `wrangler.toml` is **commented
   out**. Enable it once the domain's zone is in the Cloudflare account; deploying with it enabled
@@ -294,10 +365,13 @@ pnpm run deploy
 - **Gemini key:** the Gemini API key used through AI Gateway must belong to a Google project with
   billing turned on (paid tier). The privacy policy says the data sent to Gemini isn't used for
   training, which is true only on the paid tier. Check this whenever the key is replaced.
-- **Terms changes:** changing the terms or the privacy policy means setting `LEGAL_VERSION` in
-  `src/lib/site.ts` to the release date. Every user then sees the consent dialog again. Pass
-  `revisedOn={formatLegalDate(LEGAL_VERSION)}` on each page that changed, so it shows 最終改定日.
-  `LEGAL_ENACTED` (the 制定日) never changes.
+- **Terms changes:** each legal page shows its own revision date (`最終改定日`) from
+  `src/lib/site.ts`: `TERMS_REVISED` on `/terms` and `PRIVACY_REVISED` on `/privacy`.
+  `LEGAL_ENACTED` (the `制定日`) never changes. Update `TERMS_REVISED` whenever `/terms` changes,
+  and also bump `LEGAL_VERSION` so every user sees the consent dialog again (Terms Art. 12(2)).
+  Update `PRIVACY_REVISED` whenever `/privacy` changes, and also bump `LEGAL_VERSION` for material
+  changes such as new purposes or external data recipients (Privacy Policy Art. 10); non-material
+  privacy edits update `PRIVACY_REVISED` only.
 - **Rollback:** use Wrangler's `rollback` command (`pnpm exec wrangler rollback --help`).
 - **CI** (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests:
   `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`.
@@ -305,7 +379,10 @@ pnpm run deploy
 
 ## Docs
 
-- [`docs/PROGRESS.md`](docs/PROGRESS.md): the status page: what's done and what's next.
+The project docs live in a separate private repo, `satouchida/cosmetantei-docs`, with the same
+`docs/` layout. Paths like `docs/walkthroughs/...` in code comments refer to that repo.
+
+- `docs/PROGRESS.md`: the status page: what's done and what's next.
 - `docs/review/`: the original review findings.
-- `docs/plans/`: implementation plans.
+- `docs/plans/`: implementation plans (kept locally, not in either repo).
 - `docs/walkthroughs/`: notes on finished changes.
