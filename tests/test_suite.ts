@@ -6840,6 +6840,40 @@ test('109. Terms and privacy pages: required notices, and the facts they state m
   assert.ok(privacy.includes('「肌荒れしたコスメ」と「使えるコスメ」の製品のID・ブランド名・商品名'));
   assert.ok(privacy.includes('「読み込み用のデータを入れる（QRコード）」の選択を外して保存してください'));
   assert.match(read('src/components/routine/RoutineExportDialog.tsx'), /読み込み用のデータを入れる（QRコード）/);
+  // 入力した成分表示・お店の商品説明から読んだ製品：画像の表面には出ることがあり（isSummaryEligible）、読み込み用のデータには
+  // 入らない（isPersistable）。どちらかの動きを変えたら、利用規約第6条第2項とプライバシーポリシー第2条第5号も変える
+  const { isPersistable, isSummaryEligible } = await import('../src/lib/usable-products');
+  const { encodeShareLink, serializeRoutine } = await import('../src/lib/routine-share');
+  const surfaceOnly = (['user_label', 'shop_yahoo', 'shop_listing'] as const).map((ingredientSource) =>
+    verifiedProduct({ id: `t109_${ingredientSource}`, name: `T109 ${ingredientSource}`, ingredientSource })
+  );
+  for (const p of surfaceOnly) assert.deepStrictEqual([isSummaryEligible(p), isPersistable(p)], [true, false], p.id);
+  const loadable = verifiedProduct({ id: 't109_loadable', name: 'T109 読み込める製品' });
+  const lists = (products: Product[]) => ({ badProducts: products, usable: products.map((product) => ({ product, addedAt: 0, inUse: true })) });
+  assert.strictEqual(serializeRoutine(lists([loadable, ...surfaceOnly]), 0), serializeRoutine(lists([loadable]), 0), 'The PNG file data leaves them out');
+  assert.strictEqual(await encodeShareLink(lists([loadable, ...surfaceOnly])), await encodeShareLink(lists([loadable])), 'The QR code and link leave them out');
+  const SURFACE_ONLY_JA = 'ユーザーが入力・撮影した成分表示の製品と、販売店の商品説明から成分を読み取った製品';
+  for (const [name, page] of [['terms', terms], ['privacy', privacy]] as const) {
+    assert.ok(
+      page.includes(`${SURFACE_ONLY_JA}も、画像の表面に表示される内容（「使えるコスメ」のブランド名・製品名、製品の件数、および気をつけたい成分の候補）には含まれることがあります。`),
+      `${name}: they can be on the PNG surface`
+    );
+    assert.match(page, /製品は、読み込み用のデータ（QRコード、共有リンク(?:（#r=…）)?および画像ファイルの中のデータ）には含まれません。/, `${name}: not in the reloadable data`);
+    assert.doesNotMatch(page, /成分を読み取った製品は、?(?:これらに)?含まれません/, `${name}: no blanket exclusion`);
+  }
+  assert.ok(privacy.includes('「使えるコスメ」のブランド名・製品名、ならびに「使えるコスメ」と「肌荒れしたコスメ」の件数が表示されます。「肌荒れしたコスメ」の製品名は表示されません。'));
+  assert.ok(privacy.includes('これらの製品の成分の一覧、価格および販売ページへのリンクは、画像の表面に表示されません。'));
+  // 読み込めない製品があること、選択を外しても使えるコスメの名前は画像に出ることも書く
+  assert.ok(privacy.includes('保存した画像（第5号）から読み込むことができます（読み込み用のデータに含まれない製品を除きます）。'));
+  assert.ok(privacy.includes('選択を外しても、画像の表面には「使えるコスメ」のブランド名・製品名が表示されます。'));
+  // 画像に渡すのは表示用のブランド名・商品名と件数だけ。描くものを増やしたら、規約とポリシーも変える
+  const image = read('src/lib/client/routine-image.ts');
+  assert.match(image, /usableProducts: \{ brand: string; name: string \}\[\];/);
+  assert.ok(image.includes('wrap(ctx, p.brand,') && image.includes('wrap(ctx, p.name,'));
+  assert.ok(image.includes('`使えるコスメ ${content.usableProducts.length}点`') && image.includes('`肌荒れしたコスメ ${content.badCount}点`'));
+  // この改定で、利用規約・プライバシーポリシーの改定日と同意の版をそろえて上げた
+  const { LEGAL_VERSION: consentVersion, TERMS_REVISED: termsRevised, PRIVACY_REVISED: privacyRevised } = await import('../src/lib/site');
+  for (const d of [consentVersion, termsRevised, privacyRevised]) assert.ok(d >= '2026-12-24', d);
   // 短期の保存の最短は、検索結果が無かったときの5分（src/app/api/products/search/route.ts）
   assert.match(read('src/app/api/products/search/route.ts'), /EMPTY_RESULTS_TTL_SECONDS = 60 \* 5;/);
   assert.ok(privacy.includes('短期間（5分〜7日。'));
@@ -18582,7 +18616,8 @@ test('302. The privacy policy matches the code: Workers Logs purposes and fields
   assert.ok(!hasProhibitedClaim(privacy));
   // 新しい送信先・利用目的は無いので同意の版は据え置き、プライバシーポリシーの改定日だけ進める
   const { LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
-  assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
+  // （後の 2026-12-24 の改定（画像の表面と読み込み用のデータ。test 109）で版は上がった）
+  assert.ok(LEGAL_VERSION >= '2026-12-08-2');
   assert.ok(PRIVACY_REVISED >= '2026-12-10' && PRIVACY_REVISED.slice(0, 10) >= LEGAL_VERSION.slice(0, 10));
   assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
 });
@@ -20530,7 +20565,8 @@ test('316. Just-in-time consent: the top page and the offline sample work before
   assert.ok(privacy.includes('以前に同意して保存したリストの変更・削除は、そのまま反映します'));
   assert.ok(!privacy.includes('初めてご利用いただく際に表示する確認画面で、利用規約および本ポリシー（Cookieの使用を含みます。）への同意をいただいてから利用を開始します。'));
   const { LEGAL_VERSION, TERMS_REVISED, PRIVACY_REVISED } = await import('../src/lib/site');
-  assert.strictEqual(LEGAL_VERSION, '2026-12-08-2');
+  // この改定では版を据え置いた（後の 2026-12-24 の改定で上がった。test 109）
+  assert.ok(LEGAL_VERSION >= '2026-12-08-2');
   assert.ok(PRIVACY_REVISED >= '2026-12-19');
   assert.ok(TERMS_REVISED.slice(0, 10) <= LEGAL_VERSION.slice(0, 10));
 });

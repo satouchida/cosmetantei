@@ -59,16 +59,19 @@ export const LEGAL_ENACTED = '2026-10-20';
  * （2026-12-08-2：@cosme SHOPPING へのリンク（リンクシェア・ジャパンのディープリンク。src/lib/services/cosme-affiliate.ts）。
  *  利用規約の第2条第4号・第10条・第11条、プライバシーポリシーの第5条・第7条2.、確認画面（ConsentDialog）、AFFILIATE_DISCLOSURE。
  *  新しい送信先なので、Qoo10 を足したとき（2026-10-30）と同じく同意をもう一度お願いする（オーナー 2026-12-08）。同じ日の2回目の改定なので -2）
+ * （2026-12-24：利用規約の第6条第2項、プライバシーポリシーの第2条第4号・第5号。入力・撮影した成分表示の製品とお店の商品説明から読んだ製品は、
+ *  画像の表面には出ることがあり（isSummaryEligible）、読み込み用のデータ（QR コード・共有リンク・PNG の中のデータ）には入らない（isPersistable））
  */
-export const LEGAL_VERSION = '2026-12-08-2';
+export const LEGAL_VERSION = '2026-12-24';
 
 /**
  * 利用規約ページに出す「最終改定日」。
  * 利用規約第12条第2項は変更のたびに改めて同意をお願いする定めなので、利用規約を変えたら TERMS_REVISED と LEGAL_VERSION の両方を更新する。
  * （過去の経緯：2026-11-09 の2つのリスト、2026-11-12 の Cloudflare に「等」、2026-12-03 の SudachiDict クレジットは共有の改定日のみ更新していたが、
  *  2026-12-08 の @cosme SHOPPING 改定で LEGAL_VERSION = '2026-12-08-2' へ引き上げ済み）
+ * （2026-12-24：第6条第2項。内容は LEGAL_VERSION の説明のとおり）
  */
-export const TERMS_REVISED = '2026-12-08';
+export const TERMS_REVISED = '2026-12-24';
 
 /**
  * プライバシーポリシーページに出す「最終改定日」。
@@ -94,8 +97,10 @@ export const TERMS_REVISED = '2026-12-08';
  * （2026-12-23：プライバシーポリシー第2条第2号・第5条・第7条3.・第8条第1項。Cloudflare のボット検知（JavaScript Detections）が、ページを
  *  開いた時点で（同意の前でも）発行する Cookie（cf_clearance）を記載。アプリのコードではなく Cloudflare の設定によるもの。送信先の
  *  Cloudflare とボット対策の目的は既に記載していたので、同意の版は据え置き）
+ * （2026-12-24：プライバシーポリシー第2条第4号・第5号。画像の表面に出るもの（ブランド名と「使えるコスメ」の件数も）と、読み込み用のデータに
+ *  入らないものを分けて記載。利用規約第6条第2項と同時の改定なので、同意の版も上げた）
  */
-export const PRIVACY_REVISED = '2026-12-23';
+export const PRIVACY_REVISED = '2026-12-24';
 
 /** '2026-10-20' → '2026年10月20日'（同じ日の2回目の改定の '2026-10-30-2' も年月日だけ） */
 export function formatLegalDate(version: string): string {
