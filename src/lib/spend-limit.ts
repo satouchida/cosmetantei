@@ -31,7 +31,7 @@ const MESSAGES: Record<SpendLimitReason, string> = {
   month: `今月の検索の上限（サービス全体で使える量）に達しました。毎月1日の午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
   day: `本日の検索の上限（サービス全体で使える量）に達しました。毎日午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
   client: `この端末・ネットワークからの本日の検索の上限に達しました。毎日午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
-  tightened: `ただいまアクセスが集中しているため、一時的に検索の利用を制限しています。少し時間をおいてから、もう一度お試しください。${STILL_AVAILABLE}`,
+  tightened: `本日は利用が多いため、端末・ネットワークごとの検索の上限をふだんより下げています。その上限に達しました。毎日午前9時（日本時間）まで、${STOPPED}${STILL_AVAILABLE}`,
   minute: `いま検索が混み合っています。1分ほど待ってから、もう一度お試しください。${STILL_AVAILABLE}`,
   unavailable: `検索が一時的に使えません。少し時間をおいてから、もう一度お試しください。${STILL_AVAILABLE}`,
 };
@@ -42,10 +42,15 @@ export function spendLimitMessage(reason: SpendLimitReason): string {
 
 const MINUTE_MS = 60_000;
 
-/** 案内を出しておく期限（上限が戻る時刻。ミリ秒）。日・月は UTC の次の区切り、混雑・障害は1分後 */
+/**
+ * 案内を出しておく期限（上限が戻る時刻。ミリ秒）。日・月は UTC の次の区切り、混雑・障害は1分後。
+ * tightened も日の区切りまで（全体の1日の合計が多いあいだ下げるので、ふつうは待っても当日は戻らない。
+ * 合計が下げ始める金額の近くでは、精算で下回って先に戻ることがある）
+ */
 export function spendLimitUntil(reason: SpendLimitReason, now: number): number {
   const d = new Date(now);
   if (reason === 'month') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
-  if (reason === 'day' || reason === 'client') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  if (reason === 'day' || reason === 'client' || reason === 'tightened')
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
   return now + MINUTE_MS;
 }

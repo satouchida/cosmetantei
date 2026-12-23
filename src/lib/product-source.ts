@@ -82,7 +82,8 @@ export const SHOP_TEXT_ID_PREFIX = 'shoptext_';
 
 /**
  * お店の商品説明から成分を読んだ製品か。楽天の規約（第10条 (9)）で保存できないので、その返答にだけ使う：
- * 共有のキャッシュに入れない（isShareable）・ブラウザに保存しない・画像に書き出さない（isPersistable）
+ * 共有のキャッシュに入れない（isShareable）・ブラウザに保存しない・QR コードや画像ファイルの中のデータに入れない（isPersistable）。
+ * 使えるコスメなら、画像の表面にはブランド名・商品名だけを出す（isSummaryEligible）
  */
 export function isShopListingProduct(p: Product): boolean {
   return p.ingredientSource === 'shop_listing' || p.id.startsWith(SHOP_TEXT_ID_PREFIX);
