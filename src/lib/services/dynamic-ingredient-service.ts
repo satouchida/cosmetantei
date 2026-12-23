@@ -3,7 +3,7 @@
  * 成分名から分類を決めるルール（generateIngredientExplanation）は analyzer/ingredient-rules.ts にある
  */
 import { KnownIngredient, IngredientCategory, IngredientRiskLevel, INGREDIENT_RISK_LEVELS } from '../types';
-import { knownIngredientByName } from '../analyzer/ingredient-match';
+import { knownIngredientByName, MATCH_CACHE_MAX_NAME_LENGTH } from '../analyzer/ingredient-match';
 import { stripMarkdownEmphasis } from './gemini';
 import { callGemini, isGeminiConfigured, parseJsonLoose } from './gemini-client';
 import { cacheGetJSON, cachePutJSON, hashedCacheKey } from '../server/cache';
@@ -11,7 +11,7 @@ import { BoundedCache } from '../utils/bounded-cache';
 import { mayRememberFailure } from '../server/usage';
 import { isPlainReplyText } from '../utils/safe-text';
 import { hasProhibitedClaim, PROMPT_WORDING_RULES } from '../wording';
-import { generateIngredientExplanation, normalizeName } from '../analyzer/ingredient-rules';
+import { generateIngredientExplanation, normalizeName, RuleTemplate, ruleTemplate, withCallerSpelling } from '../analyzer/ingredient-rules';
 
 export { generateIngredientExplanation } from '../analyzer/ingredient-rules';
 
@@ -20,6 +20,13 @@ export { generateIngredientExplanation } from '../analyzer/ingredient-rules';
  * 既知DB照合の結果をメモリ上に保持する（ルール推論・AI解説は入れない）
  */
 export const DYNAMIC_INGREDIENT_CACHE = new BoundedCache<KnownIngredient>(2000);
+
+/**
+ * Layer 2 のルールの結果を、正規化した名前ごとに覚える。ルールは正規化した名前だけで決まる（ruleTemplate）。
+ * 共有のキャッシュに送った人の表記を入れないため、表記の無い部分だけを覚え、返すときに本人の表記を付ける（withCallerSpelling）。
+ * 代わりの商品の確認は、保存した全製品の全成分（300製品で1万を超える名前）でルールを見るので、毎回作ると CPU の上限を超える
+ */
+const RULE_TEMPLATE_CACHE = new BoundedCache<RuleTemplate>(5000);
 
 /** AI解説の KV 保存期間（成分の性質は変わらないため長め） */
 const AI_EXPLANATION_TTL_SECONDS = 60 * 60 * 24 * 30;
@@ -69,10 +76,19 @@ export function getOrGenerateIngredientExplanation(rawName: string): KnownIngred
     return item;
   }
 
-  // 3. Layer 2: ルールベース動的推論。結果には呼び出した人の表記が入るので、共有のキャッシュには入れない
-  //    （名前から決まる軽い処理なので、毎回作り直す）
-  return generateIngredientExplanation(rawName);
+  // 3. Layer 2: ルールベース動的推論。長い名前は覚えない（お店の説明文などの長い文字列で、よく出る成分を追い出さない）
+  if (rawName.length > MATCH_CACHE_MAX_NAME_LENGTH) return generateIngredientExplanation(rawName);
+  let template = RULE_TEMPLATE_CACHE.get(norm);
+  if (!template) {
+    template = ruleTemplate(norm);
+    RULE_TEMPLATE_CACHE.set(norm, template);
+  }
+  return withCallerSpelling(template, rawName);
 }
+
+/** テスト用：Layer 2 のルールの結果のキャッシュの件数と、空にする */
+export const ruleTemplateCacheSizeForTests = () => RULE_TEMPLATE_CACHE.size;
+export const clearRuleTemplateCacheForTests = () => RULE_TEMPLATE_CACHE.clear();
 
 /**
  * Layer 3: Gemini 3.8 Flash による AI の成分評価・解説

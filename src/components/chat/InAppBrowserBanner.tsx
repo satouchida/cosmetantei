@@ -1,174 +1,159 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Copy, ExternalLink, Image as ImageIcon, X } from 'lucide-react';
-import type { Product } from '@/lib/types';
-import type { UsableEntry } from '@/lib/usable-products';
-import {
-  countPersistableProducts,
-  createHandoffLink,
-  dismissBannerInSession,
-  type InAppBrowserInfo,
-  isBannerDismissedInSession,
-  useInAppBrowser,
-} from '@/lib/client/in-app-browser';
+import React, { useEffect, useId, useState } from 'react';
+import { Copy, ExternalLink, Image as ImageIcon } from 'lucide-react';
+import { buttonSecondaryCompact, textLink } from '../ui/design';
+import { ManualCopyField } from '../ui/ManualCopyField';
+import { useExternalBrowserName, useInAppBrowser } from '../ui/useInAppBrowser';
+import { copyText } from '@/lib/client/clipboard';
+import { type InAppBrowser, withLineExternalBrowser } from '@/lib/client/in-app-browser';
+import { routineHandoff, type RoutineHandoff } from '@/lib/routine-handoff';
+import type { RoutineSnapshot } from '@/lib/routine-share';
+import { SITE_URL } from '@/lib/site';
 
 interface InAppBrowserBannerProps {
-  badProducts: Product[];
-  usable: UsableEntry[];
-  listsKey: string;
-  onExportImage: () => void;
-  /** モーダルの引き出しが開いているときは操作不可にする */
+  /** 書き出す2つのリスト（exportableSnapshot。画像での保存と同じ） */
+  snapshot: RoutineSnapshot;
+  /** 「画像で保存・共有」を開く（リンクに入りきらないとき） */
+  onOpenExport: () => void;
+  /** 閉じたあとのフォーカスの戻り先 */
+  onDismissed?: () => void;
   inert?: boolean;
-  /** ギャラリーやテスト用の上書き */
-  browserInfoOverride?: InAppBrowserInfo | null;
+  /** 見本の画面（/dev/gallery）で、アプリ内ブラウザでなくても出す */
+  forceApp?: InAppBrowser;
 }
 
-type HandoffFeedback =
-  | { listsKey: string; kind: 'copied'; url: string }
-  | { listsKey: string; kind: 'manual'; url: string }
-  | { listsKey: string; kind: 'oversized' }
-  | { listsKey: string; kind: 'error' };
-
 /**
- * Instagram・Threads・LINE などのアプリ内ブラウザで開いたとき、Safari・Chrome への引き継ぎを案内するバナー。
- * 閉じる状態は sessionStorage とコンポーネント state のみ（localStorage には書かない）。
+ * アプリ内ブラウザ（Instagram・Threads・LINE など）で開いたときの、上のバーの下の小さな案内。
+ * アプリ内ブラウザでは、閉じる前の確認が出ず、保存したリストも Safari・Chrome とは別になるので、リストを移すリンク（#r=…）を
+ * コピーして Safari・Chrome で開いてもらう。閉じたら、このページを開いている間は出さない（端末には何も保存しない）
  */
-export const InAppBrowserBanner: React.FC<InAppBrowserBannerProps> = ({
-  badProducts,
-  usable,
-  listsKey,
-  onExportImage,
-  inert = false,
-  browserInfoOverride,
-}) => {
+export const InAppBrowserBanner: React.FC<InAppBrowserBannerProps> = ({ snapshot, onOpenExport, onDismissed, inert, forceApp }) => {
   const detected = useInAppBrowser();
-  const info = browserInfoOverride !== undefined ? browserInfoOverride : detected;
-  const [dismissed, setDismissed] = useState<boolean>(() => (browserInfoOverride ? false : isBannerDismissedInSession()));
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<HandoffFeedback | null>(null);
+  const app = forceApp ?? detected;
+  const browser = useExternalBrowserName();
+  const panelId = useId();
+  const [dismissed, setDismissed] = useState(false);
+  const [open, setOpen] = useState(false);
+  // 作ったリンクと、そのときのリスト（リストが変わったら作り直す。前のリストのリンクは出さない）
+  const [made, setMade] = useState<{ snapshot: RoutineSnapshot; handoff: RoutineHandoff } | null>(null);
+  const [copied, setCopied] = useState<{ url: string; ok: boolean } | null>(null);
 
-  if (!info || dismissed) return null;
+  // 開いたときに作っておく（押してから作ると、コピーの許可が切れることがある）
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void routineHandoff(snapshot).then((handoff) => {
+      if (!cancelled) setMade({ snapshot, handoff });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, snapshot]);
 
-  const persistableCount = countPersistableProducts({ badProducts, usable });
-  const activeFeedback = feedback?.listsKey === listsKey ? feedback : null;
-  const browserName = info.kind === 'webview' ? 'アプリ内ブラウザ' : `${info.label}のアプリ内ブラウザ`;
+  if (!app || dismissed) return null;
+  const handoff = made?.snapshot === snapshot ? made.handoff : null;
+  const linkCopy = handoff?.kind === 'link' && copied?.url === handoff.url ? copied : null;
 
-  const handleDismiss = () => {
-    setDismissed(true);
-    if (!browserInfoOverride) dismissBannerInSession();
-  };
-
-  const handleTransfer = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await createHandoffLink({ badProducts, usable });
-      if (res.kind === 'empty') {
-        setFeedback(null);
-        return;
-      }
-      if (res.kind === 'oversized') {
-        setFeedback({ listsKey, kind: 'oversized' });
-        return;
-      }
-      try {
-        if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-        await navigator.clipboard.writeText(res.url);
-        setFeedback({ listsKey, kind: 'copied', url: res.url });
-      } catch {
-        setFeedback({ listsKey, kind: 'manual', url: res.url });
-      }
-    } catch {
-      setFeedback({ listsKey, kind: 'error' });
-    } finally {
-      setBusy(false);
-    }
+  const copyLink = async (url: string) => {
+    setCopied({ url, ok: await copyText(url) });
   };
 
   return (
-    <aside
-      inert={inert}
+    <section
       aria-label="アプリ内ブラウザの案内"
-      className="shrink-0 bg-amber-50 border-b border-amber-200 text-amber-950 px-3 py-1.5 sm:px-4"
+      inert={inert}
+      className="shrink-0 border-b border-amber-200 bg-amber-50 text-amber-950 px-3 sm:px-4 text-sm"
     >
-      <div className="max-w-[960px] mx-auto space-y-1.5">
-        <div className="flex items-center gap-2">
-          <ExternalLink className="w-4 h-4 shrink-0 text-amber-700" aria-hidden />
-          <p className="flex-1 min-w-0 text-xs leading-snug break-words">
-            <span className="font-semibold">{browserName}</span>では閉じると比較リストが消えることがあります。
-            {persistableCount === 0 && ` ${info.openExternalHint}`}
-          </p>
-
-          {persistableCount > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleTransfer()}
-              disabled={busy}
-              className="shrink-0 min-h-11 px-2.5 rounded-lg bg-white border border-amber-300 text-amber-950 hover:bg-amber-100 active:bg-amber-200 text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-60"
-            >
-              <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden />
-              <span>引き継ぎ<wbr />リンク</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleDismiss}
-            aria-label="アプリ内ブラウザの案内を閉じる"
-            className="shrink-0 -mr-1 min-h-11 min-w-11 inline-flex items-center justify-center rounded-full text-amber-900 hover:bg-amber-100 active:bg-amber-200 transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden />
-          </button>
-        </div>
-
-        <div role="status" className="text-xs leading-snug">
-          {activeFeedback?.kind === 'copied' && (
-            <p className="text-amber-900">
-              引き継ぎリンクをコピーしました。SafariやChromeのアドレス欄に貼り付けて開くと、比較リストを引き継げます。
-            </p>
-          )}
-
-          {activeFeedback?.kind === 'manual' && (
-            <div className="space-y-1 pt-0.5">
-              <p className="text-amber-900">
-                自動コピーできませんでした。下のURLを選択してコピーし、SafariやChromeで開いてください。
-              </p>
-              <input
-                type="text"
-                readOnly
-                value={activeFeedback.url}
-                aria-label="比較リスト引き継ぎ用URL"
-                onFocus={(e) => e.currentTarget.select()}
-                onClick={(e) => e.currentTarget.select()}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-xs text-ink font-mono select-all"
-              />
-            </div>
-          )}
-
-          {activeFeedback?.kind === 'oversized' && (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <p className="flex-1 min-w-0 text-amber-900">
-                登録数が多くリンクに入りきりません。画像で保存して、SafariやChromeで読み込んでください。
-              </p>
-              <button
-                type="button"
-                onClick={onExportImage}
-                className="shrink-0 min-h-11 px-3 rounded-lg bg-white border border-amber-300 text-amber-950 hover:bg-amber-100 active:bg-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-              >
-                <ImageIcon className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span>画像で保存する</span>
-              </button>
-            </div>
-          )}
-
-          {activeFeedback?.kind === 'error' && (
-            <p className="text-amber-900">
-              リンクを作れませんでした。{info.openExternalHint}
-            </p>
-          )}
-        </div>
+      <div className="flex items-center gap-1">
+        <p className="flex-1 min-w-0 py-1.5 leading-snug">アプリ内のブラウザでは、リストが消えることがあります。</p>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((o) => !o)}
+          className="shrink-0 min-h-11 px-2 rounded-lg font-semibold text-sage-800 underline underline-offset-2 hover:bg-amber-100"
+        >
+          {browser}に移す
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setDismissed(true);
+            onDismissed?.();
+          }}
+          className="shrink-0 min-h-11 px-2 rounded-lg text-amber-900 hover:bg-amber-100"
+        >
+          閉じる
+        </button>
       </div>
-    </aside>
+
+      <div id={panelId} hidden={!open} className="pb-3 space-y-2 leading-relaxed">
+        {!handoff ? (
+          <p role="status">リストを移す準備をしています…</p>
+        ) : handoff.kind === 'empty' ? (
+          <>
+            <p>
+              {browser}で開くと、リストを保存して次も使えます。画面の「…」や「︙」のメニューから、「ブラウザで開く」
+              {browser === 'ブラウザ' ? '' : `「${browser}で開く」`}「外部ブラウザで開く」などを選んでください。
+            </p>
+            {app === 'line' && <OpenInBrowserLink href={withLineExternalBrowser(`${SITE_URL}/`)} browser={browser} />}
+          </>
+        ) : handoff.kind === 'link' ? (
+          <>
+            <p>
+              リンクをコピーして、{browser}のアドレス欄に貼り付けて開くと、2つのリストを読み込めます。リンクには肌荒れしたコスメの名前も入るので、ほかの人には送らないでください。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => void copyLink(handoff.url)} className={buttonSecondaryCompact}>
+                <Copy className="w-5 h-5" aria-hidden />
+                <span>リストを移す<wbr />リンクをコピー</span>
+              </button>
+              {app === 'line' && <OpenInBrowserLink href={withLineExternalBrowser(handoff.url)} browser={browser} />}
+            </div>
+            <p role="status" className="min-h-5">
+              {linkCopy?.ok === true
+                ? `コピーしました。${browser}を開いて、アドレス欄に貼り付けてください。`
+                : linkCopy?.ok === false
+                  ? 'コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。'
+                  : null}
+            </p>
+            {linkCopy?.ok === false && <ManualCopyField value={handoff.url} label="リストを移すリンク" />}
+            <Excluded count={handoff.excluded} />
+          </>
+        ) : (
+          <>
+            <p>
+              {handoff.tooLarge ? 'リストが多く、リンクに入りきりません。' : 'このブラウザでは、リストを移すリンクを作れません。'}
+              画像で保存してから{browser}で開き、比較リストの「保存した画像から読み込む」で読み込んでください。
+            </p>
+            <button type="button" onClick={onOpenExport} className={buttonSecondaryCompact}>
+              <ImageIcon className="w-5 h-5" aria-hidden />
+              <span>画像で保存・共有</span>
+            </button>
+            <Excluded count={handoff.excluded} />
+          </>
+        )}
+      </div>
+    </section>
   );
 };
+
+/** LINE のアプリ内ブラウザだけ：標準のブラウザで開き直すリンク（openExternalBrowser=1） */
+function OpenInBrowserLink({ href, browser }: { href: string; browser: string }) {
+  return (
+    <a href={href} className={`inline-flex min-h-11 items-center gap-1 ${textLink}`}>
+      <ExternalLink className="w-4 h-4" aria-hidden />
+      {browser}で開く
+    </a>
+  );
+}
+
+function Excluded({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p className="text-xs">
+      入力・撮影した成分表示の商品と、お店の商品説明から成分を読んだ商品（{count}点）は移せません。
+    </p>
+  );
+}

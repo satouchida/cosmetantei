@@ -2,6 +2,7 @@
 
 import { useState, type RefObject } from 'react';
 import { ProductAnalysisResult, AnalyzedIngredient, KnownIngredient } from '@/lib/types';
+import { toMatchedIngredientSummary } from '@/lib/analyzer/matched-ingredient-summary';
 import { AI_NEEDS_COOKIES_MESSAGE, apiFetch, sessionCookieUnavailable } from '@/lib/client/api-fetch';
 import { NETWORK_MESSAGE, TIMEOUT_MESSAGE } from '@/lib/client/chat-request';
 import { AI_REQUEST_TIMEOUT_MS, isTimeout } from './useAIAnalysis';
@@ -89,12 +90,11 @@ export function useIngredientExplanation(
           setPickedIngredient((current) => {
             if (!current || current.rawName !== ingredientName) return current;
             if (isDatabaseRated(current)) {
-              // 成分DBの成分は評価と名前は DB のまま。AI が書くのは解説だけ
+              // 成分DBの成分は評価と名前は DB のまま。AI が書くのは解説だけ（説明は上の reasonJa に）
               return {
                 ...current,
                 matchedKnown: {
                   ...current.matchedKnown!,
-                  reasonJa: explained.reasonJa,
                   sensitiveSkinAdviceJa: explained.sensitiveSkinAdviceJa,
                   evidenceJa: explained.evidenceJa,
                 },
@@ -109,7 +109,9 @@ export function useIngredientExplanation(
             const aiRated = explained.riskLevel !== 'unknown' && riskLevel !== current.riskLevel;
             return {
               ...current,
-              matchedKnown: explained,
+              matchedKnown: toMatchedIngredientSummary(explained),
+              // 名前は解説の成分の名前（AI の ai_ の項目なら、画面は成分表示の名前を出す）
+              normalizedJa: explained.nameJa,
               riskLevel,
               raisedForLabel: raisedForLabel ? (true as const) : undefined,
               category: explained.category,

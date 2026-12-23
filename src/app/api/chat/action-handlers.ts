@@ -6,6 +6,7 @@ import { isPlaceholderIngredient } from '@/lib/analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '@/lib/analyzer/alternative-gate';
 import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
 import { productCategory } from '@/lib/analyzer/product-category';
+import { splitCulprits } from '@/lib/culprit-groups';
 import { Product } from '@/lib/types';
 import { explainCulprits, summarizeProductAnalysis, summarizeProductResults } from '@/lib/services/chat-replies';
 import { alternativeQuickReplies, alternativeRequestFromProduct, findAlternatives, resolveUnknownWords, summarizeAlternatives } from '@/lib/services/alternatives-service';
@@ -316,6 +317,11 @@ export async function differentialReply({ action, gate, routine }: IntentContext
   return NextResponse.json({
     reply: await explainCulprits(diffResult),
     differentialAnalysis: diffResult,
-    quickReplies: ['💡 原因候補を含まないアイテムは？', '🔍 別のコスメを追加する', '🔄 リセットする'],
+    // 原因候補が無い（刺激の報告が少ない成分だけ・差異なし）ときは、それを含まない商品のボタンを出さない
+    quickReplies: [
+      ...(splitCulprits(diffResult.culprits).candidates.length > 0 ? ['💡 原因候補を含まないアイテムは？'] : []),
+      '🔍 別のコスメを追加する',
+      '🔄 リセットする',
+    ],
   });
 }

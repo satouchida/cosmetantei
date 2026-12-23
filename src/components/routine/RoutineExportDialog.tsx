@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Image as ImageIcon, Link2, Loader2, Share2, X } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
+import { ManualCopyField } from '../ui/ManualCopyField';
+import { useInAppBrowser } from '../ui/useInAppBrowser';
+import { copyText } from '@/lib/client/clipboard';
 import { buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from '../ui/design';
 import { isPersistable } from '@/lib/usable-products';
 import { encodeShareLink, excludedCount, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
 import { renderRoutineImage } from '@/lib/client/routine-image';
-import { type InAppBrowserInfo, useInAppBrowser } from '@/lib/client/in-app-browser';
 import { SITE_URL } from '@/lib/site';
 
 interface RoutineExportDialogProps {
@@ -16,8 +18,6 @@ interface RoutineExportDialogProps {
   culprits: string[];
   onClose: () => void;
   fallbackFocus?: () => HTMLElement | null;
-  /** ギャラリーやテスト用のアプリ内ブラウザ上書き */
-  inAppBrowserOverride?: InAppBrowserInfo | null;
 }
 
 interface Rendered {
@@ -35,32 +35,25 @@ type Result = { includeData: boolean } & ({ rendered: Rendered } | { error: stri
 const fileName = (d: Date) =>
   `cosmetantei-routine-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.png`;
 
-/** 比較リストを1枚の画像にして、保存・共有する（docs/plans/routine-image.md） */
-export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus, inAppBrowserOverride }: RoutineExportDialogProps) {
+/** マイルーティンを1枚の画像にして、保存・共有する（docs/plans/routine-image.md） */
+export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus }: RoutineExportDialogProps) {
   const [includeData, setIncludeData] = useState(true);
   const [result, setResult] = useState<Result | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   // 「もう一度作る」を押した回数（作り直す）
   const [attempt, setAttempt] = useState(0);
   // 共有の画面を開いている間に、もう一度押されても開き直さない（InvalidStateError になる）
   const sharingRef = useRef(false);
   // 「もう一度作る」は押すと消えるので、押したらこのチェックボックスへフォーカスを移す
   const dataToggleRef = useRef<HTMLInputElement | null>(null);
-  const manualCopyInputRef = useRef<HTMLInputElement | null>(null);
-  const detectedInApp = useInAppBrowser();
-  const inAppBrowser = inAppBrowserOverride !== undefined ? inAppBrowserOverride : detectedInApp;
+  // コピーできなかった共有リンク（選んでコピーできる欄を出す。作り直したリンクには出さない）
+  const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
+  // アプリ内ブラウザ（Instagram・Threads など）では、ダウンロードが黙って止められる。画像の長押しで保存してもらう
+  const inAppBrowser = useInAppBrowser() !== null;
   const skipped = excludedCount(snapshot);
   const current = result?.includeData === includeData ? result : null;
   const rendered = current && 'rendered' in current ? current.rendered : null;
   const error = current && 'error' in current ? current.error : null;
-  const activeManualCopyUrl = manualCopyUrl && manualCopyUrl === rendered?.shareUrl ? manualCopyUrl : null;
-
-  useEffect(() => {
-    if (!activeManualCopyUrl) return;
-    manualCopyInputRef.current?.focus();
-    manualCopyInputRef.current?.select();
-  }, [activeManualCopyUrl]);
 
   // 開いたときの内容で作る（snapshot・culprits は開くときに親が決めたもの）。設定を切り替えたら作り直す
   useEffect(() => {
@@ -120,25 +113,28 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
 
   /** 共有リンク（QR コードと同じ内容）をコピーする。LINE などに画像なしで送れる */
   const copyLink = async () => {
-    if (!rendered?.shareUrl) return;
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await navigator.clipboard.writeText(rendered.shareUrl);
+    const url = rendered?.shareUrl;
+    if (!url) return;
+    if (await copyText(url)) {
       setManualCopyUrl(null);
       setStatus('共有リンクをコピーしました');
-    } catch {
-      setManualCopyUrl(rendered.shareUrl);
-      setStatus('コピーできませんでした。');
+    } else {
+      setManualCopyUrl(url);
+      setStatus('コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。');
     }
   };
 
+  /**
+   * 画像を保存する。ダウンロードが届いたかはページから分からないので、「保存しました」とは書かない。
+   * アプリ内ブラウザでは、ダウンロードは止められる（ページが画像に切り替わってリストが消えることもある）ので、押さずに長押しを案内する
+   */
   const save = () => {
     if (!rendered || !file) return;
     if (inAppBrowser) {
       setStatus(
         canShare
-          ? 'アプリ内ブラウザでは自動保存できないことがあります。上の画像を長押しして保存するか、「共有する」をお試しください。'
-          : 'アプリ内ブラウザでは自動保存できないことがあります。上の画像を長押しして保存してください。'
+          ? '上の画像を長押しして保存するか、「共有する」から保存してください。'
+          : '上の画像を長押しして、「写真に追加」（または「画像をダウンロード」）を選んでください。'
       );
       return;
     }
@@ -146,7 +142,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
     a.href = rendered.url;
     a.download = file.name;
     a.click();
-    setStatus('画像を保存しました');
+    setStatus('画像の保存を始めました。保存されていないときは、上の画像を長押し（パソコンでは右クリック）して保存してください。');
   };
 
   return (
@@ -193,7 +189,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
               alt={`マイ成分比較メモの画像（使えるコスメ ${snapshot.usable.filter((e) => isPersistable(e.product)).length}点${
                 culprits.length > 0 ? `、気をつけたい成分の候補 ${culprits.slice(0, 5).join('、')}` : ''
               }${includeData && !rendered.qrSkipped ? '、読み込み用のQRコードつき' : ''}）`}
-              className="w-full h-full object-contain select-auto [-webkit-touch-callout:default]"
+              className="w-full h-full object-contain"
             />
           ) : error ? (
             <div className="p-4 space-y-3 text-center">
@@ -218,7 +214,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
 
         {inAppBrowser && rendered && (
           <p className={panel('caution', 'small')}>
-            アプリ内ブラウザではダウンロードできないことがあります。上の画像を長押しして保存{canShare ? 'するか、「共有する」を使って' : 'して'}ください。
+            アプリ内のブラウザでは「画像を保存」が働かないことがあります。上の画像を長押しして保存してください。
           </p>
         )}
         {rendered?.qrSkipped && (
@@ -255,22 +251,8 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
             </button>
           )}
         </div>
-        {activeManualCopyUrl && (
-          <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
-            <label htmlFor="routine-export-manual-url" className="block text-xs font-semibold text-amber-950">
-              下のリンクを選択してコピーしてください
-            </label>
-            <input
-              ref={manualCopyInputRef}
-              id="routine-export-manual-url"
-              type="text"
-              readOnly
-              value={activeManualCopyUrl}
-              onFocus={(e) => e.currentTarget.select()}
-              onClick={(e) => e.currentTarget.select()}
-              className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs text-ink font-mono select-all"
-            />
-          </div>
+        {rendered?.shareUrl && manualCopyUrl === rendered.shareUrl && (
+          <ManualCopyField value={rendered.shareUrl} label="共有リンク（長押しでコピー）" />
         )}
         <p role="status" className="text-xs text-ink-muted min-h-4">
           {status ?? (rendered || error ? null : '画像を作っています…')}

@@ -11,6 +11,7 @@ import { DifferentialResultCard } from '@/components/chat/DifferentialResultCard
 import { CurrentUseResultCard } from '@/components/chat/CurrentUseResultCard';
 import { PriceResultCard } from '@/components/chat/PriceResultCard';
 import { SpendLimitNotice } from '@/components/chat/SpendLimitNotice';
+import { InAppBrowserBanner } from '@/components/chat/InAppBrowserBanner';
 import { SPEND_LIMIT_REASONS } from '@/lib/spend-limit';
 import { AmazonAlternativeCard } from '@/components/chat/AmazonAlternativeCard';
 import { RoutineSidebar } from '@/components/routine/RoutineSidebar';
@@ -21,7 +22,7 @@ import { ExportReminderDialog } from '@/components/routine/ExportReminderDialog'
 import { LabelInputModal } from '@/components/label/LabelInputModal';
 import { BarcodeScannerModal } from '@/components/scanner/BarcodeScannerModal';
 import { ConsentDialog } from '@/components/legal/ConsentDialog';
-import { InAppBrowserBanner } from '@/components/chat/InAppBrowserBanner';
+import { CONSENT_REASONS } from '@/components/legal/consent-reasons';
 import { withHiddenEmoji } from '@/components/ui/emoji';
 import { NO_SYMPTOMS, type SymptomTags } from '@/lib/symptom-tags';
 import {
@@ -61,6 +62,13 @@ export interface GalleryResults {
 const noop = () => {};
 // 見本の画面を出すたびに変わらないよう、日時は固定する
 const NOW = Date.parse('2026-10-21T09:00:00+09:00');
+// アプリ内ブラウザの案内の見本：移すコスメが無い・リンクに入る・リンクに入りきらない（描画のたびに作り直さない）
+const HANDOFF_EMPTY = { badProducts: [], usable: [] };
+const HANDOFF_LINK = { badProducts: [melano], usable: [curel, ihada].map((product) => ({ product, addedAt: NOW, inUse: true })) };
+const HANDOFF_TOO_LARGE = {
+  badProducts: Array.from({ length: 24 }, (_, i) => ({ ...longJapanese, id: `obf_gallery_${i}`, name: `${longJapanese.name} ${i + 1}` })),
+  usable: usableEntries(NOW),
+};
 
 /** チャットの返信の吹き出し（MessageBubble と同じ幅・余白。結果のカードは幅いっぱい。文字が大きいときにアイコンを隠すのも同じ） */
 function Bubble({ children, card = true }: { children: React.ReactNode; card?: boolean }) {
@@ -384,6 +392,18 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       ),
     },
     {
+      id: 'in-app-browser-banner',
+      title: 'アプリ内ブラウザの案内（移すコスメなし・リンク・入りきらない。「〜に移す」で開く）',
+      layout: 'chat',
+      render: () => (
+        <div className="max-w-[720px] mx-auto flex flex-col gap-4">
+          <InAppBrowserBanner forceApp="instagram" snapshot={HANDOFF_EMPTY} onOpenExport={noop} />
+          <InAppBrowserBanner forceApp="line" snapshot={HANDOFF_LINK} onOpenExport={noop} />
+          <InAppBrowserBanner forceApp="threads" snapshot={HANDOFF_TOO_LARGE} onOpenExport={noop} />
+        </div>
+      ),
+    },
+    {
       id: 'spend-limit',
       title: '上限の案内（今月・本日・利用者ごと・混雑・障害）',
       layout: 'chat',
@@ -500,46 +520,16 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'dialog-consent',
-      title: 'ご利用の前に（同意）',
+      // サーバーに頼む操作を初めて押したときの確認画面（理由が一番長い。スマホの小さい画面で「同意して利用を始める」まで見えるか）
+      title: 'ご利用の前に（同意。検索・分析を押したとき）',
       layout: 'full',
-      render: () => <ConsentDialog />,
+      render: () => <ConsentDialog reason={CONSENT_REASONS.server} onConsent={noop} onCancel={noop} />,
     },
     {
       id: 'scanner',
       title: 'バーコードの読み取り（カメラが無いときの表示）',
       layout: 'full',
       render: () => <BarcodeScannerModal isOpen onClose={noop} onScanSuccess={() => true} />,
-    },
-    {
-      id: 'in-app-banner',
-      title: 'アプリ内ブラウザの案内バナー',
-      layout: 'full',
-      render: () => (
-        <div className="space-y-4">
-          <InAppBrowserBanner
-            badProducts={[]}
-            usable={[]}
-            listsKey="empty"
-            onExportImage={noop}
-            browserInfoOverride={{
-              kind: 'instagram',
-              label: 'Instagram',
-              openExternalHint: 'メニュー（…）や共有から「Safariで開く」を選んでください。',
-            }}
-          />
-          <InAppBrowserBanner
-            badProducts={snapshot.badProducts}
-            usable={snapshot.usable}
-            listsKey="populated"
-            onExportImage={noop}
-            browserInfoOverride={{
-              kind: 'threads',
-              label: 'Threads',
-              openExternalHint: 'メニュー（…）や共有から「Safariで開く」を選んでください。',
-            }}
-          />
-        </div>
-      ),
     },
   ];
 }

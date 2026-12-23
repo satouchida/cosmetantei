@@ -1,138 +1,61 @@
-import { useSyncExternalStore } from 'react';
-import { encodeShareLink, RoutineSnapshot } from '@/lib/routine-share';
-import { isPersistable } from '@/lib/usable-products';
-
 /**
- * アプリ内ブラウザ（Instagram・Threads・LINE・Facebook・iOS/Android の組み込み WebView）の判定と、
- * 外部ブラウザ（Safari・Chrome）へ比較リストを引き継ぐための補助。
- *
- * - サーバー描画（SSR）でも例外を投げない（navigator が無ければ null）
- * - User-Agent 判定はベストエフォート。一致しない環境でも、書き出し・コピーのフォールバックは動く
- * - 閉じる状態は sessionStorage にだけ保持し、新しい localStorage キーは作らない
+ * アプリ内ブラウザ（Instagram・Threads・LINE・Facebook のアプリの中で開いたページ、ほかのアプリの WebView）の見分け。
+ * アプリ内ブラウザでは、閉じる前の確認（beforeunload）が出ず、localStorage も Safari・Chrome とは別になる。
+ * User-Agent での見分けは目安：当たらなくても、保存・コピーの代わりの手段はどのブラウザでも出す
  */
 
-export type InAppBrowserKind = 'instagram' | 'threads' | 'line' | 'facebook' | 'webview';
+export type InAppBrowser = 'instagram' | 'threads' | 'line' | 'facebook' | 'webview';
 
-export interface InAppBrowserInfo {
-  kind: InAppBrowserKind;
-  /** 画面に出す短い名前（例：「Instagram」「Threads」「LINE」「Facebook」「アプリ内ブラウザ」） */
-  label: string;
-  /** 外部ブラウザで開く手順の案内 */
-  openExternalHint: string;
-}
-
-export const IN_APP_BANNER_DISMISSED_KEY = 'cosmetantei:in-app-banner-dismissed:v1';
-
-function externalHintFor(ua: string): string {
-  if (/iPhone|iPad|iPod/i.test(ua)) {
-    return 'メニュー（…）や共有から「Safariで開く」を選んでください。';
+/** User-Agent から、アプリ内ブラウザの種類（普通のブラウザなら null） */
+export function inAppBrowserOf(userAgent: string): InAppBrowser | null {
+  // Threads のアプリは「Barcelona」（Instagram の語を含むことがあるので先に見る）
+  if (/\bBarcelona\b/.test(userAgent)) return 'threads';
+  if (/\bInstagram\b/.test(userAgent)) return 'instagram';
+  if (/\bLine\//.test(userAgent)) return 'line';
+  if (/\bFB(AN|AV)\//.test(userAgent)) return 'facebook';
+  // Android の WebView（「; wv)」）
+  if (/\bAndroid\b/.test(userAgent) && /;\s*wv\)/.test(userAgent)) return 'webview';
+  // iPhone・iPad の WebView（WKWebView）には「Safari/」が無い。Safari・iOS の Chrome（CriOS）・Firefox（FxiOS）にはある
+  if (/\b(iPhone|iPad|iPod)\b/.test(userAgent) && /AppleWebKit\//.test(userAgent) && !/\bSafari\//.test(userAgent)) {
+    return 'webview';
   }
-  if (/Android/i.test(ua)) {
-    return '右上のメニュー（︙）から「Chromeで開く」または「外部ブラウザで開く」を選んでください。';
-  }
-  return 'メニューからSafariやChromeなどのブラウザで開いてください。';
+  return null;
 }
 
-/** User-Agent からアプリ内ブラウザを判定する（SSR では null） */
-export function detectInAppBrowser(userAgent?: string): InAppBrowserInfo | null {
-  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
-  if (!ua) return null;
-
-  let kind: InAppBrowserKind | null = null;
-  let label = 'アプリ内ブラウザ';
-
-  if (/\bBarcelona\b/i.test(ua)) {
-    kind = 'threads';
-    label = 'Threads';
-  } else if (/\bInstagram\b/i.test(ua)) {
-    kind = 'instagram';
-    label = 'Instagram';
-  } else if (/\bLine\//i.test(ua)) {
-    kind = 'line';
-    label = 'LINE';
-  } else if (/\b(FBAN|FBAV)\b/i.test(ua)) {
-    kind = 'facebook';
-    label = 'Facebook';
-  } else if (/Android/i.test(ua) && (/;\s*wv\)/i.test(ua) || /\bVersion\/\d+\.\d+\b/i.test(ua))) {
-    kind = 'webview';
-  } else if (
-    /(iPhone|iPad|iPod)/i.test(ua) &&
-    /AppleWebKit/i.test(ua) &&
-    !/Safari\//i.test(ua) &&
-    !/(CriOS|FxiOS|EdgiOS|OPiOS)/i.test(ua)
-  ) {
-    kind = 'webview';
-  }
-
-  if (!kind) return null;
-  return { kind, label, openExternalHint: externalHintFor(ua) };
+/** 移す先のブラウザの名前（iPhone・iPad は Safari、Android は Chrome） */
+export function externalBrowserName(userAgent: string): string {
+  if (/\bAndroid\b/.test(userAgent)) return 'Chrome';
+  if (/\b(iPhone|iPad|iPod)\b/.test(userAgent)) return 'Safari';
+  return 'ブラウザ';
 }
 
-/** アプリ内ブラウザかどうか（SSR では false） */
-export function isInAppBrowser(userAgent?: string): boolean {
-  return detectInAppBrowser(userAgent) !== null;
+/**
+ * ホーム画面に追加して開いたとき（standalone）。iPhone ではこのときの User-Agent にも「Safari/」が無いので、
+ * WebView と見分けるのに使う（サーバーでの描画では false）
+ */
+export function isStandaloneDisplay(): boolean {
+  if (typeof window === 'undefined') return false;
+  if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return true;
+  return typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
 }
 
-const noSubscribe = () => () => {};
-let cachedUa: string | null = null;
-let cachedInfo: InAppBrowserInfo | null = null;
-
-function getClientInAppBrowser(): InAppBrowserInfo | null {
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  if (ua === cachedUa) return cachedInfo;
-  cachedUa = ua;
-  cachedInfo = detectInAppBrowser(ua);
-  return cachedInfo;
+/** このブラウザがアプリ内ブラウザか。ホーム画面に追加したアプリ（standalone）は、User-Agent が WebView に似ていても違う */
+export function inAppBrowserNow(): InAppBrowser | null {
+  const app = inAppBrowserOf(currentUserAgent());
+  return app === 'webview' && isStandaloneDisplay() ? null : app;
 }
 
-/** React コンポーネント用：ハイドレーション後にアプリ内ブラウザ情報を返す（SSR では null） */
-export function useInAppBrowser(): InAppBrowserInfo | null {
-  return useSyncExternalStore(noSubscribe, getClientInAppBrowser, () => null);
+/** このブラウザの User-Agent（サーバーでの描画では空。例外を出さない） */
+export function currentUserAgent(): string {
+  return typeof navigator === 'undefined' ? '' : (navigator.userAgent ?? '');
 }
 
-/** 保存・引き継ぎできる製品（入力した成分表示・お店の商品説明・サンプルを除く）だけを残す */
-export function persistableSnapshot(snapshot: RoutineSnapshot): RoutineSnapshot {
-  return {
-    badProducts: snapshot.badProducts.filter(isPersistable),
-    usable: snapshot.usable.filter((e) => !e.sessionOnly && isPersistable(e.product)),
-  };
-}
-
-export function countPersistableProducts(snapshot: RoutineSnapshot): number {
-  const filtered = persistableSnapshot(snapshot);
-  return filtered.badProducts.length + filtered.usable.length;
-}
-
-export type HandoffLinkResult =
-  | { kind: 'empty' }
-  | { kind: 'link'; url: string }
-  | { kind: 'oversized' };
-
-/** 比較リストを外部ブラウザへ引き継ぐための #r=... リンクを作る（空・上限超過を区別） */
-export async function createHandoffLink(snapshot: RoutineSnapshot): Promise<HandoffLinkResult> {
-  const filtered = persistableSnapshot(snapshot);
-  if (filtered.badProducts.length + filtered.usable.length === 0) {
-    return { kind: 'empty' };
-  }
-  const url = await encodeShareLink(filtered);
-  return url ? { kind: 'link', url } : { kind: 'oversized' };
-}
-
-/** バナーを閉じた状態（このタブの sessionStorage だけ。localStorage は使わない） */
-export function isBannerDismissedInSession(): boolean {
-  try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(IN_APP_BANNER_DISMISSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function dismissBannerInSession(): void {
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(IN_APP_BANNER_DISMISSED_KEY, '1');
-    }
-  } catch {
-    // sessionStorage が使えない環境では、この画面の state だけで閉じる
-  }
+/**
+ * LINE のアプリ内ブラウザで開いたページを、端末の標準のブラウザで開き直すアドレス（LINE が openExternalBrowser=1 を見て、
+ * 外のブラウザで開く）。# の後ろ（リストのデータ）はそのまま：サーバーへは送られない
+ */
+export function withLineExternalBrowser(url: string): string {
+  const u = new URL(url);
+  u.searchParams.set('openExternalBrowser', '1');
+  return u.toString();
 }
