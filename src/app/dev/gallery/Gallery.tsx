@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import type { CurrentUseCheckResult, DifferentialAnalysisResult, ProductAnalysisResult } from '@/lib/types';
+import type { CurrentUseCheckResult, DifferentialAnalysisResult, Product, ProductAnalysisResult } from '@/lib/types';
 import { LiveSearchCandidateTray } from '@/components/search/LiveSearchCandidateTray';
 import { ProductSuggestionCard } from '@/components/chat/ProductSuggestionCard';
 import { IngredientAnalysisCard } from '@/components/chat/IngredientAnalysisCard';
@@ -119,6 +119,9 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     badProducts: routineProducts.bad,
     usable: usableEntries(NOW),
   };
+  // 入力した成分表示の製品（保存した画像から読み込めない）
+  const typedLabel: Product = { ...first, id: 'label_gallery', name: '入力した成分表示', ingredientSource: 'user_label' };
+  const typedSnapshot = { ...snapshot, badProducts: [typedLabel] };
   const tray = (props: Partial<React.ComponentProps<typeof LiveSearchCandidateTray>>) => (
     <div className="max-w-[720px] mx-auto">
       <LiveSearchCandidateTray
@@ -475,6 +478,12 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => <RoutineExportDialog snapshot={snapshot} culprits={['香料', 'エタノール', 'o-シメン-5-オール']} onClose={noop} />,
     },
     {
+      id: 'dialog-export-typed',
+      title: '画像で保存・共有（肌荒れしたコスメが、入力した成分表示だけ）',
+      layout: 'full',
+      render: () => <RoutineExportDialog snapshot={typedSnapshot} culprits={['香料', 'エタノール']} onClose={noop} />,
+    },
+    {
       id: 'dialog-import',
       title: '比較リストを読み込む',
       layout: 'full',
@@ -516,7 +525,14 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       id: 'dialog-export-reminder',
       title: 'リストを画像で保存しませんか？',
       layout: 'full',
-      render: () => <ExportReminderDialog onExport={noop} onLater={noop} />,
+      // 一番長い文（読み込める製品と読み込めない製品の両方があるとき）
+      render: () => <ExportReminderDialog badProducts={[...snapshot.badProducts, typedLabel]} onExport={noop} onLater={noop} />,
+    },
+    {
+      id: 'dialog-export-reminder-none',
+      title: 'リストを画像で保存しませんか？（読み込めない製品だけ）',
+      layout: 'full',
+      render: () => <ExportReminderDialog badProducts={[typedLabel]} onExport={noop} onLater={noop} />,
     },
     {
       id: 'dialog-consent',

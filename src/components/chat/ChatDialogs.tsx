@@ -145,6 +145,7 @@ export const ChatDialogs: React.FC<ChatDialogsProps> = ({
       {/* 比較の結果のあとに1回：リストを画像で保存しませんか？ */}
       {isExportReminderOpen && (
         <ExportReminderDialog
+          badProducts={badProducts}
           onExport={(dontShowAgain) => {
             if (dontShowAgain) turnOffExportReminder();
             setIsExportReminderOpen(false);

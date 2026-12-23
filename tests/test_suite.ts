@@ -22051,9 +22051,45 @@ test('329. Result card share CTA and visual summary export: non-sample Different
   assert.match(exportDialog, /hasUnverifiedItems: unverifiedCount > 0,/);
   assert.match(exportDialog, /fileData: wantData \? serializeRoutine\(snapshot, now\.getTime\(\)\) : null,/);
   assert.match(exportDialog, /disabled=\{!hasPersistable\}/);
-  assert.ok(exportDialog.includes('画像にのみ表示され、QRコードやファイルからの自動読み込みには含まれません。'));
+  assert.ok(exportDialog.includes('は、QRコードや画像ファイルの読み込み用データに入りません。この画像からは読み込めないので、次回はもう一度登録してください。'));
+  // 肌荒れしたコスメの名前は画像に書かないので、「画像に表示する」とは書かない
+  assert.ok(!exportDialog.includes('画像にのみ表示'));
 
   const routineImage = read('src/lib/client/routine-image.ts');
   assert.match(routineImage, /hasUnverifiedItems\?: boolean;/);
-  assert.ok(routineImage.includes('※入力・販売ページ由来の商品は画像表示のみで、自動読み込みには含まれません。'));
+  assert.ok(routineImage.includes('※入力・販売ページ由来の商品は、この画像から読み込めません。'));
+  assert.ok(!routineImage.includes('画像表示のみ'));
+});
+
+test('337. Saving as an image never promises to load back products that cannot be loaded: the export reminder, the 肌荒れしたコスメ list note and the image dialog say so only when a product can be loaded (samples and typed or shop products cannot), and name the ones left out', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { isNotReloadable, isPersistable, NOT_RELOADABLE_NOTE } = await import('../src/lib/usable-products');
+  const { SAMPLE_MELANO } = await import('../src/lib/sample-routine');
+  const { serializeRoutine, parseRoutine } = await import('../src/lib/routine-share');
+  const catalog = verifiedProduct({ id: 'obf_t337', name: 'T337 化粧水' });
+  const label = verifiedProduct({ id: 'label_t337', name: 'T337 入力した成分表示', ingredientSource: 'user_label' });
+  const yahoo = verifiedProduct({ id: 'yahoo_t337', name: 'T337 Yahoo! の商品', ingredientSource: 'shop_yahoo' });
+  const rakuten = verifiedProduct({ id: 'shoptext_t337', name: 'T337 楽天の商品', ingredientSource: 'shop_listing' });
+
+  // 文を分ける条件は、実際に書き出して読み込んだ結果と合う
+  const now = Date.UTC(2026, 11, 23, 12);
+  for (const p of [catalog, label, yahoo, rakuten, SAMPLE_MELANO]) {
+    const back = parseRoutine(serializeRoutine({ badProducts: [p], usable: [] }, now), now);
+    assert.strictEqual((back?.badProducts.length ?? 0) > 0, isPersistable(p), p.id);
+  }
+  assert.deepStrictEqual([catalog, label, yahoo, rakuten, SAMPLE_MELANO].map(isNotReloadable), [false, true, true, true, false], 'samples are not named');
+
+  assert.match(NOT_RELOADABLE_NOTE, /読み込めません/);
+  const read = (file: string) => readFileSync(`src/components/routine/${file}.tsx`, 'utf8');
+  for (const file of ['ExportReminderDialog', 'BadProductsSection']) {
+    const source = read(file);
+    assert.match(source, /badProducts\.some\(isPersistable\)\s*(\?|&&) '[^']*続きから使えます。'/, `${file} promises it only when a product can be loaded`);
+    assert.strictEqual(source.split('続きから使えます。').length, 2, `${file} promises it once`);
+    assert.match(source, /\{badProducts\.some\(isNotReloadable\) && NOT_RELOADABLE_NOTE\}/);
+  }
+  // 画像の画面：入れられる製品がないとき・肌荒れしたコスメが入らないときは、読み込めると書かない
+  const dialog = read('RoutineExportDialog');
+  assert.match(dialog, /const badExcluded = snapshot\.badProducts\.length > 0 && !snapshot\.badProducts\.some\(isPersistable\);/);
+  assert.match(dialog, /\{!badExcluded && '（読み込み用のデータを入れると、QRコードの中には入ります）'\}/);
+  assert.match(dialog, /\{!hasPersistable\s*\? '読み込み用のデータに入れられる商品がないため、選べません。'\s*: badExcluded\s*\? '[^']*肌荒れしたコスメは入りません[^']*'\s*: '2つのリスト（肌荒れしたコスメを含む）/);
 });

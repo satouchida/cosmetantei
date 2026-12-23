@@ -8,7 +8,7 @@ import { ManualCopyField } from '../ui/ManualCopyField';
 import { useInAppBrowser } from '../ui/useInAppBrowser';
 import { copyText } from '@/lib/client/clipboard';
 import { buttonPrimaryCompact, buttonSecondaryCompact, iconButton, panel } from '../ui/design';
-import { isPersistable, isSummaryEligible } from '@/lib/usable-products';
+import { isNotReloadable, isPersistable, isSummaryEligible } from '@/lib/usable-products';
 import { shownLabels } from '@/lib/display-brand';
 import { encodeShareLink, hasPersistableProducts, RoutineSnapshot, serializeRoutine } from '@/lib/routine-share';
 import { renderRoutineImage } from '@/lib/client/routine-image';
@@ -54,11 +54,13 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
   const inAppBrowser = useInAppBrowser() !== null;
   const hasPersistable = hasPersistableProducts(snapshot);
   const wantData = includeData && hasPersistable;
+  // 肌荒れしたコスメがあるのに、読み込み用のデータに入れられる製品が1つもない
+  const badExcluded = snapshot.badProducts.length > 0 && !snapshot.badProducts.some(isPersistable);
   const summaryUsableCount = snapshot.usable.filter((e) => !e.sessionOnly && isSummaryEligible(e.product)).length;
   const unverifiedCount = [
-    ...snapshot.badProducts.filter(isSummaryEligible),
-    ...snapshot.usable.filter((e) => !e.sessionOnly && isSummaryEligible(e.product)).map((e) => e.product),
-  ].filter((p) => !isPersistable(p)).length;
+    ...snapshot.badProducts,
+    ...snapshot.usable.filter((e) => !e.sessionOnly).map((e) => e.product),
+  ].filter(isNotReloadable).length;
   const current = result?.includeData === wantData ? result : null;
   const rendered = current && 'rendered' in current ? current.rendered : null;
   const error = current && 'error' in current ? current.error : null;
@@ -170,7 +172,8 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
         </div>
 
         <p className="text-sm text-ink-muted leading-relaxed">
-          画像に書かれるのは、気をつけたい成分の候補と、使えるコスメです。肌荒れしたコスメの名前は書かれません（読み込み用のデータを入れると、QRコードの中には入ります）。
+          画像に書かれるのは、気をつけたい成分の候補と、使えるコスメです。肌荒れしたコスメの名前は書かれません
+          {!badExcluded && '（読み込み用のデータを入れると、QRコードの中には入ります）'}。
         </p>
 
         <label
@@ -190,7 +193,11 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
           <span className="text-sm">
             <span className="font-semibold text-ink">読み込み用のデータを入れる（QRコード）</span>
             <span id="routine-export-data-hint" className="block text-xs text-ink-muted mt-0.5 leading-relaxed">
-              2つのリスト（肌荒れしたコスメを含む）を、QRコードと画像ファイルの中に入れます。この画像から、次に開いたときにリストを読み込めます。共有した画像を見た人も読み込めます。
+              {!hasPersistable
+                ? '読み込み用のデータに入れられる商品がないため、選べません。'
+                : badExcluded
+                  ? '使えるコスメのリストだけを、QRコードと画像ファイルの中に入れます（肌荒れしたコスメは入りません）。この画像から、次に開いたときにリストを読み込めます。共有した画像を見た人も読み込めます。'
+                  : '2つのリスト（肌荒れしたコスメを含む）を、QRコードと画像ファイルの中に入れます。この画像から、次に開いたときにリストを読み込めます。共有した画像を見た人も読み込めます。'}
             </span>
           </span>
         </label>
@@ -240,7 +247,7 @@ export function RoutineExportDialog({ snapshot, culprits, onClose, fallbackFocus
         </LiveRegion>
         {unverifiedCount > 0 && (
           <p className={panel('neutral', 'small')}>
-            入力・撮影した成分表示の商品やお店の商品説明から成分を読んだ商品（{unverifiedCount}点）は、画像にのみ表示され、QRコードやファイルからの自動読み込みには含まれません。
+            入力・撮影した成分表示の商品やお店の商品説明から成分を読んだ商品（{unverifiedCount}点）は、QRコードや画像ファイルの読み込み用データに入りません。この画像からは読み込めないので、次回はもう一度登録してください。
           </p>
         )}
 
