@@ -255,7 +255,8 @@ async function fetchFromSameSource(
       const store = stored.sourceUrl ? yahooStore(stored.sourceUrl) : null;
       if (!query || !store) return { product: null, paid: false };
       const matches = await matchingShopItems(query);
-      if (!matches) return { product: undefined, paid: false };
+      // Yahoo! を調べられなかった（欧州のデータセンターで動いて断られた等）のは、商品が無くなったのではない：一時的な失敗
+      if (!matches || matches.yahooFailed) return { product: undefined, paid: false };
       // 保存したときと同じストアの商品だけ（同じ JAN コードの、別のストアの説明では置き換えない）
       const sameStore = { ...matches, yahoo: matches.yahoo.filter((i) => yahooStore(i.url) === store) };
       return { product: await productFromYahooDescription(sameStore, stored.id), paid: false };
