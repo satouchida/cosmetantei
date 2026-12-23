@@ -20,6 +20,8 @@ import {
   readRoutineImage,
 } from './chat-helpers';
 import type { ShowToast } from './useRoutineLists';
+import { hasConsented } from '@/lib/consent';
+import type { ConsentReason } from '../legal/consent-reasons';
 
 /**
  * リストの画像での保存（書き出し）、画像・共有のリンクからの読み込み、比較の結果のあとの「リストを画像で保存しませんか？」。
@@ -40,7 +42,8 @@ export function useRoutineTransfer({
   isScannerOpen,
   isLabelInputOpen,
   isDrawerModal,
-  consented,
+  isConsentOpen,
+  ensureConsent,
 }: {
   messages: ChatMessage[];
   showToast: ShowToast;
@@ -56,7 +59,10 @@ export function useRoutineTransfer({
   isScannerOpen: boolean;
   isLabelInputOpen: boolean;
   isDrawerModal: boolean;
-  consented: boolean | null;
+  /** 利用規約・Cookie の使用への同意の確認画面を開いている */
+  isConsentOpen: boolean;
+  /** 同意していなければ確認画面で確かめる（同意したら true。useConsentGate.tsx） */
+  ensureConsent: (reason: ConsentReason) => Promise<boolean>;
 }) {
   // 画像で保存・共有するとき、開いた時点の内容（開いている間にリストが変わっても画像を作り直さない）
   const [routineExport, setRoutineExport] = useState<{ snapshot: RoutineSnapshot; culprits: string[] } | null>(null);
@@ -106,7 +112,7 @@ export function useRoutineTransfer({
         isLabelInputOpen ||
         isExportReminderOpen ||
         isDrawerModal ||
-        consented !== true,
+        isConsentOpen,
     };
   });
 
@@ -160,8 +166,13 @@ export function useRoutineTransfer({
     offerImport(snapshot ? { snapshot, namesOnly: true } : null);
   };
 
-  const applyImport = (mode: 'append' | 'replace') => {
+  /**
+   * 読み込む。リストはこのブラウザに保存するので、同意していなければ先に確認画面で確かめる（読み込みの画面の上に重ねる。
+   * 閉じたら読み込まず、読み込みの画面に戻る）
+   */
+  const applyImport = async (mode: 'append' | 'replace') => {
     if (!routineImport) return;
+    if (!hasConsented() && !(await ensureConsent('save'))) return;
     const { snapshot } = routineImport;
     let skipped = 0;
     if (mode === 'replace') {

@@ -20,7 +20,6 @@ interface ChatDialogsProps {
   lists: ReturnType<typeof useRoutineLists>;
   /** 画像での保存・読み込み（useRoutineTransfer の戻り値） */
   transfer: ReturnType<typeof useRoutineTransfer>;
-  consented: boolean | null;
   isScannerOpen: boolean;
   setIsScannerOpen: (open: boolean) => void;
   onScanSuccess: (barcode: string) => true | string;
@@ -38,7 +37,6 @@ interface ChatDialogsProps {
 export const ChatDialogs: React.FC<ChatDialogsProps> = ({
   lists,
   transfer,
-  consented,
   isScannerOpen,
   setIsScannerOpen,
   onScanSuccess,
@@ -89,14 +87,14 @@ export const ChatDialogs: React.FC<ChatDialogsProps> = ({
           fallbackFocus={() => menuButtonRef.current}
         />
       )}
-      {/* 共有されたルーティンの読み込み（#r=…）は、同意するまで出さない（同意の画面の上に重ねない） */}
-      {consented === true && routineImport && (
+      {/* 共有されたルーティンの読み込み（#r=…・画像）。同意の前でも出し、「読み込む」を押したときに同意を確かめる（applyImport） */}
+      {routineImport && (
         <RoutineImportDialog
           snapshot={routineImport.snapshot}
           namesOnly={routineImport.namesOnly}
           hasCurrentLists={routineCount > 0}
           typedLabelsLost={[...badProducts, ...usable.map((e) => e.product)].filter((p) => !isSampleProduct(p) && !isPersistable(p)).length}
-          onImport={applyImport}
+          onImport={(mode) => void applyImport(mode)}
           onClose={() => setRoutineImport(null)}
           fallbackFocus={() => menuButtonRef.current}
         />

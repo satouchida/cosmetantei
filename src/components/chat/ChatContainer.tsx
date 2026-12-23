@@ -1,19 +1,19 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 import { ChatMessage, DifferentialAnalysisResult, Product } from '@/lib/types';
 import { RoutineSidebar } from '../routine/RoutineSidebar';
 import { DIFFERENTIAL_LABEL } from '../routine/routine-labels';
-import { MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
+import { getUsableSnapshot, MAX_USABLE, updateUsable, UsableEntry } from '@/lib/usable-products';
 import { shareFragment } from '@/lib/routine-share';
 import {
   getSpendLimitServerSnapshot,
   getSpendLimitSnapshot,
   subscribeSpendLimit,
 } from '@/lib/client/spend-limit-store';
-import { ConsentDialog } from '@/components/legal/ConsentDialog';
+import { ConsentGateContext, useConsentGate } from '@/components/legal/useConsentGate';
 import { getConsentServerSnapshot, hasConsented, subscribeConsent } from '@/lib/consent';
+import { readCampaignLink, withoutCampaignParams } from '@/lib/campaign-link';
 import { RegisteredProductsContext } from './RegisteredProducts';
 import { useRoutineLists } from './useRoutineLists';
 import { useRoutineTransfer } from './useRoutineTransfer';
@@ -42,7 +42,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     {
       id: 'welcome-1',
       role: 'assistant',
-      // 2つの使い方を先に（同意の画面で注意を読んだ直後なので、医療の注意は1文だけ）。「登録」は同意の画面の「登録不要」と紛れるので「追加」
+      // 2つの使い方を先に。医療の注意は1文だけ（同意の確認画面は、サーバーに頼む操作を初めて押したときに出す）。
+      // 「登録」は同意の画面の「登録不要」と紛れるので「追加」
       content: `🔍 化粧品の全成分から、肌荒れの原因になりうる成分の候補を調べるツールです。\n\n・1品ずつ調べる：商品名・ブランド名を入力、またはバーコードを読み取る\n・比べて絞り込む：「肌荒れしたコスメ」と「使えるコスメ」のリストに追加して、原因候補とそれを含まない商品（PR）を探す\n\n※化粧品選びの参考情報であり、医療上の診断ではありません。肌に異常があるときは皮膚科専門医にご相談ください。`,
       timestamp: currentTime(),
       // 通信しないサンプルを最初に（1回押せば比べ方がわかる）
@@ -61,11 +62,14 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isLabelInputOpen, setIsLabelInputOpen] = useState(false);
   // 入力途中の候補（候補トレイ。useTypeahead.ts）
-  const { liveBrands, trayCandidates, trayCredits, isTrayVisible, setIsTrayOpen, clearCandidates, skipSearchFor } =
-    useTypeahead({ input });
-  // 利用規約・Cookie の使用への同意（src/lib/consent.ts）。null はまだ分からない（サーバーで描いた直後）
+  // 利用規約・Cookie の使用への同意（src/lib/consent.ts）。null はまだ分からない（サーバーで描いた直後）。
+  // 同意の前も画面は使える（通信しないサンプルの比較など）。サーバーに頼む操作・販売ページ（PR）のリンク・リストの読み込みを
+  // 押したときに確認画面を開き、同意したらその操作を続ける（useConsentGate.tsx）
   const consented = useSyncExternalStore(subscribeConsent, hasConsented, getConsentServerSnapshot);
-  // トースト・スマホの引き出し・同意した直後のフォーカス（usePageChrome.ts）
+  // 入力途中の候補（候補トレイ。useTypeahead.ts）。同意の前は探さない
+  const { liveBrands, trayCandidates, trayCredits, isTrayVisible, setIsTrayOpen, clearCandidates, skipSearchFor } =
+    useTypeahead({ input, consented });
+  // トースト・スマホの引き出し（usePageChrome.ts）
   const {
     toastMessage,
     toastKind,
@@ -79,7 +83,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     inputRef,
     menuButtonRef,
     drawerCloseRef,
-  } = usePageChrome({ consented });
+  } = usePageChrome();
+  // 同意の確認画面。開いたボタンが見えなくなったとき（引き出しの中のボタンで、引き出しを閉じた）はメニューのボタンへ戻す
+  const { requestConsent, ensureConsent, consentDialog, isConsentOpen } = useConsentGate({
+    fallbackFocus: () => menuButtonRef.current,
+  });
 
   // 2つのリスト（肌荒れしたコスメ・使えるコスメ）と、登録・移動・削除・クリアの処理（useRoutineLists.ts）
   const lists = useRoutineLists({ showToast });
@@ -128,7 +136,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     isScannerOpen,
     isLabelInputOpen,
     isDrawerModal,
-    consented,
+    isConsentOpen,
+    ensureConsent,
   });
   const { offerExportAfterResult, handleExportImage, handleImportImage, importFromFragment } = transfer;
 
@@ -152,7 +161,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
    */
   const handleRunSample = (label: string) => {
     if (!sampleResult) return;
-    const keepLists = hasOwnProducts(badRef.current, usable);
+    // 最新の値で決める（リンク ?sample=1 で開いた直後は、描画の usable がまだ保存された値を読む前の空のことがある）
+    const keepLists = hasOwnProducts(badRef.current, getUsableSnapshot());
     if (!keepLists) loadSampleLists();
     setMessages((prev) => [
       ...prev,
@@ -208,7 +218,48 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     updateBad,
     offerExportAfterResult,
     runSample: handleRunSample,
+    ensureConsent,
   });
+
+  // SNS の投稿のリンク（?sample=1・?q=…。src/lib/campaign-link.ts）。開いたときに1回だけ読み、アドレスから消す
+  // （# の後ろ（共有のリンク #r=…）は残す。読み込むかどうかは useRoutineTransfer が確かめる）。
+  // sample=1 は通信しないサンプルの比較をすぐ出す。q は入力欄に入れるだけで送らない（候補も探さない）
+  const campaignHandledRef = useRef(false);
+  useEffect(() => {
+    if (campaignHandledRef.current) return;
+    campaignHandledRef.current = true;
+    const { pathname, search, hash } = window.location;
+    const link = readCampaignLink(search);
+    const cleaned = withoutCampaignParams({ pathname, search, hash });
+    if (cleaned !== null) window.history.replaceState(window.history.state, '', cleaned);
+    if (link.sample) handleRunSample(RUN_SAMPLE_LABEL);
+    if (link.query) {
+      skipSearchFor(link.query);
+      // アドレスはブラウザにしか無いので、開いた後に入れる（最初の描画で入れると、サーバーで描いた入力欄と食い違う）
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setInput(link.query);
+    }
+    // 開いたときだけ（このときの関数で動けばよい）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * 販売ページ（PR。rel に sponsored を付けたリンク）を同意の前に押したら、開く前に確認画面を出し、同意したら開く
+   * （確認画面のボタンを押した操作のうちに開くので、ポップアップとして止められない）。閉じたら開かない。
+   * 画面のどこにあるリンクも、この1か所で確かめる（中ボタンのクリックも）
+   */
+  const gateShopLink = (e: React.MouseEvent) => {
+    if (hasConsented()) return;
+    // 右ボタン（メニューを開く・アドレスのコピー）は開く操作ではないので見ない。開くのは左ボタン・Enter・中ボタン
+    if (e.type === 'auxclick' && e.button !== 1) return;
+    const link = e.target instanceof Element ? e.target.closest('a[rel~="sponsored"]') : null;
+    if (!(link instanceof HTMLAnchorElement)) return;
+    e.preventDefault();
+    requestConsent('shop', () => {
+      if (link.isConnected) link.click();
+      else window.open(link.href, '_blank', 'noopener,noreferrer');
+    });
+  };
 
   const scrollToBottom = () => {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -265,12 +316,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
   };
 
   return (
-    // 同意を確かめるまで（サーバーで描いた直後を含む）は、画面を操作も読み上げもさせない（inert）
+    <ConsentGateContext.Provider value={ensureConsent}>
     <RegisteredProductsContext.Provider value={registeredProducts}>
-    <div inert={consented !== true} className="flex flex-col h-dvh bg-surface text-ink font-sans">
-      {/* 初めて開いたとき：利用規約・プライバシーポリシーと Cookie の使用への同意。
-          inert の外に置く（inert の中のダイアログは押せない）。同意していないと分かるのはブラウザだけなので、document がある */}
-      {consented === false && createPortal(<ConsentDialog />, document.body)}
+    <div onClickCapture={gateShopLink} onAuxClickCapture={gateShopLink} className="flex flex-col h-dvh bg-surface text-ink font-sans">
+      {/* 利用規約・プライバシーポリシーと Cookie の使用への同意の確認画面（押した操作の前に開く。useConsentGate.tsx） */}
+      {consentDialog}
       <ChatLiveRegions
         toastMessage={toastMessage}
         toastKind={toastKind}
@@ -417,7 +467,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       <ChatDialogs
         lists={lists}
         transfer={transfer}
-        consented={consented}
         isScannerOpen={isScannerOpen}
         setIsScannerOpen={setIsScannerOpen}
         onScanSuccess={handleScanSuccess}
@@ -431,5 +480,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       />
     </div>
     </RegisteredProductsContext.Provider>
+    </ConsentGateContext.Provider>
   );
 };
