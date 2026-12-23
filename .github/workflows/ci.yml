@@ -17,7 +17,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -53,15 +53,15 @@ jobs:
             gate-report.json
             gate-report/
           if-no-files-found: ignore
-      # ビルドでだけ見つかる失敗（App Router の決まり・サーバー専用のモジュールの読み込みなど）を、deploy の前に見つける
-      - run: pnpm build
-      # SudachiDict の元の辞書を版ごとにキャッシュし、読みの辞書の生成と Cloudflare Worker のパッケージを検証する
-      - name: Cache SudachiDict
-        uses: actions/cache@v4
+      # 読みの辞書の元（SudachiDict の CSV。scripts/sudachi-pins.mts の版と SHA-256）。版を変えたら取り直す
+      - uses: actions/cache@v4
         with:
           path: data/sudachi/csv
-          key: sudachidict-20261015-${{ hashFiles('scripts/fetch-sudachi.mts') }}
-      - name: Fetch SudachiDict
-        run: pnpm fetch:sudachi
-      - name: Build Cloudflare Worker
-        run: pnpm build:cloudflare
+          key: sudachi-${{ hashFiles('scripts/sudachi-pins.mts') }}
+      # キャッシュがあれば SHA-256 を確かめるだけ（通信しない）。無ければ取ってきて確かめる
+      - run: pnpm fetch:sudachi
+      # deploy と同じビルド：読みの辞書のファイルを作り（build:readings）、next build のあと Worker にまとめる。
+      # ビルドでだけ見つかる失敗（App Router の決まり・サーバー専用のモジュールの読み込みなど）も、deploy の前に見つける
+      - run: pnpm build:cloudflare
+      # ビルドで作ったファイルがリポジトリを汚さないこと（読みのファイルは .gitignore、ライセンスの文は入っているものと同じ）
+      - run: test -z "$(git status --porcelain)" || { git status --porcelain; echo "::error::The build changed tracked files or left untracked ones"; exit 1; }

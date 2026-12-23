@@ -6,6 +6,7 @@ import { isPlaceholderIngredient } from '@/lib/analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '@/lib/analyzer/alternative-gate';
 import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
 import { productCategory } from '@/lib/analyzer/product-category';
+import { splitCulprits } from '@/lib/culprit-groups';
 import { Product } from '@/lib/types';
 import { explainCulprits, summarizeProductAnalysis, summarizeProductResults } from '@/lib/services/chat-replies';
 import { alternativeQuickReplies, alternativeRequestFromProduct, findAlternatives, resolveUnknownWords, summarizeAlternatives } from '@/lib/services/alternatives-service';
@@ -19,7 +20,7 @@ import { buildBrandIndex, findBrand } from '@/lib/services/brand-suggest';
 import { currentSpendLimit } from '@/lib/server/usage';
 import { spendLimitMessage } from '@/lib/spend-limit';
 import { isSellerTextProduct, isShopListingProduct, isUserLabelProduct } from '@/lib/product-source';
-import { listingCardLabels } from '@/lib/display-brand';
+import { listingCardLabels, shownProductLabel } from '@/lib/display-brand';
 import { toPriceSearchQuery } from '@/lib/services/price-service';
 import { ChatContext, IntentContext, priceReply, RESEARCH_BUCKETS } from './shared';
 
@@ -304,10 +305,23 @@ export async function differentialReply({ action, gate, routine }: IntentContext
   }
 
   const diffResult = performDifferentialAnalysis(routine.badProducts, routine.safeProducts || [], routine.currentlyUsing ?? []);
+  // どの肌荒れしたコスメも成分が分からなければ、結果のカードは出さずに理由と次にすることを伝える
+  if (diffResult.badProducts.length === 0) {
+    const names = routine.badProducts.map((p) => `・${shownProductLabel(p)}`).join('\n');
+    return NextResponse.json({
+      reply: `${diffResult.summaryJa}\n\n成分が分からないコスメ：\n${names}`,
+      quickReplies: ['📝 成分表示を入力する', '📸 バーコードをスキャンする'],
+    });
+  }
   // 候補成分が刺激になりやすい理由だけを Gemini に説明させる（商品名・ユーザーの文章は渡さない）
   return NextResponse.json({
     reply: await explainCulprits(diffResult),
     differentialAnalysis: diffResult,
-    quickReplies: ['💡 原因候補を含まないアイテムは？', '🔍 別のコスメを追加する', '🔄 リセットする'],
+    // 原因候補が無い（刺激の報告が少ない成分だけ・差異なし）ときは、それを含まない商品のボタンを出さない
+    quickReplies: [
+      ...(splitCulprits(diffResult.culprits).candidates.length > 0 ? ['💡 原因候補を含まないアイテムは？'] : []),
+      '🔍 別のコスメを追加する',
+      '🔄 リセットする',
+    ],
   });
 }

@@ -1,6 +1,6 @@
 import { labelBrandName, listedBrandName } from './services/brand-suggest';
 import { displayListingName, isNotABrandWord, withoutShownSize } from './search/listing-name';
-import { readsAlike } from './search/product-identity';
+import { readsAlike } from './search/name-sound';
 import type { Product } from './types';
 import { isShopListingProduct } from './product-source';
 import { listedBrandSpellings, searchKey } from './search/product-match';

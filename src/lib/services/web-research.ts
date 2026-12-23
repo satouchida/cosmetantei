@@ -14,6 +14,7 @@ import { isAcceptedBrand, judgeBrands } from './brand-check';
 import { translateEnglishLabels } from './ingredient-translate';
 import { mayRememberFailure } from '../server/usage';
 import { logSourceTrust, mayShareWebProduct } from '../data/trusted-sites';
+import { logSourceAgreement } from './source-agreement';
 import { isSiteReadable } from './site-readers';
 import { normalizeUrl, pickPagesToRead, productSearchQuery, SEARCH_PROVIDERS, SEARCH_RESULT_LIMIT, webSearch } from './page-search';
 import { PageProduct, readProductPages } from './page-reader';
@@ -289,8 +290,11 @@ async function researchPages(productQuery: string, cacheKey: string, limit: numb
     return [];
   }
   const candidates = await Promise.all(pages.map(toProduct));
+  const real = await keepRealBrands(candidates);
+  // 同じ製品を1つにする前に、信頼しないサイトの全成分表示がほかの出典と同じだったかを数える（お店の一致率。Plan B）
+  logSourceAgreement(real);
   // 英語の全成分表示は、ブランドを確かめた製品だけ日本語の名前にする（訳した結果をキャッシュする）
-  const unique = await translateEnglishLabels(uniqueProducts(await keepRealBrands(candidates)));
+  const unique = await translateEnglishLabels(uniqueProducts(real));
   logSourceTrust(unique, 'research');
   // 全員で共有するキャッシュには、信頼するサイトの製品だけ（enforce のとき）。それ以外は調べた本人にだけ返す。
   // 信頼しないサイトの製品しか無ければ何も保存しない（調べものは失敗していないので、失敗の印も付けない）

@@ -1,4 +1,5 @@
 import 'server-only';
+import { splitCulprits } from '../culprit-groups';
 import { CulpritIngredient, KnownIngredient, PriceApiCredit, Product, UserRoutineState } from '../types';
 import { analyzeProduct } from '../analyzer/ingredient-analyzer';
 import { findMatchingKnownIngredient, labelIngredients } from '../analyzer/ingredient-match';
@@ -255,11 +256,15 @@ export function registeredProducts(routine: UserRoutineState | undefined): Produ
 }
 
 /**
- * 比較リストから。サーバーで比較をやり直し、その候補成分を避ける。肌荒れしたコスメが無ければ null
+ * 比較リストから。サーバーで比較をやり直し、その候補成分を避ける。成分の分かる肌荒れしたコスメ・原因候補が無ければ null
+ * （避ける成分が分からないまま「原因候補を含まない商品」を勧めない）
  */
 export function alternativeRequestFromRoutine(routine: UserRoutineState | undefined): AlternativeRequest | null {
   if (!routine || routine.badProducts.length === 0) return null;
   const diff = performDifferentialAnalysis(routine.badProducts, routine.safeProducts ?? []);
+  if (diff.badProducts.length === 0) return null;
+  // 原因候補が無い（刺激の報告が少ない成分だけ・差異なし）なら、避ける成分が無い（結果のカード・ボタンと同じ）
+  if (splitCulprits(diff.culprits).candidates.length === 0) return null;
   const registered = registeredProducts(routine);
   const known: KnownIngredient[] = [];
   for (const c of diff.culprits) {

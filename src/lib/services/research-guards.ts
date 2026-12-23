@@ -1,6 +1,7 @@
 import 'server-only';
 import { Product } from '../types';
 import { isJailbreakAttempt } from './gemini';
+import { isPlainLabelText } from '../utils/safe-text';
 
 /**
  * Web リサーチで信頼できない文に掛ける確かめ（web-research.ts）。
@@ -26,6 +27,15 @@ export function isInstructionLike(text: string): boolean {
 /** ページから読んだ成分名として使えないか（指示のような文・英単語） */
 export function isInstructionLikeIngredient(text: string): boolean {
   return isInstructionLike(text) || INSTRUCTION_WORD.test(text);
+}
+
+/**
+ * 信頼できない成分表示（Web のページ・Open Beauty Facts）の成分名がどれも使えるか：長すぎず、リンク・書式・見えない文字・
+ * 指示のような文を含まない。1つでも外れたら、成分表示の全体を「成分未確認」にする（全員に共有するキャッシュに入り、
+ * 画面と AI の評価に使われるため）
+ */
+export function arePlainIngredients(names: readonly string[]): boolean {
+  return names.every((i) => i.length <= MAX_INGREDIENT_LENGTH && isPlainLabelText(i) && !isInstructionLikeIngredient(i));
 }
 
 /** CMS から写した文章に混じりやすい、意味の無い見えない文字（ゼロ幅・ソフトハイフン・BOM）。読む前に外す */

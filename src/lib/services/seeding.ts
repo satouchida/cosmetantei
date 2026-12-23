@@ -203,7 +203,9 @@ export async function seedProduct(query: string, now = Date.now()): Promise<Seed
   // 前の調べもののキャッシュから返った・Gemini の設定が無いときは費用がかからないので、取った1回分を返す
   const paid = currentRequestSpendMicros() > before;
   if (!paid) await cachePutJSON(SEED_PAID.key(now), used, PAID_COUNT_TTL_SECONDS);
-  const fromWeb = match(researched);
+  // 信頼しないサイトの製品（調べた本人にだけ返す印 sharedSource: false。TRUSTED_SITES_MODE=enforce）は一覧に入らないので、
+  // 取れたことにしない（合う製品が無かったときと同じく、しばらく有料では調べない）
+  const fromWeb = match(researched.filter((p) => p.sharedSource !== false));
   if (fromWeb) return done('web_research', fromWeb, paid);
   if (paid) {
     // 調べものの一時的な失敗（Gemini のエラー等。researchProducts は失敗の印を付けて空を返す）・費用の上限で断られた呼び出しは、
@@ -255,7 +257,8 @@ async function fetchFromSameSource(
       const store = stored.sourceUrl ? yahooStore(stored.sourceUrl) : null;
       if (!query || !store) return { product: null, paid: false };
       const matches = await matchingShopItems(query);
-      if (!matches) return { product: undefined, paid: false };
+      // Yahoo! を調べられなかった（欧州のデータセンターで動いて断られた等）のは、商品が無くなったのではない：一時的な失敗
+      if (!matches || matches.yahooFailed) return { product: undefined, paid: false };
       // 保存したときと同じストアの商品だけ（同じ JAN コードの、別のストアの説明では置き換えない）
       const sameStore = { ...matches, yahoo: matches.yahoo.filter((i) => yahooStore(i.url) === store) };
       return { product: await productFromYahooDescription(sameStore, stored.id), paid: false };

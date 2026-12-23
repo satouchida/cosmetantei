@@ -1,178 +1,235 @@
 /**
- * SudachiDict の元の語彙 CSV とライセンスの文を data/sudachi/csv/ に取得する（build:readings の前に1回実行）。
- * URL と SHA-256 を版（SUDACHI_VERSION）ごとに固定し、検証に合格したファイルだけを配置する。
- * すでに検証済みのファイルがあればダウンロードを省く。
+ * pnpm fetch:sudachi：読みの辞書の元にする SudachiDict の語彙の CSV とライセンスの文を、
+ * scripts/sudachi-pins.mts で決めた版で取ってきて data/sudachi/csv/ に置く（リポジトリに入れない）。
+ * - 取ってきたファイルは、置く前に SHA-256 を確かめる（zip は取り出す前にも。違えば何も置かずに止まる）
+ * - もう置いてあって SHA-256 が合うファイルは取りに行かない（2回目からは通信しない）
+ * - 取ってくる途中のファイルは data/sudachi/csv/.download/ に置き、確かめてから移す
+ * - つながらない・5xx・429・途中で切れたときは3回まで試す（SHA-256 が合わない・404 はすぐ止まる）
+ * 終了コード：0 そろった / 1 取れなかった・確かめられなかった
  */
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, closeSync, fstatSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { inflateRawSync } from 'node:zlib';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { createInflateRaw, crc32 } from 'node:zlib';
+import { SUDACHI_FILES, SUDACHI_VERSION, type SudachiFile } from './sudachi-pins.mts';
 
-export const SUDACHI_VERSION = '20261015';
+/** 1つのファイルを取ってくる時間の上限（zip は 14〜22 MB） */
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+/** つながらない・5xx・429 のとき、何回まで試すか（SHA-256 が合わない・404 はやり直さない） */
+const DOWNLOAD_ATTEMPTS = 3;
 
-interface FetchTarget {
-  /** data/sudachi/csv/ に配置するファイル名 */
-  readonly fileName: string;
-  /** 取得元の固定 URL */
-  readonly url: string;
-  /** ダウンロードしたペイロード（zip ならアーカイブ本体）の SHA-256 */
-  readonly downloadSha256: string;
-  /** data/sudachi/csv/ に配置した最終ファイルの SHA-256 */
-  readonly fileSha256: string;
-  /** zip アーカイブから取り出すエントリ名（平文ファイルなら undefined） */
-  readonly zipEntry?: string;
-}
-
-const TARGETS: readonly FetchTarget[] = [
-  {
-    fileName: 'small_lex.csv',
-    url: `https://sudachi.s3.ap-northeast-1.amazonaws.com/sudachidict-raw/${SUDACHI_VERSION}/small_lex.zip`,
-    downloadSha256: 'e14eb78decd7b059218735738a626c618388da3f1faedb62e5509a1ca1657041',
-    fileSha256: 'dfe6480f7264bf8a9810aeec29d0e7da571e46316532526e24e80970c71314fd',
-    zipEntry: 'small_lex.csv',
-  },
-  {
-    fileName: 'core_lex.csv',
-    url: `https://sudachi.s3.ap-northeast-1.amazonaws.com/sudachidict-raw/${SUDACHI_VERSION}/core_lex.zip`,
-    downloadSha256: '32c1dc51db66218fdd68975ec3ecbd806628bc1f027ba4834baabd548fae2bae',
-    fileSha256: '2363bc166a99b6bba726f235ef947469ae840912721c9a15e0019fb8ed7730b6',
-    zipEntry: 'core_lex.csv',
-  },
-  {
-    fileName: 'LEGAL',
-    url: `https://raw.githubusercontent.com/WorksApplications/SudachiDict/v${SUDACHI_VERSION}/LEGAL`,
-    downloadSha256: '725a8776b38e058b185e905594bc9a2437dbf3787df022fffeefedb9a84e4665',
-    fileSha256: '725a8776b38e058b185e905594bc9a2437dbf3787df022fffeefedb9a84e4665',
-  },
-  {
-    fileName: 'LICENSE-2.0.txt',
-    url: `https://raw.githubusercontent.com/WorksApplications/SudachiDict/v${SUDACHI_VERSION}/LICENSE-2.0.txt`,
-    downloadSha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',
-    fileSha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',
-  },
-];
-
-const DEST_DIR = path.join(process.cwd(), 'data/sudachi/csv');
-
-function sha256Buffer(data: Buffer): string {
-  return createHash('sha256').update(data).digest('hex');
-}
-
-async function sha256File(filePath: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath)) {
-    hash.update(chunk);
+/** 取ってこられなかった。retry: やり直せば取れるかもしれない（つながらない・5xx・429・時間切れ） */
+class DownloadError extends Error {
+  constructor(
+    message: string,
+    readonly retry: boolean
+  ) {
+    super(message);
   }
+}
+
+/** ファイルの SHA-256（無ければ null） */
+export async function sha256OfFile(file: string): Promise<string | null> {
+  if (!existsSync(file)) return null;
+  const hash = createHash('sha256');
+  await pipeline(createReadStream(file), hash);
   return hash.digest('hex');
 }
 
-/** ZIP アーカイブ（Central Directory）から指定エントリ1件を展開する */
-function extractZipEntry(zip: Buffer, entryName: string): Buffer {
-  const minEocdOffset = Math.max(0, zip.length - 22 - 65535);
-  let eocdOffset = -1;
-  for (let i = zip.length - 22; i >= minEocdOffset; i--) {
-    if (zip.readUInt32LE(i) === 0x06054b50) {
-      eocdOffset = i;
-      break;
-    }
-  }
-  if (eocdOffset < 0) throw new Error(`Invalid ZIP archive: EOCD not found while extracting ${entryName}`);
-
-  const cdSize = zip.readUInt32LE(eocdOffset + 12);
-  const cdOffset = zip.readUInt32LE(eocdOffset + 16);
-  const cdEnd = cdOffset + cdSize;
-
-  let offset = cdOffset;
-  while (offset < cdEnd) {
-    if (zip.readUInt32LE(offset) !== 0x02014b50) {
-      throw new Error(`Invalid ZIP Central Directory header at offset ${offset}`);
-    }
-    const method = zip.readUInt16LE(offset + 10);
-    const compressedSize = zip.readUInt32LE(offset + 20);
-    const nameLen = zip.readUInt16LE(offset + 28);
-    const extraLen = zip.readUInt16LE(offset + 30);
-    const commentLen = zip.readUInt16LE(offset + 32);
-    const localHeaderOffset = zip.readUInt32LE(offset + 42);
-    const name = zip.subarray(offset + 46, offset + 46 + nameLen).toString('utf8');
-
-    if (name === entryName) {
-      if (zip.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
-        throw new Error(`Invalid ZIP Local File Header for ${entryName}`);
-      }
-      const localNameLen = zip.readUInt16LE(localHeaderOffset + 26);
-      const localExtraLen = zip.readUInt16LE(localHeaderOffset + 28);
-      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-      const compressed = zip.subarray(dataStart, dataStart + compressedSize);
-      if (method === 0) return Buffer.from(compressed);
-      if (method === 8) return inflateRawSync(compressed);
-      throw new Error(`Unsupported ZIP compression method ${method} for ${entryName}`);
-    }
-    offset += 46 + nameLen + extraLen + commentLen;
-  }
-
-  throw new Error(`Entry ${entryName} not found in ZIP archive`);
+/** 流れるデータの SHA-256 を数える（流れはそのまま通す） */
+function hashing(hash: ReturnType<typeof createHash>, extra?: (chunk: Buffer) => void): Transform {
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      hash.update(chunk);
+      extra?.(chunk);
+      done(null, chunk);
+    },
+  });
 }
 
-function writeAtomic(destPath: string, data: Buffer): void {
-  const tmpPath = `${destPath}.tmp-${process.pid}`;
+/** url を dest に1回取ってくる。SHA-256 が合わなければ消して止まる */
+async function downloadOnce(url: string, dest: string, sha256: string, fetchImpl: typeof fetch): Promise<void> {
+  let res: Response;
   try {
-    writeFileSync(tmpPath, data);
-    renameSync(tmpPath, destPath);
-  } catch (err) {
-    rmSync(tmpPath, { force: true });
-    throw err;
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  } catch (error) {
+    throw new DownloadError(`${url}: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+  if (!res.ok || !res.body) {
+    await res.body?.cancel().catch(() => {});
+    throw new DownloadError(`${url}: HTTP ${res.status}`, res.status >= 500 || res.status === 429);
+  }
+  const hash = createHash('sha256');
+  const part = `${dest}.part`;
+  try {
+    try {
+      await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), hashing(hash), createWriteStream(part));
+    } catch (error) {
+      // 途中で切れた・時間切れ
+      throw new DownloadError(`${url}: ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+    const got = hash.digest('hex');
+    if (got !== sha256) throw new DownloadError(`${url}: SHA-256 ${got} does not match the pinned ${sha256}`, false);
+    renameSync(part, dest);
+  } finally {
+    rmSync(part, { force: true });
   }
 }
 
-async function fetchAndVerify(target: FetchTarget): Promise<'skipped' | 'fetched'> {
-  const destPath = path.join(DEST_DIR, target.fileName);
-  if (existsSync(destPath)) {
-    const actual = await sha256File(destPath);
-    if (actual === target.fileSha256) {
-      console.log(`[sudachi] ${target.fileName}: verified locally (skipping download)`);
-      return 'skipped';
-    }
-    console.log(`[sudachi] ${target.fileName}: local checksum mismatch, re-downloading`);
-  }
-
-  console.log(`[sudachi] Downloading ${target.url}`);
-  const res = await fetch(target.url);
-  if (!res.ok) {
-    throw new Error(`Failed to download ${target.url}: HTTP ${res.status} ${res.statusText}`);
-  }
-  const downloaded = Buffer.from(await res.arrayBuffer());
-  const downloadedHash = sha256Buffer(downloaded);
-  if (downloadedHash !== target.downloadSha256) {
-    throw new Error(
-      `SHA-256 mismatch for ${target.url}: expected ${target.downloadSha256}, got ${downloadedHash}`
-    );
-  }
-
-  const output = target.zipEntry ? extractZipEntry(downloaded, target.zipEntry) : downloaded;
-  if (target.zipEntry) {
-    const extractedHash = sha256Buffer(output);
-    if (extractedHash !== target.fileSha256) {
-      throw new Error(
-        `SHA-256 mismatch for extracted ${target.fileName}: expected ${target.fileSha256}, got ${extractedHash}`
-      );
+/** url を dest に取ってくる。つながらない・5xx・429・途中で切れたときは、間を空けて数回やり直す */
+export async function download(url: string, dest: string, sha256: string, fetchImpl: typeof fetch = fetch, retryDelayMs = 1000): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await downloadOnce(url, dest, sha256, fetchImpl);
+    } catch (error) {
+      if (!(error instanceof DownloadError) || !error.retry || attempt >= DOWNLOAD_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * 2 ** (attempt - 1)));
     }
   }
-
-  writeAtomic(destPath, output);
-  console.log(`[sudachi] ${target.fileName}: verified and saved (${(output.length / 1e6).toFixed(1)} MB)`);
-  return 'fetched';
 }
 
-async function main(): Promise<void> {
-  mkdirSync(DEST_DIR, { recursive: true });
-  let fetched = 0;
-  let skipped = 0;
-  for (const target of TARGETS) {
-    const status = await fetchAndVerify(target);
-    if (status === 'fetched') fetched++;
-    else skipped++;
+interface ZipEntry {
+  method: number;
+  crc: number;
+  compressedSize: number;
+  size: number;
+  dataStart: number;
+}
+
+function readAt(fd: number, position: number, length: number): Buffer {
+  const buf = Buffer.alloc(length);
+  const read = readSync(fd, buf, 0, length, position);
+  return buf.subarray(0, read);
+}
+
+/** zip の中の1つのファイルの場所（central directory から。ZIP64 と暗号化は扱わない） */
+export function findZipEntry(zipPath: string, entryName: string): ZipEntry {
+  const fd = openSync(zipPath, 'r');
+  try {
+    const fileSize = fstatSync(fd).size;
+    // End of central directory：最後の 22 バイト〜（コメントがあればもっと前）
+    const tailStart = Math.max(0, fileSize - 22 - 0xffff);
+    const tail = readAt(fd, tailStart, fileSize - tailStart);
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) throw new Error(`${zipPath}: not a zip file`);
+    const count = tail.readUInt16LE(eocd + 10);
+    const dirSize = tail.readUInt32LE(eocd + 12);
+    const dirOffset = tail.readUInt32LE(eocd + 16);
+    const dir = readAt(fd, dirOffset, dirSize);
+    let p = 0;
+    for (let n = 0; n < count && p + 46 <= dir.length; n++) {
+      if (dir.readUInt32LE(p) !== 0x02014b50) throw new Error(`${zipPath}: broken central directory`);
+      const flags = dir.readUInt16LE(p + 8);
+      const method = dir.readUInt16LE(p + 10);
+      const crc = dir.readUInt32LE(p + 16);
+      const compressedSize = dir.readUInt32LE(p + 20);
+      const size = dir.readUInt32LE(p + 24);
+      const nameLength = dir.readUInt16LE(p + 28);
+      const extraLength = dir.readUInt16LE(p + 30);
+      const commentLength = dir.readUInt16LE(p + 32);
+      const localOffset = dir.readUInt32LE(p + 42);
+      const name = dir.subarray(p + 46, p + 46 + nameLength).toString('utf8');
+      p += 46 + nameLength + extraLength + commentLength;
+      if (name !== entryName) continue;
+      if (flags & 0x1) throw new Error(`${zipPath}: ${entryName} is encrypted`);
+      if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) throw new Error(`${zipPath}: ZIP64 is not supported`);
+      if (method !== 0 && method !== 8) throw new Error(`${zipPath}: ${entryName} uses compression method ${method}`);
+      const local = readAt(fd, localOffset, 30);
+      if (local.length < 30 || local.readUInt32LE(0) !== 0x04034b50) throw new Error(`${zipPath}: broken local header`);
+      const dataStart = localOffset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
+      return { method, crc, compressedSize, size, dataStart };
+    }
+    throw new Error(`${zipPath}: ${entryName} not found`);
+  } finally {
+    closeSync(fd);
   }
-  console.log(`[sudachi] SudachiDict ${SUDACHI_VERSION} ready in ${DEST_DIR} (${fetched} fetched, ${skipped} cached)`);
 }
 
-await main();
+/** zip から entryName を取り出して dest に置く。大きさ・CRC-32・SHA-256 が合わなければ消して止まる */
+export async function extractZipEntry(zipPath: string, entryName: string, dest: string, sha256: string): Promise<void> {
+  const entry = findZipEntry(zipPath, entryName);
+  const hash = createHash('sha256');
+  let crc = 0;
+  let size = 0;
+  const part = `${dest}.part`;
+  try {
+    const raw = entry.compressedSize === 0 ? Readable.from([]) : createReadStream(zipPath, { start: entry.dataStart, end: entry.dataStart + entry.compressedSize - 1 });
+    const count = hashing(hash, (chunk) => {
+      crc = crc32(chunk, crc);
+      size += chunk.length;
+    });
+    if (entry.method === 8) await pipeline(raw, createInflateRaw(), count, createWriteStream(part));
+    else await pipeline(raw, count, createWriteStream(part));
+    if (size !== entry.size || crc !== entry.crc) throw new Error(`${zipPath}: ${entryName} is damaged (size or CRC-32 does not match)`);
+    const got = hash.digest('hex');
+    if (got !== sha256) throw new Error(`${zipPath}: ${entryName} SHA-256 ${got} does not match the pinned ${sha256}`);
+    renameSync(part, dest);
+  } finally {
+    rmSync(part, { force: true });
+  }
+}
+
+/**
+ * files を dir にそろえる。置いてあって SHA-256 が合うものは取りに行かない。
+ * 戻り値：取ってきたファイルの名前
+ */
+export async function fetchSudachi(
+  dir: string,
+  files: readonly SudachiFile[] = SUDACHI_FILES,
+  fetchImpl: typeof fetch = fetch,
+  log: (line: string) => void = console.log,
+  retryDelayMs = 1000
+): Promise<string[]> {
+  mkdirSync(dir, { recursive: true });
+  // 取ってくる途中のファイルは、移す先と同じ場所（csv がシンボリックリンクでも、rename が別のディスクをまたがない）
+  const staging = path.join(realpathSync(dir), '.download');
+  const fetched: string[] = [];
+  try {
+    for (const file of files) {
+      const target = path.join(dir, file.name);
+      if ((await sha256OfFile(target)) === file.sha256) {
+        log(`[sudachi] ${file.name}: already there, SHA-256 verified`);
+        continue;
+      }
+      mkdirSync(staging, { recursive: true });
+      log(`[sudachi] ${file.name}: downloading ${file.url}`);
+      if (file.archiveSha256) {
+        const archive = path.join(staging, path.basename(new URL(file.url).pathname));
+        await download(file.url, archive, file.archiveSha256, fetchImpl, retryDelayMs);
+        const extracted = path.join(staging, file.name);
+        await extractZipEntry(archive, file.name, extracted, file.sha256);
+        renameSync(extracted, target);
+      } else {
+        const downloaded = path.join(staging, file.name);
+        await download(file.url, downloaded, file.sha256, fetchImpl, retryDelayMs);
+        renameSync(downloaded, target);
+      }
+      log(`[sudachi] ${file.name}: SHA-256 verified`);
+      fetched.push(file.name);
+    }
+  } finally {
+    // 止まっても、取ってくる途中のファイルを csv/ に残さない
+    rmSync(staging, { recursive: true, force: true });
+  }
+  return fetched;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const dir = path.join(process.cwd(), 'data/sudachi/csv');
+  try {
+    const fetched = await fetchSudachi(dir);
+    console.log(`[sudachi] SudachiDict ${SUDACHI_VERSION} is ready in ${dir} (${fetched.length} downloaded)`);
+  } catch (error) {
+    console.error(`[sudachi] ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+}
