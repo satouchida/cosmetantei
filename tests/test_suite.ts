@@ -17095,7 +17095,7 @@ test('273b. Spend caps in tightened mode: at $5.00 daily spend on 2027-01-02, a 
     assert.strictEqual(followUp.ticket, null, 'Follow-up call exceeding tightened floor is refused');
     assert.strictEqual(followUp.limit, 'tightened', 'Refusal reason is tightened, not client');
 
-    // API route sets X-Spend-Limit: tightened and spendLimitMessage explains temporary high traffic
+    // API route sets X-Spend-Limit: tightened and spendLimitMessage explains the lowered per-visitor limit and when it ends
     const route = apiRoute(
       'test',
       async () => {
@@ -17107,10 +17107,12 @@ test('273b. Spend caps in tightened mode: at $5.00 daily spend on 2027-01-02, a 
     const res = await route(new Request('https://app.example/api/x', { headers: { 'cf-connecting-ip': '203.0.113.55' } }));
     assert.strictEqual(res.headers.get(SPEND_LIMIT_HEADER), 'tightened');
     const msg = spendLimitMessage('tightened');
-    assert.ok(msg.includes('アクセスが集中'), 'Tightened message explains high traffic');
-    assert.ok(!msg.includes('午前9時'), 'Tightened message does not claim a daily lock until 9:00 AM JST');
+    assert.ok(msg.includes('利用が多い'), 'Tightened message explains high usage');
+    // 全体の1日の合計は日の区切りまでほぼ減らないので、ふつうは待っても当日は戻らない
+    assert.ok(msg.includes('午前9時'), 'Tightened message says when the limit ends');
+    assert.ok(!msg.includes('少し時間をおいて'), 'Tightened message does not invite retries that will be refused');
     assert.ok(!msg.includes('この端末'), 'Tightened message does not blame the visitor daily device quota');
-    assert.strictEqual(spendLimitUntil('tightened', now), now + 60_000);
+    assert.strictEqual(spendLimitUntil('tightened', now), spendLimitUntil('client', now), 'The lowered limit lasts until the daily reset, so the notice does too');
 
     // network (/24) and hosting ASNs still tighten to 30% without the floor; owner stays exempt
     const netOk = await withUsageRoute('chat', () => reserveSpend('gemini', 600_000), [{ kind: 'network', key: 'net:198.51.101.0/24' }])();
