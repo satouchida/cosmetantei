@@ -11,6 +11,7 @@ import {
   subscribeUsable,
   updateUsable,
 } from '@/lib/usable-products';
+import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { MAX_ROUTINE_PRODUCTS } from '@/lib/product-validation';
 import { currentTime } from './chat-helpers';
 import { withoutSizeVariants } from '@/lib/search/size-option';
@@ -22,9 +23,11 @@ export type ShowToast = (msg: string, kind?: 'info' | 'error' | 'progress') => v
 
 /**
  * 登録の結果。added：追加した。exists：同じリストにある。conflict：もう一方のリストにある（移す・削除するかを聞く）。
- * full：上限
+ * full：上限。no_ingredients：成分が分からない（比較・組み合わせのチェックに使えないので追加しない）
  */
-export type AddResult = 'added' | 'exists' | 'conflict' | 'full';
+export type AddResult = 'added' | 'exists' | 'conflict' | 'full' | 'no_ingredients';
+
+const NO_INGREDIENTS_TOAST = '成分が分からないため追加できません。パッケージの成分表示を入力すると追加できます';
 
 /** 2つのリスト（肌荒れしたコスメ・使えるコスメ）と、登録・移動・削除・クリアの処理 */
 export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
@@ -85,6 +88,10 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   /** 肌荒れしたコスメに追加する。使えるコスメにあれば、移すか削除するかを聞く（1つの製品は1つのリストだけ） */
   const handleAddToBad = (shown: Product): AddResult => {
     const product = withoutSizeVariants(shown);
+    if (!hasKnownIngredients(product)) {
+      showToast(NO_INGREDIENTS_TOAST, 'error');
+      return 'no_ingredients';
+    }
     if (badRef.current.some((p) => p.id === product.id)) {
       showToast('すでに肌荒れしたコスメに登録されています', 'error');
       return 'exists';
@@ -106,6 +113,10 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   /** 使えるコスメに追加する（今も使っている製品として）。肌荒れしたコスメにあれば、移すか削除するかを聞く */
   const handleAddToUsable = (shown: Product): AddResult => {
     const product = withoutSizeVariants(shown);
+    if (!hasKnownIngredients(product)) {
+      showToast(NO_INGREDIENTS_TOAST, 'error');
+      return 'no_ingredients';
+    }
     // 再描画の前に続けて押されても正しく数えるよう、最新のリストで確かめる
     const latest = getUsableSnapshot();
     const inBad = badRef.current.some((p) => p.id === product.id);
