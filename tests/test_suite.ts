@@ -19104,3 +19104,159 @@ test('317. The browser bundle does not carry the ingredient database: the four s
   const bgOnly = p('e3', 'Torriden', 'ダイブイン セラム', { ingredients: jp.map((n) => (n === 'BG' ? 'ブチレングリコール' : n)) });
   assert.strictEqual(server.isRegisteredProduct(p('e4', 'torriden', 'dive in serum', { ingredients: jp }), [bgOnly]), true);
 });
+
+test('324. Stitch sync: usage rows are priced like the spend cap (Gemini cached input at the cached price, thought tokens as output, the 2027-01-01 price step), capped and cache_hit cost nothing, web searches count ok and error, and the spend snapshot gives the share of SPEND_BUDGET_USD', async () => {
+  const { estimateCostMicros, spendSnapshot, parseBudget, usageSql, utcPeriodStarts } = await import('../scripts/stitch-sync-lib');
+  const row = (over: Record<string, unknown>) => ({
+    route: '/api/chat', kind: 'gemini', task: 'chat_reply', model: 'gemini-3.8-flash', outcome: 'ok',
+    calls: 1, prompt_tokens: 0, output_tokens: 0, thought_tokens: 0, cached_tokens: 0, ms: 0, ...over,
+  });
+  const dec17 = Date.UTC(2026, 11, 17, 9);
+  const gemini = row({ calls: 3, prompt_tokens: 1_000_000, cached_tokens: 200_000, output_tokens: 100_000, thought_tokens: 100_000 });
+  assert.strictEqual(estimateCostMicros(gemini, dec17), 800_000 * 0.75 + 200_000 * 0.075 + 200_000 * 3.75);
+  assert.strictEqual(estimateCostMicros(gemini, Date.UTC(2027, 0, 2)), 800_000 * 1.5 + 200_000 * 0.15 + 200_000 * 7.5);
+  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'capped' }, dec17), 0);
+  assert.strictEqual(estimateCostMicros({ ...gemini, outcome: 'cache_hit' }, dec17), 0);
+  const exa = row({ kind: 'web_search', task: 'web_search', model: 'exa', calls: 10 });
+  assert.strictEqual(estimateCostMicros(exa, dec17), 73_500);
+  assert.strictEqual(estimateCostMicros(row({ kind: 'web_search', model: 'linkup', outcome: 'error', calls: 2 }), dec17), 10_500);
+  assert.strictEqual(estimateCostMicros(row({ kind: 'workers_ai', model: '@cf/cloudflare/clef', calls: 4, prompt_tokens: 1000 }), dec17), 240);
+
+  assert.deepStrictEqual(parseBudget('10/100'), { day: 10, month: 100 });
+  assert.strictEqual(parseBudget('ten'), null);
+  assert.deepStrictEqual(utcPeriodStarts(dec17), { day: '2026-12-17T00:00:00.000Z', month: '2026-12-01T00:00:00.000Z' });
+  const { usageSnapshot } = await import('../scripts/stitch-sync-lib');
+  const usage = usageSnapshot([gemini, exa, row({ kind: 'web_search', model: 'newsearch', calls: 7 })], { from: 'a', to: 'b' }, dec17);
+  assert.deepStrictEqual(usage.totals, { calls: 20, est_cost_usd: 1.4385, unpriced_calls: 7 });
+  const capped = row({ outcome: 'capped', calls: 5 });
+  const snap = spendSnapshot([gemini, exa, capped], [gemini, exa, capped, gemini], { day: 10, month: 100 }, dec17, 0.5);
+  assert.strictEqual(snap.today.est_cost_usd, 1.4385);
+  assert.strictEqual(snap.today.budget_share, 0.144);
+  assert.strictEqual(snap.today.tightened, false);
+  assert.deepStrictEqual(snap.today.by_kind.gemini, { calls: 8, capped: 5, est_cost_usd: 1.365 });
+  assert.strictEqual(snap.month.est_cost_usd, 2.8035);
+  assert.strictEqual(spendSnapshot([gemini], [], { day: 2, month: 100 }, dec17, 0.5).today.tightened, true);
+  assert.strictEqual(spendSnapshot([gemini], [], null, dec17, 0.5).today.budget_share, null);
+
+  // SQL に入るのは ISO の UTC 時刻だけ
+  assert.match(usageSql('2026-12-16T09:00:00.000Z', '2026-12-17T09:00:00.000Z'), /timestamp >= toDateTime\('2026-12-16 09:00:00'\) AND timestamp < toDateTime\('2026-12-17 09:00:00'\)/);
+  assert.throws(() => usageSql("2026-12-16'; DROP TABLE x; --", '2026-12-17T09:00:00.000Z'));
+});
+
+test('325. Stitch sync: log lines are masked before they leave (URLs cut to host and first path segment, request paths to three segments, email addresses, long digit runs such as barcodes), grouped by message shape, and [trusted-sites] lines are counted per host', async () => {
+  const { sanitizeMessage, errorSnapshot } = await import('../scripts/stitch-sync-lib');
+  // URL はホストと最初の段まで（パス・クエリの検索語や商品名は残さない）
+  assert.strictEqual(
+    sanitizeMessage('Fetch https://shop.example/search/%E6%95%8F%E6%84%9F%E8%82%8C/page?q=敏感肌#top failed for a.b+c@mail.example.jp code 4901234567894'),
+    'Fetch https://shop.example/search/… failed for <email> code <digits>'
+  );
+  assert.strictEqual(sanitizeMessage('read https://www.kose.co.jp/ ok'), 'read https://www.kose.co.jp/ ok');
+  assert.strictEqual(sanitizeMessage('bad http://[::1 url'), 'bad <url> url');
+  assert.strictEqual(sanitizeMessage('x '.repeat(200)).length, 300);
+  // アプリ自身の文言は ASCII だけ。混ざった商品名・成分名は <text>、IP と鍵のような長い並びも伏せる（時刻は残す）
+  assert.strictEqual(
+    sanitizeMessage('Parse failed for 敏感肌用 ローション from 203.0.113.7 / 2001:db8::1 key dummyTokenValue0123456789abcdef at 12:30:45'),
+    'Parse failed for <text> <text> from <ip> / <ip> key <token> at 12:30:45'
+  );
+  const at = (h: number) => Date.UTC(2026, 11, 17, h);
+  const events = [
+    { timestamp: at(1), $metadata: { level: 'error', message: 'Gemini timed out after 1200 ms', trigger: 'POST /api/chat' } },
+    { timestamp: at(3), $metadata: { level: 'error', message: 'Gemini timed out after 3400 ms', trigger: 'GET /api/products/search/extra?q=敏感肌' } },
+    { timestamp: at(2), $metadata: { level: 'warn', message: 'Web search skipped: spend cap reached' } },
+    { timestamp: at(2), $metadata: { level: 'error' } },
+  ];
+  const trusted = [
+    { $metadata: { message: '[trusted-sites] {"trusted":true,"host":"www.kose.co.jp","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] {"trusted":false,"host":"blog.example","task":"page_read"}' } },
+    { $metadata: { message: '[trusted-sites] not json' } },
+  ];
+  const snap = errorSnapshot(events, trusted, { from: 'a', to: 'b' });
+  assert.deepStrictEqual(snap.totals, { events: 4, error: 3, warn: 1, groups: 2 });
+  assert.deepStrictEqual(snap.groups[0], {
+    level: 'error', count: 2, first_seen: new Date(at(1)).toISOString(), last_seen: new Date(at(3)).toISOString(),
+    sample: 'Gemini timed out after 1200 ms', triggers: ['GET /api/products/search', 'POST /api/chat'],
+  });
+  assert.deepStrictEqual(snap.trusted_sites, {
+    lines: 4,
+    hosts: [{ host: 'blog.example', trusted: 0, untrusted: 2 }, { host: 'www.kose.co.jp', trusted: 1, untrusted: 0 }],
+  });
+});
+
+test('326. Stitch sync: a context body has only the fields stitch create context accepts, expires 14 days on, is tagged with app and stream so the next run edits it in place, and its data is cut to fit one command-line argument (counted in UTF-8 bytes); a stitch answer that failed in any way is an error, and an unreadable context list stops the run', async () => {
+  const { contextBody, fitData, findContextId, hasMorePages, listContexts, readStitchAnswer, STREAM_META, STREAM_IDS, MAX_DATA_BYTES, gateSnapshot, evalSetSummary } = await import('../scripts/stitch-sync-lib');
+  const now = Date.UTC(2026, 11, 17);
+  const body = contextBody('usage', { rows: [{ a: 1 }] }, now);
+  assert.deepStrictEqual(Object.keys(body).sort(), ['annotations', 'data', 'dataSource', 'description', 'expireTime', 'schema']);
+  assert.strictEqual(body.expireTime, '2026-12-31T00:00:00.000Z');
+  assert.deepStrictEqual(body.annotations, { app: 'cosmetantei', stream: 'usage', generator: 'scripts/stitch-sync.mts' });
+
+  const big = { window: { from: 'a', to: 'b' }, rows: Array.from({ length: 1000 }, (_, i) => ({ i, s: 'x'.repeat(100) })) };
+  const fitted = fitData(big, 10_000);
+  assert.ok(JSON.stringify(fitted).length <= 10_000);
+  assert.strictEqual(fitted.rows.length + (fitted.truncated?.rows ?? 0), 1000);
+  assert.strictEqual(fitted.rows[0].i, 0, 'the first (largest) rows are kept');
+  assert.strictEqual(big.rows.length, 1000, 'the input is not changed');
+  assert.strictEqual(fitData({ rows: [1] }).truncated, undefined);
+  // 日本語は UTF-8 で1字3バイト。引数1つの上限（128 KiB）はバイトで数える
+  const japanese = contextBody('errors', { groups: Array.from({ length: 2000 }, () => ({ sample: '成分表示の読み取りに失敗しました'.repeat(3) })) }, now);
+  assert.ok(Buffer.byteLength(JSON.stringify(japanese)) < 128 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify(japanese.data)) <= MAX_DATA_BYTES);
+  assert.ok((japanese.data.truncated?.groups ?? 0) > 0);
+  assert.strictEqual(japanese.data.generated_at, '2026-12-17T00:00:00.000Z');
+
+  const answer = {
+    success: true,
+    data: {
+      contexts: [
+        { id: 'not-ours', annotations: { app: 'other', stream: 'usage' } },
+        { name: 'workspaces/w1/contexts/ctx-usage', annotations: { app: 'cosmetantei', stream: 'usage' } },
+        { id: 'ctx-gate', annotations: { app: 'cosmetantei', stream: 'gate' } },
+      ],
+    },
+  };
+  assert.strictEqual(findContextId(answer, 'usage'), 'ctx-usage');
+  assert.strictEqual(findContextId(answer, 'gate'), 'ctx-gate');
+  assert.strictEqual(findContextId(answer, 'spend'), null);
+  assert.strictEqual(findContextId({ data: [{ id: 'flat', annotations: { app: 'cosmetantei', stream: 'errors' } }] }, 'errors'), 'flat');
+  // stitch 0.14.1 の本物の一覧の形：annotations は返らないので、流れごとの dataSource で見分ける（他の context は無視）
+  const real = {
+    success: true,
+    data: {
+      resource: 'contexts',
+      items: [
+        { id: 'ctx-site', dataSource: 'https://cosmetantei.app', description: 'Our app location', createTime: '2026-12-01T00:00:00Z', name: 'workspaces/w1/contexts/ctx-site' },
+        { id: 'ctx-spend', dataSource: STREAM_META.spend.dataSource, description: STREAM_META.spend.description, name: 'workspaces/w1/contexts/ctx-spend' },
+      ],
+      returnedCount: 2,
+      isTruncated: false,
+    },
+  };
+  assert.strictEqual(findContextId(real, 'spend'), 'ctx-spend');
+  assert.strictEqual(findContextId(real, 'usage'), null);
+  assert.strictEqual(hasMorePages(real), false);
+  assert.strictEqual(hasMorePages({ ...real, data: { ...real.data, isTruncated: true } }), true);
+  assert.strictEqual(new Set(STREAM_IDS.map((s) => STREAM_META[s].dataSource)).size, STREAM_IDS.length);
+  // 一覧が読めない答えは null（呼ぶ側が create を止め、重複を作らない）
+  assert.strictEqual(listContexts({ success: true, data: { nextPageToken: 'x' } }), null);
+  assert.deepStrictEqual(listContexts({ success: true, data: { contexts: [] } }), []);
+  // 続きのページがあれば、見つからなかった流れを create しない（重複を作らない）
+  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: 'p2' } }), true);
+  assert.strictEqual(hasMorePages({ contexts: [], nextPageToken: 'p2' }), true);
+  assert.strictEqual(hasMorePages({ success: true, data: { contexts: [], nextPageToken: '' } }), false);
+  assert.strictEqual(hasMorePages({ success: true, data: [] }), false);
+
+  // stitch の出力：0 以外の終わり方・JSON でない・success: false・error はどれも失敗
+  assert.deepStrictEqual(readStitchAnswer('stitch x', '{"success":true,"data":{"id":"c1"}}', false), { success: true, data: { id: 'c1' } });
+  assert.throws(() => readStitchAnswer('stitch x', '{"data":{}}', true, 'boom'), /stitch x: exit boom/);
+  assert.throws(() => readStitchAnswer('stitch x', '{"error":{"code":"AUTH","message":"not signed in"}}', false), /AUTH not signed in/);
+  assert.throws(() => readStitchAnswer('stitch x', '{"success":false,"error":{"code":"VALIDATION_ERROR","message":"bad"}}', false), /VALIDATION_ERROR/);
+  assert.throws(() => readStitchAnswer('stitch x', 'Opening your browser…', false), /not JSON/);
+
+  assert.throws(() => gateSnapshot({ schema: 'other' }));
+  const gate = gateSnapshot({ schema: 'cosmetantei-gate/1', verdict: 'PASS', pass: true, checks: [{ id: 'tests', pass: true, metric: 'failed', value: 0, duration_ms: 5, log: 'x' }] });
+  assert.deepStrictEqual(gate.checks, [{ id: 'tests', pass: true, metric: 'failed', value: 0, error: null, duration_ms: 5 }]);
+  assert.deepStrictEqual(evalSetSummary('s', '{"label":"yes","items":["a","b"]}\n{"label":"no","items":["c"]}\nnot json\n'), {
+    name: 's', groups: 2, items: 3, labels: { yes: 2, no: 1 }, invalid_lines: 1,
+  });
+});
