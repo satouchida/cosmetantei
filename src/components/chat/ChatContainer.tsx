@@ -28,7 +28,7 @@ import { RoutineSummaryBar } from './RoutineSummaryBar';
 import { MessageList } from './MessageList';
 import { ChatInputBar } from './ChatInputBar';
 import { ChatDialogs } from './ChatDialogs';
-import { currentTime, messageMeta, SEARCH_TRAY_ID, WAIT_MESSAGE } from './chat-helpers';
+import { currentTime, hasResultCard, messageMeta, SEARCH_TRAY_ID, WAIT_MESSAGE } from './chat-helpers';
 import { RUN_SAMPLE_LABEL } from './quick-replies';
 import { hasOwnProducts, SAMPLE_BAD, SAMPLE_NOTE, SAMPLE_USABLE } from '@/lib/sample-routine';
 
@@ -59,6 +59,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
   ]);
 
   const [input, setInput] = useState('');
+  const [campaignQuery, setCampaignQuery] = useState<string | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isLabelInputOpen, setIsLabelInputOpen] = useState(false);
   // 入力途中の候補（候補トレイ。useTypeahead.ts）
@@ -115,6 +116,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
   } = lists;
   // 有料の呼び出しが上限で断られたときの案内（apiFetch が応答のヘッダーを見て出す）
   const spendLimit = useSyncExternalStore(subscribeSpendLimit, getSpendLimitSnapshot, getSpendLimitServerSnapshot);
+  const latestResultRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   // スマホの引き出しの中のボタンから開いたダイアログを閉じたときの、フォーカスの戻り先（ヘッダーのボタン）
   const scanButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -223,7 +225,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
 
   // SNS の投稿のリンク（?sample=1・?q=…。src/lib/campaign-link.ts）。開いたときに1回だけ読み、アドレスから消す
   // （# の後ろ（共有のリンク #r=…）は残す。読み込むかどうかは useRoutineTransfer が確かめる）。
-  // sample=1 は通信しないサンプルの比較をすぐ出す。q は入力欄に入れるだけで送らない（候補も探さない）
+  // sample=1 は通信しないサンプルの比較をすぐ出す。q は入力欄に入れて案内を出すだけで送らない（同意済みなら候補を出す）
   const campaignHandledRef = useRef(false);
   useEffect(() => {
     if (campaignHandledRef.current) return;
@@ -234,10 +236,14 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     if (cleaned !== null) window.history.replaceState(window.history.state, '', cleaned);
     if (link.sample) handleRunSample(RUN_SAMPLE_LABEL);
     if (link.query) {
-      skipSearchFor(link.query);
       // アドレスはブラウザにしか無いので、開いた後に入れる（最初の描画で入れると、サーバーで描いた入力欄と食い違う）
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setInput(link.query);
+      setCampaignQuery(link.query);
+      // タッチ端末ではソフトウェアキーボードを勝手に開かない（非タッチ端末だけ入力欄へフォーカス）
+      if (!window.matchMedia('(pointer: coarse)').matches) {
+        inputRef.current?.focus();
+      }
     }
     // 開いたときだけ（このときの関数で動けばよい）
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -261,13 +267,19 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     });
   };
 
-  const scrollToBottom = () => {
+  const scrollToLatest = () => {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    messagesEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+    const behavior: ScrollBehavior = reduceMotion ? 'auto' : 'smooth';
+    const last = messages[messages.length - 1];
+    if (!isLoading && last?.role === 'assistant' && hasResultCard(last) && latestResultRef.current) {
+      latestResultRef.current.scrollIntoView({ behavior, block: 'start' });
+      return;
+    }
+    messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
   };
 
   useEffect(() => {
-    scrollToBottom();
+    scrollToLatest();
   }, [messages, isLoading]);
 
   /** 開発用のサンプル（サイドバーのボタン） */
@@ -309,6 +321,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     }
     // キーボードで候補を選んだときは、消える候補から入力欄へフォーカスを戻す
     const fromTray = !!document.activeElement?.closest(`#${SEARCH_TRAY_ID}`);
+    setCampaignQuery(null);
     setIsTrayOpen(false);
     setInput('');
     if (fromTray) inputRef.current?.focus();
@@ -389,6 +402,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
               // 押したボタンは止まると消えるので、入力欄へ移す
               inputRef.current?.focus();
             }}
+            latestResultRef={latestResultRef}
             messagesEndRef={messagesEndRef}
           />
 
@@ -398,7 +412,12 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
             inputRef={inputRef}
             busy={isLoading}
             spendLimit={spendLimit}
-            onSubmit={() => void handleSendMessage()}
+            campaignQuery={campaignQuery}
+            onDismissCampaignQuery={() => setCampaignQuery(null)}
+            onSubmit={() => {
+              setCampaignQuery(null);
+              void handleSendMessage();
+            }}
             onOpenScanner={() => setIsScannerOpen(true)}
             isTrayVisible={isTrayVisible}
             setIsTrayOpen={setIsTrayOpen}

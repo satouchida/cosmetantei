@@ -154,5 +154,16 @@ export function announcementOf(content: string): string {
   return `返答：${text.length > 120 ? `${text.slice(0, 120)}…` : text}`;
 }
 
+/** 吹き出しに構造化された結果カード（成分分析・比較・候補・組み合わせ・価格）が含まれるか */
+export function hasResultCard(msg: ChatMessage): boolean {
+  return Boolean(
+    msg.productSuggestions ||
+      msg.singleAnalysis ||
+      msg.differentialAnalysis ||
+      msg.currentUseCheck ||
+      msg.priceResult
+  );
+}
+
 /** Tailwind の lg（64rem）未満。rem で書き、ブラウザの文字サイズ設定が違っても CSS のブレークポイントと一致させる */
 export const MOBILE_QUERY = '(max-width: 63.999rem)';

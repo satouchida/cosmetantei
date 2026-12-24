@@ -20415,7 +20415,8 @@ test('316. Just-in-time consent: the top page and the offline sample work before
   assert.match(chat, /const link = readCampaignLink\(search\);/);
   assert.match(chat, /if \(cleaned !== null\) window\.history\.replaceState\(window\.history\.state, '', cleaned\);/);
   assert.match(chat, /if \(link\.sample\) handleRunSample\(RUN_SAMPLE_LABEL\);/);
-  assert.match(chat, /skipSearchFor\(link\.query\);[\s\S]*?setInput\(link\.query\);/);
+  assert.match(chat, /if \(link\.query\) \{\s*(?:\/\/[^\n]*\n\s*)*setInput\(link\.query\);\s*setCampaignQuery\(link\.query\);/);
+  assert.ok(!/skipSearchFor\(link\.query\)/.test(chat), 'returning consented visitors get typeahead suggestions for ?q=');
   assert.ok(!/handleSendMessage\(link/.test(chat), 'q is never sent on load');
   // サンプルは、開いた直後でも保存された「使えるコスメ」を見て、利用者のリストを変えない
   assert.match(chat, /const keepLists = hasOwnProducts\(badRef\.current, getUsableSnapshot\(\)\);/);
@@ -22165,3 +22166,48 @@ test('337. Saving as an image never promises to load back products that cannot b
   assert.match(dialog, /\{!badExcluded && '（読み込み用のデータを入れると、QRコードの中には入ります）'\}/);
   assert.match(dialog, /\{!hasPersistable\s*\? '読み込み用のデータに入れられる商品がないため、選べません。'\s*: badExcluded\s*\? '[^']*肌荒れしたコスメは入りません[^']*'\s*: '2つのリスト（肌荒れしたコスメを含む）/);
 });
+
+test('338. Tall structured result cards anchor to top on scroll, and ?q= campaign links highlight the pre-filled composer with a polite dismissible cue and returning-user typeahead', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { hasResultCard } = await import('../src/components/chat/chat-helpers');
+  const read = (path: string) => readFileSync(path, 'utf8');
+
+  // hasResultCard identifies every structured result card and excludes plain text / errors
+  const base = { id: 'm1', role: 'assistant' as const, content: 'text', timestamp: 1 };
+  assert.strictEqual(hasResultCard(base), false);
+  assert.strictEqual(hasResultCard({ ...base, isError: true }), false);
+  assert.strictEqual(hasResultCard({ ...base, productSuggestions: [verifiedProduct({})] }), true);
+  assert.strictEqual(hasResultCard({ ...base, singleAnalysis: {} as never }), true);
+  assert.strictEqual(hasResultCard({ ...base, differentialAnalysis: {} as never }), true);
+  assert.strictEqual(hasResultCard({ ...base, currentUseCheck: {} as never }), true);
+  assert.strictEqual(hasResultCard({ ...base, priceResult: {} as never }), true);
+
+  // Top-anchored scrolling for assistant result cards + bottom scrolling for short replies/loading + reduced motion
+  const chat = read('src/components/chat/ChatContainer.tsx');
+  assert.match(chat, /const reduceMotion = window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches;/);
+  assert.match(chat, /const behavior: ScrollBehavior = reduceMotion \? 'auto' : 'smooth';/);
+  assert.match(chat, /if \(!isLoading && last\?\.role === 'assistant' && hasResultCard\(last\) && latestResultRef\.current\) \{\s*latestResultRef\.current\.scrollIntoView\(\{ behavior, block: 'start' \}\);/);
+  assert.match(chat, /messagesEndRef\.current\?\.scrollIntoView\(\{ behavior, block: 'end' \}\);/);
+
+  const messageList = read('src/components/chat/MessageList.tsx');
+  assert.match(messageList, /const isLatestResult = index === messages\.length - 1 && msg\.role === 'assistant' && hasResultCard\(msg\);/);
+  assert.match(messageList, /ref=\{isLatestResult \? latestResultRef : undefined\}/);
+  assert.match(messageList, /scroll-mt-4/);
+
+  // Non-touch focus guard for ?q= without forcing mobile software keyboard open
+  assert.match(chat, /if \(!window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) \{\s*inputRef\.current\?\.focus\(\);\s*\}/);
+
+  // Polite dismissible campaign query cue + Send emphasis + auto-clear triggers
+  const inputBar = read('src/components/chat/ChatInputBar.tsx');
+  assert.match(inputBar, /<LiveRegion mode="polite">[\s\S]*?data-testid="campaign-query-cue"[\s\S]*?<\/LiveRegion>/);
+  assert.match(inputBar, /aria-label="入力の案内を閉じる"/);
+  assert.match(inputBar, /const highlightSend = Boolean\(campaignQuery && input\.trim\(\) && !busy\);/);
+  assert.match(inputBar, /if \(!value\.trim\(\)\) \{\s*clearCandidates\(\);\s*onDismissCampaignQuery\?\.\(\);\s*\}/);
+  assert.match(chat, /setCampaignQuery\(null\);\s*setIsTrayOpen\(false\);/);
+  assert.match(chat, /onSubmit=\{\(\) => \{\s*setCampaignQuery\(null\);\s*void handleSendMessage\(\);\s*\}\}/);
+
+  // Unconsented visitors still trigger zero typeahead network calls
+  const typeahead = read('src/components/chat/useTypeahead.ts');
+  assert.match(typeahead, /if \(!trimmed \|\| consented !== true\) return;/);
+});
+

@@ -12,6 +12,7 @@ import { MessageCardBoundary } from './MessageCardBoundary';
 import { withHiddenEmoji } from '../ui/emoji';
 import { splitQuickReplyIcon } from './quick-replies';
 import { QUICK_REPLY_ICON_COMPONENTS } from './quick-reply-icons';
+import { hasResultCard } from './chat-helpers';
 
 /** 吹き出しの中のカードとボタンが呼ぶ処理 */
 export interface MessageActions {
@@ -59,11 +60,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       <div
         className={`${
           // 結果のカードを含む返信は幅いっぱいに使う（スマホでカードが細くならないように）
-          msg.productSuggestions ||
-          msg.singleAnalysis ||
-          msg.differentialAnalysis ||
-          msg.currentUseCheck ||
-          msg.priceResult
+          hasResultCard(msg)
             ? 'min-w-0 flex-1 max-w-[720px]'
             : 'max-w-[88%] sm:max-w-[75%]'
         } rounded-2xl px-4 @max-[18rem]/msg:px-3 py-3 text-sm leading-relaxed shadow-xs ${

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { Camera, Send } from 'lucide-react';
+import { Camera, Search, Send, X } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { LiveSearchCandidateTray } from '../search/LiveSearchCandidateTray';
 import { LegalLinks } from '@/components/legal/LegalPage';
@@ -10,6 +10,9 @@ import { LiveRegion } from '@/components/ui/LiveRegion';
 import { dismissSpendLimit, getSpendLimitSnapshot } from '@/lib/client/spend-limit-store';
 import { SEARCH_TRAY_ID } from './chat-helpers';
 
+/** 案内バーに表示する語の上限（320px の画面でも 1〜2 行に収め、送信の案内が切れないようにする） */
+const MAX_CAMPAIGN_CUE_DISPLAY = 24;
+
 interface ChatInputBarProps {
   input: string;
   setInput: Dispatch<SetStateAction<string>>;
@@ -17,6 +20,10 @@ interface ChatInputBarProps {
   busy: boolean;
   /** 有料の呼び出しが上限で断られたときの案内 */
   spendLimit: ReturnType<typeof getSpendLimitSnapshot>;
+  /** SNS リンク（?q=…）から入力欄に入れた語（表示中は送信を促す案内を出す） */
+  campaignQuery?: string | null;
+  /** SNS リンクの案内を閉じる */
+  onDismissCampaignQuery?: () => void;
   /** 入力欄の文を送る */
   onSubmit: () => void;
   onOpenScanner: () => void;
@@ -39,6 +46,8 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   inputRef,
   busy,
   spendLimit,
+  campaignQuery = null,
+  onDismissCampaignQuery,
   onSubmit,
   onOpenScanner,
   isTrayVisible,
@@ -61,6 +70,12 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     document.getElementById(SEARCH_TRAY_ID)?.querySelector<HTMLElement>('button:not([data-tray-close]), a[href]')?.focus();
   };
 
+  const highlightSend = Boolean(campaignQuery && input.trim() && !busy);
+  const displayCampaignQuery =
+    campaignQuery && [...campaignQuery].length > MAX_CAMPAIGN_CUE_DISPLAY
+      ? `${[...campaignQuery].slice(0, MAX_CAMPAIGN_CUE_DISPLAY).join('')}…`
+      : campaignQuery;
+
   return (
     <div className="px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 bg-surface">
       {/* 候補のトレイは見た目は入力欄の上、Tab の順番は入力欄の後（DOM は入力欄が先） */}
@@ -70,12 +85,38 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           {spendLimit && <SpendLimitNotice reason={spendLimit.reason} onDismiss={dismissSpendLimit} />}
         </LiveRegion>
 
+        {/* SNS リンク（?q=…）から入ったときのコンパクトな案内。スクリーンリーダーには polite で読み上げ、フォーカスは奪わない */}
+        <LiveRegion mode="polite">
+          {campaignQuery && (
+            <div
+              data-testid="campaign-query-cue"
+              className="mb-1.5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-tint-safe pl-3 pr-1 py-1 text-emerald-950 shadow-xs"
+            >
+              <Search className="w-4 h-4 shrink-0 text-primary" aria-hidden />
+              <p className="flex-1 min-w-0 py-1 text-xs leading-snug">
+                <span className="font-semibold [overflow-wrap:anywhere]">「{displayCampaignQuery}」</span>
+                を入力しました。送信ボタンで調べられます
+              </p>
+              <button
+                type="button"
+                onClick={onDismissCampaignQuery}
+                aria-label="入力の案内を閉じる"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-full text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200 shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+            </div>
+          )}
+        </LiveRegion>
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSubmit();
           }}
-          className="min-h-[52px] p-0.5 flex items-center gap-1 bg-white border-[1.5px] border-outline rounded-full shadow-sm focus-within:border-primary focus-within:outline focus-within:outline-1 focus-within:outline-primary"
+          className={`min-h-[52px] p-0.5 flex items-center gap-1 bg-white border-[1.5px] ${
+            highlightSend ? 'border-primary' : 'border-outline'
+          } rounded-full shadow-sm focus-within:border-primary focus-within:outline focus-within:outline-1 focus-within:outline-primary`}
         >
           <button
             type="button"
@@ -109,8 +150,11 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             onChange={(e) => {
               const value = e.target.value;
               setInput(value);
-              // 入力を消したら前の検索候補を破棄する（次の入力で古い候補が一瞬表示されないように）
-              if (!value.trim()) clearCandidates();
+              // 入力を消したら前の検索候補とリンクの案内を破棄する（次の入力で古い候補が一瞬表示されないように）
+              if (!value.trim()) {
+                clearCandidates();
+                onDismissCampaignQuery?.();
+              }
             }}
             aria-label="商品名・ブランド名で検索"
             // 320px の画面でも切れない長さ（例は最初の吹き出しのボタンが見せる）。読み上げの名前は aria-label
@@ -122,7 +166,9 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             type="submit"
             disabled={!input.trim() || busy}
             aria-label="送信"
-            className="w-12 h-12 flex items-center justify-center bg-primary hover:bg-primary-active active:bg-sage-800 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed text-on-primary rounded-full transition-colors shrink-0"
+            className={`w-12 h-12 flex items-center justify-center bg-primary hover:bg-primary-active active:bg-sage-800 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed text-on-primary rounded-full transition-colors shrink-0 ${
+              highlightSend ? 'ring-2 ring-primary/40 ring-offset-2 shadow-md' : ''
+            }`}
           >
             <Send className="w-5 h-5" aria-hidden />
           </button>
@@ -137,6 +183,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           credits={trayCredits}
           onSelectBrand={(brand) => {
             // ブランド名を入れて続けて入力できるようにする（候補はそのブランドの製品に絞り込まれる）
+            onDismissCampaignQuery?.();
             setInput(`${brand} `);
             inputRef.current?.focus();
           }}
