@@ -14,7 +14,7 @@ import { SITE_URL } from '@/lib/site';
 interface InAppBrowserBannerProps {
   /** 書き出す2つのリスト（exportableSnapshot。画像での保存と同じ） */
   snapshot: RoutineSnapshot;
-  /** 「画像で保存・共有」を開く（リンクに入りきらないとき） */
+  /** 「画像で保存・共有」を開く（リンクに入りきらないとき・リンクで移せるコスメがないとき） */
   onOpenExport: () => void;
   /** 閉じたあとのフォーカスの戻り先 */
   onDismissed?: () => void;
@@ -26,7 +26,7 @@ interface InAppBrowserBannerProps {
 /**
  * アプリ内ブラウザ（Instagram・Threads・LINE など）で開いたときの、上のバーの下の小さな案内。
  * アプリ内ブラウザでは、閉じる前の確認が出ず、保存したリストも Safari・Chrome とは別になるので、リストを移すリンク（#r=…）を
- * コピーして Safari・Chrome で開いてもらう。閉じたら、このページを開いている間は出さない（端末には何も保存しない）
+ * コピーして Safari・Chrome で開いてもらう。リンクで移せるコスメがないときは、画像（見た目だけ）を残してもらう。閉じたら、このページを開いている間は出さない（端末には何も保存しない）
  */
 export const InAppBrowserBanner: React.FC<InAppBrowserBannerProps> = ({ snapshot, onOpenExport, onDismissed, inert, forceApp }) => {
   const detected = useInAppBrowser();
@@ -94,9 +94,23 @@ export const InAppBrowserBanner: React.FC<InAppBrowserBannerProps> = ({ snapshot
         ) : handoff.kind === 'empty' ? (
           <>
             <p>
-              {browser}で開くと、リストを保存して次も使えます。画面の「…」や「︙」のメニューから、「ブラウザで開く」
-              {browser === 'ブラウザ' ? '' : `「${browser}で開く」`}「外部ブラウザで開く」などを選んでください。
+              {browser}で開くと、リストを保存して次も使えます。{reopenByMenu(browser)}
             </p>
+            {app === 'line' && <OpenInBrowserLink href={withLineExternalBrowser(`${SITE_URL}/`)} browser={browser} />}
+          </>
+        ) : handoff.kind === 'non_catalog_only' ? (
+          <>
+            <p>
+              いまのリストには、リンクで{browser}に移せるコスメがありません。画像からもリストは読み込めないので、{browser}ではもう一度登録してください。
+            </p>
+            <Excluded count={handoff.excluded} />
+            {/* 画像の表面に出るものだけを書く（6点は routine-image.ts の MAX_SAFE。QR コードなしのとき） */}
+            <p>
+              画像に残るのは、{snapshot.usable.length > 0 && '使えるコスメの名前（6点まで）、'}比較で出た「気をつけたい成分」の候補、コスメの件数です。
+              {snapshot.badProducts.length > 0 && '肌荒れしたコスメの名前は残らないので、必要ならメモしておいてください。'}
+            </p>
+            <ExportButton onClick={onOpenExport} />
+            <p>画像を保存したら、{browser}で開いてください。{reopenByMenu(browser)}</p>
             {app === 'line' && <OpenInBrowserLink href={withLineExternalBrowser(`${SITE_URL}/`)} browser={browser} />}
           </>
         ) : handoff.kind === 'link' ? (
@@ -127,10 +141,7 @@ export const InAppBrowserBanner: React.FC<InAppBrowserBannerProps> = ({ snapshot
               {handoff.tooLarge ? 'リストが多く、リンクに入りきりません。' : 'このブラウザでは、リストを移すリンクを作れません。'}
               画像で保存してから{browser}で開き、比較リストの「保存した画像から読み込む」で読み込んでください。
             </p>
-            <button type="button" onClick={onOpenExport} className={buttonSecondaryCompact}>
-              <ImageIcon className="w-5 h-5" aria-hidden />
-              <span>画像で保存・共有</span>
-            </button>
+            <ExportButton onClick={onOpenExport} />
             <Excluded count={handoff.excluded} />
           </>
         )}
@@ -138,6 +149,19 @@ export const InAppBrowserBanner: React.FC<InAppBrowserBannerProps> = ({ snapshot
     </section>
   );
 };
+
+/** アプリのメニューから、標準のブラウザで開き直す方法 */
+const reopenByMenu = (browser: string) =>
+  `画面の「…」や「︙」のメニューから、「ブラウザで開く」${browser === 'ブラウザ' ? '' : `「${browser}で開く」`}「外部ブラウザで開く」などを選んでください。`;
+
+function ExportButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={buttonSecondaryCompact}>
+      <ImageIcon className="w-5 h-5" aria-hidden />
+      <span>画像で保存・共有</span>
+    </button>
+  );
+}
 
 /** LINE のアプリ内ブラウザだけ：標準のブラウザで開き直すリンク（openExternalBrowser=1） */
 function OpenInBrowserLink({ href, browser }: { href: string; browser: string }) {

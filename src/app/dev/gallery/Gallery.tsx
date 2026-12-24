@@ -62,8 +62,12 @@ export interface GalleryResults {
 const noop = () => {};
 // 見本の画面を出すたびに変わらないよう、日時は固定する
 const NOW = Date.parse('2026-10-21T09:00:00+09:00');
-// アプリ内ブラウザの案内の見本：移すコスメが無い・リンクに入る・リンクに入りきらない（描画のたびに作り直さない）
+// アプリ内ブラウザの案内の見本：コスメが無い・リンクで移せるコスメがない・リンクに入る・リンクに入りきらない（描画のたびに作り直さない）
 const HANDOFF_EMPTY = { badProducts: [], usable: [] };
+const HANDOFF_NON_CATALOG = {
+  badProducts: [{ ...melano, id: 'label_gallery_handoff', ingredientSource: 'user_label' as const }],
+  usable: [{ product: yahooListing, addedAt: NOW, inUse: true }],
+};
 const HANDOFF_LINK = { badProducts: [melano], usable: [curel, ihada].map((product) => ({ product, addedAt: NOW, inUse: true })) };
 const HANDOFF_TOO_LARGE = {
   badProducts: Array.from({ length: 24 }, (_, i) => ({ ...longJapanese, id: `obf_gallery_${i}`, name: `${longJapanese.name} ${i + 1}` })),
@@ -396,11 +400,12 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
     },
     {
       id: 'in-app-browser-banner',
-      title: 'アプリ内ブラウザの案内（移すコスメなし・リンク・入りきらない。「〜に移す」で開く）',
+      title: 'アプリ内ブラウザの案内（コスメなし・移せるコスメなし・リンク・入りきらない。「〜に移す」で開く）',
       layout: 'chat',
       render: () => (
         <div className="max-w-[720px] mx-auto flex flex-col gap-4">
           <InAppBrowserBanner forceApp="instagram" snapshot={HANDOFF_EMPTY} onOpenExport={noop} />
+          <InAppBrowserBanner forceApp="line" snapshot={HANDOFF_NON_CATALOG} onOpenExport={noop} />
           <InAppBrowserBanner forceApp="line" snapshot={HANDOFF_LINK} onOpenExport={noop} />
           <InAppBrowserBanner forceApp="threads" snapshot={HANDOFF_TOO_LARGE} onOpenExport={noop} />
         </div>
