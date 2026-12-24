@@ -20659,11 +20659,11 @@ test('317. The browser bundle does not carry the ingredient database: the four s
   assert.strictEqual(server.isRegisteredProduct(p('e4', 'torriden', 'dive in serum', { ingredients: jp }), [bgOnly]), true);
 });
 
-test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a dismissible banner that moves both lists to Safari or Chrome with a #r= link (copy, or a selectable field when the clipboard fails; LINE also opens the default browser), and the image path when the link does not fit; the export dialog no longer claims the image was saved (in-app browsers get long-press guidance and no download click) and shows the share link in a selectable field when copying fails; the bug report link offers a copyable address after hydration while the server HTML still has no address', async () => {
+test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a dismissible banner that moves both lists to Safari or Chrome with a #r= link (copy, or a selectable field when the clipboard fails; LINE also opens the default browser), and the image path when the link does not fit; lists with only typed or shop products get the count that cannot move and a picture-only image, while empty lists and samples only get how to reopen; the export dialog no longer claims the image was saved (in-app browsers get long-press guidance and no download click) and shows the share link in a selectable field when copying fails; the bug report link offers a copyable address after hydration while the server HTML still has no address', async () => {
   const { inAppBrowserOf, inAppBrowserNow, externalBrowserName, currentUserAgent, withLineExternalBrowser } = await import('../src/lib/client/in-app-browser');
   const { copyText } = await import('../src/lib/client/clipboard');
   const { exportableSnapshot, routineHandoff } = await import('../src/lib/routine-handoff');
-  const { decodeShareFragment, shareFragment } = await import('../src/lib/routine-share');
+  const { decodeShareFragment, hasPersistableProducts, serializeRoutine, shareFragment } = await import('../src/lib/routine-share');
   const fs = await import('node:fs');
   const read = (file: string) => fs.readFileSync(file, 'utf8');
 
@@ -20760,9 +20760,22 @@ test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a 
   assert.deepStrictEqual(snapshot.badProducts.map((p) => p.id), ['obf_bad1', 'label_1']);
   assert.deepStrictEqual(snapshot.usable.map((e) => e.product.id), ['obf_good1']);
 
-  // 5. 移す方法：コスメなし・リンク（開くと2つのリストを読み込める）・入りきらない・作れない
+  // 5. 移す方法：コスメなし・移せるコスメなし・リンク（開くと2つのリストを読み込める）・入りきらない・作れない
   assert.deepStrictEqual(await routineHandoff({ badProducts: [], usable: [] }), { kind: 'empty' });
-  assert.deepStrictEqual(await routineHandoff({ badProducts: [typed], usable: [{ product: sample, addedAt: 1, inUse: true }] }), { kind: 'empty' });
+  const sampleEntry = { product: sample, addedAt: 1, inUse: true };
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [sample], usable: [sampleEntry] }), { kind: 'empty' }, 'samples only');
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [typed], usable: [sampleEntry] }), { kind: 'non_catalog_only', excluded: 1 }, 'the sample is not counted');
+  const yahoo = verifiedProduct({ id: 'yahoo_t320', name: 'Yahoo! の商品', ingredientSource: 'shop_yahoo' });
+  const rakuten = verifiedProduct({ id: 'shoptext_t320', name: '楽天の商品', ingredientSource: 'shop_listing' });
+  assert.deepStrictEqual(await routineHandoff({ badProducts: [], usable: [{ product: yahoo, addedAt: 1, inUse: true }] }), { kind: 'non_catalog_only', excluded: 1 });
+  const nonCatalog = { badProducts: [typed, rakuten], usable: [{ product: yahoo, addedAt: 1, inUse: true }] };
+  assert.deepStrictEqual(await routineHandoff(nonCatalog), { kind: 'non_catalog_only', excluded: 3 });
+  // 画像は見た目だけ：読み込み用のデータ・共有のリンクに入る製品がない
+  assert.strictEqual(hasPersistableProducts(nonCatalog), false);
+  const nonCatalogFile = JSON.parse(serializeRoutine(nonCatalog, 1)) as { bad: unknown[]; usable: unknown[] };
+  assert.deepStrictEqual([nonCatalogFile.bad, nonCatalogFile.usable], [[], []]);
+  const withSample = await routineHandoff({ badProducts: [bad, typed, sample], usable: [sampleEntry] });
+  assert.ok(withSample.kind === 'link' && withSample.excluded === 1, 'the sample is not counted for the link either');
   const handoff = await routineHandoff(snapshot);
   assert.strictEqual(handoff.kind, 'link');
   if (handoff.kind !== 'link') throw new Error('unreachable');
@@ -20781,7 +20794,7 @@ test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a 
     (globalThis as { CompressionStream?: unknown }).CompressionStream = savedCompression;
   }
 
-  // 6. 案内のバー：上のバーの下に出し、閉じても端末には保存しない。3つの場合と、コピーできないときの欄
+  // 6. 案内のバー：上のバーの下に出し、閉じても端末には保存しない。4つの場合と、コピーできないときの欄
   const banner = read('src/components/chat/InAppBrowserBanner.tsx');
   const container = read('src/components/chat/ChatContainer.tsx');
   assert.match(container, /<ChatHeader[\s\S]*?\/>\s*\{\/\*[^*]*\*\/\}\s*<InAppBrowserBanner/);
@@ -20792,8 +20805,31 @@ test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a 
   assert.match(read('src/components/ui/useInAppBrowser.ts'), /useSyncExternalStore\(noSubscribe, inAppBrowserNow, \(\) => null\)/);
   assert.doesNotMatch(banner, /localStorage|sessionStorage|document\.cookie/);
   assert.match(banner, /if \(!app \|\| dismissed\) return null;/);
-  for (const kind of ["'empty'", "'link'"]) assert.ok(banner.includes(`handoff.kind === ${kind}`), kind);
-  assert.match(banner, /onClick=\{onOpenExport\}/);
+  const branch = (from: string, to: string) => {
+    const start = banner.indexOf(from);
+    const end = banner.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, from);
+    return banner.slice(start, end);
+  };
+  const emptyBranch = branch("handoff.kind === 'empty'", "handoff.kind === 'non_catalog_only'");
+  const nonCatalogBranch = branch("handoff.kind === 'non_catalog_only'", "handoff.kind === 'link'");
+  const imageBranch = branch('handoff.tooLarge', '</section>');
+  assert.doesNotMatch(emptyBranch, /<Excluded|onOpenExport/);
+  for (const [name, source] of Object.entries({ nonCatalogBranch, imageBranch })) {
+    assert.match(source, /<Excluded count=\{handoff\.excluded\} \/>/, name);
+    assert.match(source, /<ExportButton onClick=\{onOpenExport\} \/>/, name);
+  }
+  assert.match(banner, /function ExportButton[\s\S]*?onClick=\{onClick\}[\s\S]*?画像で保存・共有/);
+  for (const [name, source] of Object.entries({ emptyBranch, nonCatalogBranch })) {
+    assert.match(source, /\{reopenByMenu\(browser\)\}/, name);
+    assert.match(source, /app === 'line' && <OpenInBrowserLink href=\{withLineExternalBrowser\(`\$\{SITE_URL\}\/`\)\}/, name);
+  }
+  // 移せるコスメがないとき：画像から読み込めるとも、肌荒れしたコスメの名前が残るとも書かない。使えるコスメの名前は、あるときだけ、画像に出る数まで
+  const maxNames = read('src/lib/client/routine-image.ts').match(/^const MAX_SAFE = (\d+);/m)?.[1];
+  assert.ok(maxNames && nonCatalogBranch.includes(`snapshot.usable.length > 0 && '使えるコスメの名前（${maxNames}点まで）、'`), 'names only when there are 使えるコスメ');
+  assert.match(nonCatalogBranch, /snapshot\.badProducts\.length > 0 && '肌荒れしたコスメの名前は残らないので、必要ならメモしておいてください。'/);
+  assert.ok(nonCatalogBranch.includes('画像からもリストは読み込めないので'));
+  assert.ok(!nonCatalogBranch.includes('リストを保存して次も使えます'), 'these products are not saved in Safari or Chrome either');
   assert.match(banner, /linkCopy\?\.ok === false && <ManualCopyField value=\{handoff\.url\}/);
   assert.match(banner, /app === 'line' && <OpenInBrowserLink/);
   assert.match(read('src/components/ui/ManualCopyField.tsx'), /readOnly[\s\S]*text-base/);
