@@ -9983,7 +9983,7 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   assert.ok(sidebar.includes('肌荒れしたコスメのリストをクリア') && sidebar.includes('使えるコスメのリストをクリア'));
   assert.ok(!/>\s*クリア\s*</.test(sidebar), 'No unnamed 「クリア」');
   assert.match(chat, /choices=\{\[\{ label: 'クリアする', tone: 'danger', onSelect: \(\) => clearList\(clearTarget\) \}\]\}/);
-  // 「リセットする」は肌荒れしたコスメだけを空にする（使えるコスメは消さない）
+  // 「リセットする」は肌荒れしたコスメを空にする（利用者の使えるコスメは消さない。消えるもの・残るものは test 338）
   const { dispatchQuickReply } = await import('../src/components/chat/quick-reply-dispatch');
   const calls: string[] = [];
   const record = (name: string) => () => void calls.push(name);
@@ -10000,13 +10000,12 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
     addToUsable: () => (calls.push('addToUsable'), 'added'),
     priceLookup: record('priceLookup'),
     researchProduct: record('researchProduct'),
-    clearBad: record('clearBad'),
+    resetLists: record('resetLists'),
     runSample: record('runSample'),
     appendLocalExchange: (_label, reply) => void calls.push(`reply:${reply}`),
     focusInput: record('focusInput'),
   });
-  assert.deepStrictEqual(calls, ['clearBad', 'reply:肌荒れしたコスメのリストを空にしました（使えるコスメはそのままです）。']);
-  assert.match(chat, /clearBad: \(\) => updateBad\(\(\) => \[\]\)/);
+  assert.deepStrictEqual(calls, ['resetLists', 'reply:肌荒れしたコスメのリストを空にしました（あなたが登録した使えるコスメはそのままです）。']);
   assert.match(chat, /sessionOnly: true/);
   // ボタンの文字の <wbr /> は <span> の中に（inline-flex の gap で、区切った文字の間に空白が出ないように）
   const { readdirSync } = await import('node:fs');
@@ -10225,7 +10224,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
       addToUsable: (p) => (calls.push(`addToUsable:${p.id}`), 'added'),
       priceLookup: (label, p) => void calls.push(`price:${label}:${p.id}`),
       researchProduct: (label, p) => void calls.push(`research:${label}:${p.id}`),
-      clearBad: record('clearBad'),
+      resetLists: record('resetLists'),
       runSample: (label) => void calls.push(`sample:${label}`),
       appendLocalExchange: (label, reply, quickReplies) =>
         void calls.push(`reply:${label}:${reply}${quickReplies ? `:${quickReplies.join(',')}` : ''}`),
@@ -10254,8 +10253,8 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
   }
   // ほかのボタンは、使った印があっても動く（印は吹き出しの id と文言の組）
   assert.deepStrictEqual(press('🔄 リセットする', plain, used), [
-    'clearBad',
-    'reply:🔄 リセットする:肌荒れしたコスメのリストを空にしました（使えるコスメはそのままです）。:🧴 肌荒れしたコスメを入力する',
+    'resetLists',
+    'reply:🔄 リセットする:肌荒れしたコスメのリストを空にしました（あなたが登録した使えるコスメはそのままです）。:🧴 肌荒れしたコスメを入力する',
   ]);
 
   // もう一度送る：取ってある頼みごとを送り、使った印を付ける。無ければ案内だけで、印は付けない
@@ -17549,7 +17548,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
     addToUsable: () => 'added' as const,
     priceLookup: record('priceLookup'),
     researchProduct: record('researchProduct'),
-    clearBad: record('clearBad'),
+    resetLists: record('resetLists'),
     runSample: (label: string) => void calls.push(`sample:${label}`),
     appendLocalExchange: record('appendLocalExchange'),
     focusInput: record('focusInput'),
@@ -17577,6 +17576,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
   assert.match(handler, /: `\$\{SAMPLE_NOTE\}\\n\\n\$\{sampleResult\.summaryJa\}/);
   assert.ok(handler.includes('differentialAnalysis: sampleResult,') && handler.includes('sample: true,'));
   assert.ok(handler.includes('if (!keepLists) loadSampleLists();'));
+  assert.ok(handler.includes('サンプルの商品をリストに入れました（使えるコスメの分は保存しません）。あなたのコスメを追加するか、「🔄 リセットする」を押すと、サンプルはリストから消えます。'));
   // 使えるコスメに入れるサンプルは保存しない
   assert.ok(container.includes('(product): UsableEntry => ({ product, addedAt: now, inUse: true, sessionOnly: true })'));
   assert.ok(read('src/components/chat/MessageBubble.tsx').includes('sample={msg.sample}'));
@@ -17589,7 +17589,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
   // サンプルの結果：原因候補があり、書き方の決まり（断定・効能の語）に合う
   const result = performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE]);
   assert.ok(result.culprits.length > 0);
-  for (const text of [SAMPLE_NOTE, result.summaryJa, ...result.adviceJa, 'リストにあなたのコスメがあるため、リストは変えていません。', 'サンプルの商品をリストに入れました（使えるコスメの分は保存しません）。']) {
+  for (const text of [SAMPLE_NOTE, result.summaryJa, ...result.adviceJa, 'リストにあなたのコスメがあるため、リストは変えていません。', 'サンプルの商品をリストに入れました（使えるコスメの分は保存しません）。あなたのコスメを追加するか、「🔄 リセットする」を押すと、サンプルはリストから消えます。']) {
     assert.ok(!hasProhibitedClaim(text), text);
   }
 
@@ -18564,7 +18564,7 @@ test('301. Sample products (sample_, example ingredients under a real product na
 
   // 書き出しの画面：サンプルの比較の結果・サンプルの製品を渡さない（「保存しない製品」とも数えない）
   const transfer = readFileSync('src/components/chat/useRoutineTransfer.ts', 'utf8');
-  assert.match(transfer, /find\(\(m\) => !m\.sample && m\.differentialAnalysis\)/);
+  assert.match(transfer, /find\(\(m\) => !m\.sample && m\.differentialAnalysis && !m\.differentialAnalysis\.badProducts\.some\(isSampleProduct\)\)/);
   // 書き出すリストは exportableSnapshot（アプリ内ブラウザから移すリンクと同じ。routine-handoff.ts）
   assert.match(transfer, /snapshot: exportableSnapshot\(badProducts, usable\),/);
   const handoffSource = readFileSync('src/lib/routine-handoff.ts', 'utf8');
@@ -21796,7 +21796,7 @@ test('328. Products with no known ingredients (an empty list, or only the placeh
   const handlers = {
     openScanner: noop, openLabelInput: noop, isBusy: () => false, showToast: noop, isUsed: () => false, markUsed: noop,
     takeRetry: () => undefined, sendMessage: noop, addToBad: () => 'no_ingredients' as const, addToUsable: () => 'no_ingredients' as const,
-    priceLookup: noop, researchProduct: noop, clearBad: noop, runSample: noop, focusInput: noop,
+    priceLookup: noop, researchProduct: noop, resetLists: noop, runSample: noop, focusInput: noop,
     appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
   };
   const bubble = { id: 't328', role: 'assistant' as const, content: '', timestamp: 0, singleAnalysis: analyzeProduct(placeholder) };
@@ -22164,4 +22164,125 @@ test('337. Saving as an image never promises to load back products that cannot b
   assert.match(dialog, /const badExcluded = snapshot\.badProducts\.length > 0 && !snapshot\.badProducts\.some\(isPersistable\);/);
   assert.match(dialog, /\{!badExcluded && '（読み込み用のデータを入れると、QRコードの中には入ります）'\}/);
   assert.match(dialog, /\{!hasPersistable\s*\? '読み込み用のデータに入れられる商品がないため、選べません。'\s*: badExcluded\s*\? '[^']*肌荒れしたコスメは入りません[^']*'\s*: '2つのリスト（肌荒れしたコスメを含む）/);
+});
+
+test('338. Samples never mix with the visitor\'s own products: the first own product (either list, or an import) removes them before the limits are counted, 「リセットする」 removes them and keeps the saved list, and neither the client nor the server compares them together', async () => {
+  const { SAMPLE_BAD, SAMPLE_USABLE, SAMPLE_CUREL, SAMPLE_IHADA, SAMPLE_MELANO, isSampleProduct } = await import('../src/lib/sample-routine');
+  const { splitCulprits } = await import('../src/lib/culprit-groups');
+  const { MAX_USABLE, routineFromLists } = await import('../src/lib/usable-products');
+  const { MAX_ROUTINE_PRODUCTS } = await import('../src/lib/product-validation');
+  const own = verifiedProduct({ id: 'obf_t338_own', name: 'T338 美容液', category: 'serum', ingredients: ['水', 'レチノール', 'グリセリン'] });
+  const saved = verifiedProduct({ id: 'obf_t338_saved', name: 'T338 化粧水', category: 'toner', ingredients: ['水', 'グリセリン'] });
+  const unknown = verifiedProduct({ id: 'obf_t338_unknown', name: 'T338 成分不明', ingredients: [] });
+  const entry = (product: Product, extra: object = {}) => ({ product, addedAt: 1, inUse: true, ...extra });
+  const sampleBad = [...SAMPLE_BAD];
+  const sampleUsable = SAMPLE_USABLE.map((p) => entry(p, { sessionOnly: true }));
+  // sessionOnly の印だけのもの（ID が sample_ ではない）も、サンプルとして消す
+  const sessionOnly = entry(verifiedProduct({ id: 'obf_t338_session' }), { sessionOnly: true });
+  const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => verifiedProduct({ id: `obf_t338_${prefix}${i}` }));
+  const sampleResult = performDifferentialAnalysis(sampleBad, [...SAMPLE_USABLE]);
+  const ownResult = performDifferentialAnalysis([own], [saved]);
+  const bubble = (differentialAnalysis: typeof sampleResult, sample?: true) =>
+    ({ id: 'm', role: 'assistant' as const, content: '', timestamp: 0, differentialAnalysis, ...(sample && { sample }) });
+
+  // 1. 画面のリスト（hook を別のプロセスで実際に動かす。tests/drive-routine-lists.tsx）
+  const { execFileSync } = await import('node:child_process');
+  const drive = (input: { scenarios: import('./drive-routine-lists').Scenario[]; exports: import('./drive-routine-lists').ExportRequest[] }) =>
+    JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/drive-routine-lists.tsx'], { input: JSON.stringify(input), encoding: 'utf8' })) as {
+      scenarios: import('./drive-routine-lists').ScenarioResult[];
+      exports: { ids: string[]; culprits: string[] }[];
+    };
+  const loaded = { bad: sampleBad, usable: [...sampleUsable, sessionOnly] };
+  const snapshot = { badProducts: [own], usable: [entry(saved)] };
+  const { scenarios, exports } = drive({
+    scenarios: [
+      { ...loaded, steps: [{ do: 'addToBad', product: own }] },
+      { ...loaded, steps: [{ do: 'addToUsable', product: own }] },
+      // 追加しなかったとき・サンプルを追加したときは消さない
+      { ...loaded, steps: [{ do: 'addToBad', product: unknown }, { do: 'addToUsable', product: unknown }] },
+      { bad: sampleBad, usable: sampleUsable.slice(0, 1), steps: [{ do: 'addToUsable', product: SAMPLE_IHADA }] },
+      // 上限は、サンプルを消してから数える
+      { bad: [...sampleBad, ...many('b', MAX_ROUTINE_PRODUCTS - 1)], usable: [], steps: [{ do: 'addToBad', product: own }] },
+      { bad: [], usable: [...sampleUsable, ...many('u', MAX_USABLE - sampleUsable.length).map((p) => entry(p))], steps: [{ do: 'addToUsable', product: own }] },
+      // リセット：保存した使えるコスメは残す
+      { bad: sampleBad, usable: [entry(saved), ...sampleUsable], steps: [{ do: 'reset' }] },
+      { bad: [own], usable: [entry(saved)], steps: [{ do: 'reset' }] },
+      // 読み込み（画像・共有のリンク）
+      { ...loaded, steps: [{ do: 'import', mode: 'append', snapshot }] },
+      { ...loaded, steps: [{ do: 'import', mode: 'replace', snapshot }] },
+      { bad: [...sampleBad, ...many('b', MAX_ROUTINE_PRODUCTS - 1)], usable: [], steps: [{ do: 'import', mode: 'append', snapshot }] },
+    ],
+    exports: [
+      // サンプルのままリストのボタンで比べた結果（sample の印は無い）は、利用者のコスメの画像に使わない
+      { messages: [bubble(sampleResult, true), bubble(sampleResult)], bad: [own], usable: [entry(saved)] },
+      { messages: [bubble(ownResult), bubble(sampleResult)], bad: [own], usable: [entry(saved)] },
+    ],
+  });
+  const [toBad, toUsable, refused, sample, fullBad, fullUsable, resetSample, resetOwn, append, replace, appendFull] = scenarios;
+  assert.deepStrictEqual([toBad.added, toBad.bad, toBad.usable], [['added'], [own.id], []]);
+  assert.deepStrictEqual([toUsable.added, toUsable.bad, toUsable.usable, toUsable.stored], [['added'], [], [own.id], [own.id]]);
+  assert.ok([...toBad.toasts, ...toUsable.toasts].every((t) => t.startsWith(`「${own.name}」`)), 'The samples leave without a message of their own');
+  assert.deepStrictEqual(refused.added, ['no_ingredients', 'no_ingredients']);
+  assert.deepStrictEqual([refused.bad, refused.usable], [[SAMPLE_MELANO.id], [SAMPLE_CUREL.id, SAMPLE_IHADA.id, sessionOnly.product.id]]);
+  assert.deepStrictEqual([sample.added, sample.bad, sample.usable], [['added'], [SAMPLE_MELANO.id], [SAMPLE_CUREL.id, SAMPLE_IHADA.id]]);
+  assert.deepStrictEqual([fullBad.added, fullBad.bad.length, fullBad.bad.some((id) => id.startsWith('sample_'))], [['added'], MAX_ROUTINE_PRODUCTS, false]);
+  assert.deepStrictEqual([fullUsable.added, fullUsable.usable.at(-1), fullUsable.usable.some((id) => id.startsWith('sample_'))], [['added'], own.id, false]);
+  assert.deepStrictEqual([resetSample.bad, resetSample.usable, resetSample.stored], [[], [saved.id], [saved.id]]);
+  assert.deepStrictEqual([resetOwn.bad, resetOwn.usable, resetOwn.writes], [[], [saved.id], 0], 'Nothing to remove: the saved list is not rewritten');
+  for (const r of [append, replace]) assert.deepStrictEqual([r.bad, r.usable], [[own.id], [saved.id]]);
+  assert.deepStrictEqual(append.toasts, ['比較リストを読み込みました'], 'Samples are not counted as already registered');
+  assert.deepStrictEqual([appendFull.bad.length, appendFull.bad.at(-1)], [MAX_ROUTINE_PRODUCTS, own.id]);
+  const names = (r: typeof ownResult) => splitCulprits(r.culprits).candidates.map((c) => c.nameJa);
+  assert.ok(names(sampleResult).length > 0 && names(ownResult).some((n) => n.includes('レチノール')));
+  assert.deepStrictEqual(exports[0], { ids: [own.id, saved.id], culprits: [] });
+  assert.deepStrictEqual(exports[1], { ids: [own.id, saved.id], culprits: names(ownResult) });
+
+  // 2. サーバーに送る形：混ざっていればサンプルを除く。サンプルだけなら、例としてそのまま
+  const ids = (r: import('../src/lib/types').UserRoutineState) => [r.badProducts, r.safeProducts, r.currentlyUsing ?? []].map((l) => l.map((p) => p.id));
+  const sampleIds = SAMPLE_USABLE.map((p) => p.id);
+  assert.deepStrictEqual(ids(routineFromLists([...sampleBad, own], [...sampleUsable, sessionOnly])), [[own.id], [], []]);
+  assert.deepStrictEqual(ids(routineFromLists(sampleBad, [...sampleUsable, entry(saved)])), [[], [saved.id], [saved.id]]);
+  assert.deepStrictEqual(ids(routineFromLists(sampleBad, sampleUsable)), [[SAMPLE_MELANO.id], sampleIds, sampleIds]);
+
+  // 3. サーバー：画面を通らずに混ざって届いても、比較・組み合わせのチェック・代わりの商品に使わない
+  const { resolveClientRoutine } = await import('../src/lib/server/client-products');
+  const { alternativeRequestFromRoutine } = await import('../src/lib/services/alternatives-service');
+  const samples = [...SAMPLE_USABLE];
+  const mixed = { badProducts: [...sampleBad, own], safeProducts: [...samples, saved], currentlyUsing: [...samples, saved] };
+  assert.deepStrictEqual(ids(await resolveClientRoutine(mixed)), [[own.id], [saved.id], [saved.id]]);
+  // 利用者の製品がどのリストにあっても、3つのリストから除く
+  for (const list of ['badProducts', 'safeProducts', 'currentlyUsing'] as const) {
+    const pure = { badProducts: sampleBad, safeProducts: samples, currentlyUsing: samples };
+    const resolved = await resolveClientRoutine({ ...pure, [list]: [...pure[list], own] });
+    assert.deepStrictEqual(Object.values(resolved).flat().map((p) => p.id), [own.id], list);
+  }
+  const pureSample = { badProducts: sampleBad, safeProducts: samples, currentlyUsing: samples };
+  assert.deepStrictEqual(ids(await resolveClientRoutine(pureSample)), [[SAMPLE_MELANO.id], sampleIds, sampleIds]);
+  assert.ok(alternativeRequestFromRoutine(await resolveClientRoutine(pureSample)), '「原因候補を含まないアイテムは？」 still works on the samples');
+  const request = alternativeRequestFromRoutine(await resolveClientRoutine(mixed));
+  assert.deepStrictEqual(request?.avoid.map((c) => c.nameJa), ownResult.culprits.map((c) => c.nameJa));
+  assert.ok(!request?.excludeIds?.some((id) => id.startsWith('sample_')));
+
+  const { POST } = await import('../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const post = async (action: string, routine: object) => {
+    const res = await POST(
+      new NextRequest('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.238' },
+        body: JSON.stringify({ action, routine }),
+      })
+    );
+    assert.strictEqual(res.status, 200, action);
+    return (await res.json()) as { reply: string; differentialAnalysis?: typeof ownResult; currentUseCheck?: { productNames: string[] } };
+  };
+  // 比べる肌荒れしたコスメがサンプルだけだった：サンプルでは比べず、追加を案内する
+  const noBad = await post('differential', { badProducts: sampleBad, safeProducts: [saved], currentlyUsing: [] });
+  assert.strictEqual(noBad.differentialAnalysis, undefined);
+  assert.match(noBad.reply, /まず「肌荒れしたコスメ」を1点以上追加してください/);
+  const two = await post('check_current_use', { badProducts: [], safeProducts: [], currentlyUsing: [...samples, own, saved] });
+  assert.deepStrictEqual(two.currentUseCheck?.productNames, [own.name, saved.name]);
+  const one = await post('check_current_use', { badProducts: [], safeProducts: [], currentlyUsing: [...samples, saved] });
+  assert.strictEqual(one.currentUseCheck, undefined);
+  assert.ok(sampleBad.every(isSampleProduct));
 });

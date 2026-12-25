@@ -3,7 +3,7 @@ import { isSellerTextProduct, isUserLabelProduct } from './product-source';
 import { isValidProduct, MAX_ROUTINE_PRODUCTS } from './product-validation';
 import { createBrowserStore } from './client/browser-store';
 import { hasConsented } from './consent';
-import { isSampleProduct } from './sample-routine';
+import { isSampleProduct, withoutMixedSamples } from './sample-routine';
 
 /**
  * 「使えるコスメ」のリスト（ブラウザ側。docs/plans/two-lists.md）。
@@ -90,13 +90,14 @@ export const NOT_RELOADABLE_NOTE =
 
 /**
  * サーバーに送る形（docs/plans/two-lists.md）：比較（safeProducts）には使えるコスメのすべて（以前使っていた製品も）、
- * 組み合わせチェック（currentlyUsing）には今も使っている製品だけ
+ * 組み合わせチェック（currentlyUsing）には今も使っている製品だけ。利用者のコスメがあれば、サンプルは送らない
  */
 export function routineFromLists(badProducts: Product[], usable: readonly UsableEntry[]): UserRoutineState {
+  const lists = withoutMixedSamples(badProducts, usable);
   return {
-    badProducts,
-    safeProducts: usable.map((e) => e.product),
-    currentlyUsing: usable.filter((e) => e.inUse).map((e) => e.product),
+    badProducts: lists.badProducts,
+    safeProducts: lists.usable.map((e) => e.product),
+    currentlyUsing: lists.usable.filter((e) => e.inUse).map((e) => e.product),
   };
 }
 

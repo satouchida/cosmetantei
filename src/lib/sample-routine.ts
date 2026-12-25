@@ -56,6 +56,26 @@ export function hasOwnProducts(badProducts: readonly Product[], usable: readonly
   return badProducts.some((p) => !isSampleProduct(p)) || usable.some((e) => !e.sessionOnly && !isSampleProduct(e.product));
 }
 
+const isSampleEntry = (e: UsableEntry): boolean => !!e.sessionOnly || isSampleProduct(e.product);
+
+export const withoutSamples = (products: readonly Product[]): Product[] => products.filter((p) => !isSampleProduct(p));
+export const withoutSampleEntries = (usable: readonly UsableEntry[]): UsableEntry[] => usable.filter((e) => !isSampleEntry(e));
+
+/**
+ * 利用者のコスメが1つでもあれば、2つのリストからサンプルを除く（例の成分を、利用者の比較に混ぜない）。サンプルだけなら
+ * そのまま（使い方の例として比べられる）。除くものが無いリストは、同じ配列を返す
+ */
+export function withoutMixedSamples<B extends readonly Product[], U extends readonly UsableEntry[]>(
+  badProducts: B,
+  usable: U
+): { badProducts: B | Product[]; usable: U | UsableEntry[] } {
+  if (!hasOwnProducts(badProducts, usable)) return { badProducts, usable };
+  return {
+    badProducts: badProducts.some(isSampleProduct) ? withoutSamples(badProducts) : badProducts,
+    usable: usable.some(isSampleEntry) ? withoutSampleEntries(usable) : usable,
+  };
+}
+
 /** 肌荒れしたコスメ・使えるコスメにするサンプル */
 export const SAMPLE_BAD: readonly Product[] = [SAMPLE_MELANO];
 export const SAMPLE_USABLE: readonly Product[] = [SAMPLE_CUREL, SAMPLE_IHADA];
