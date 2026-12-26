@@ -20,7 +20,7 @@
  *              下限が下がっていない・保存した出力の事例が消えていない（比べる元が無ければ確かめない。CI では誤り）
  *   typecheck  tsc --noEmit のエラーの数
  *   lint       eslint のエラーの数（警告は数えない）
- *   tests      tests/test_suite.ts の通らなかったテストの数（skip・todo も。動いた数が比べる元の test( の数より少なくても不合格）
+ *   tests      tests/suite/*.test.ts の通らなかったテストの数（skip・todo も。動いた数が比べる元の test( の数より少なくても不合格）
  *   invariants 決まり（tests/gate/invariants.ts）を破った事例の数
  *   golden     保存した出力（tests/gate/golden.jsonl）と違った事例の数
  */
@@ -39,7 +39,7 @@ type CheckId = (typeof ALL_CHECKS)[number];
 
 /**
  * ゲートそのもののファイルと、確認の強さを決めるファイル（変われば exit 3 で人が確かめる）。
- * tests/test_suite.ts は、テストを足すたびに変わるので含めない（assert の数が減ったときだけ確かめる）
+ * tests/suite は、テストを足すたびに変わるので含めない（assert の数が減ったときだけ確かめる）
  */
 const GATE_FILES = ['tests/gate', 'tests/search-cases.ts', 'tsconfig.json', 'eslint.config.mjs', 'package.json', '.github/workflows/ci.yml'];
 /** 1つのコマンドの上限（止まったままのテストで、報告の無いまま CI の時間切れにならないように） */
@@ -73,7 +73,7 @@ const inCi = process.env.CI === 'true';
 
 function git(...gitArgs: string[]): string | null {
   try {
-    // 既定の上限（1MB）では tests/test_suite.ts が読めない
+    // 既定の上限（1MB）では大きいテストのファイルが読めない
     return execFileSync('git', gitArgs, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 }).trim();
   } catch {
     return null;
@@ -151,7 +151,7 @@ async function lint(): Promise<CheckResult> {
 async function tests(minTests: number | null): Promise<CheckResult> {
   const t = Date.now();
   // 報告の形を決める（古い Node は、端末でないときに TAP で書く）
-  const r = await run('tests', [...TSX, '--test', '--test-reporter=spec', 'tests/test_suite.ts']);
+  const r = await run('tests', [...TSX, '--test', '--test-reporter=spec', ...suiteNow().filter((f) => TEST_FILE.test(f.path)).map((f) => f.path)]);
   const num = (label: string) => Number(new RegExp(`^ℹ ${label} (\\d+)$`, 'm').exec(r.out)?.[1] ?? NaN);
   const [total, pass, fail, cancelled, skipped, todo] = ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'].map(num);
   if (!Number.isFinite(total) || !Number.isFinite(pass)) {
@@ -160,9 +160,11 @@ async function tests(minTests: number | null): Promise<CheckResult> {
   const n = (x: number) => (Number.isFinite(x) ? x : 0);
   // 通らなかったテスト（失敗・取り消し・skip・todo・数の合わないもの）はすべて失敗に数える
   const notPassed = Math.max(n(fail) + n(cancelled) + n(skipped) + n(todo), total - pass);
-  const tooFew = total < Math.max(1, minTests ?? 0) ? 1 : 0;
+  // テストを1つも登録しないファイルは、Node がファイルの名前で合格の1件に数える。本当のテストではないので、1つでもあれば不合格
+  const emptyFiles = (r.out.match(/^✔ \S+\.test\.ts \(/gm) ?? []).length;
+  const tooFew = emptyFiles > 0 || total < Math.max(1, minTests ?? 0) ? 1 : 0;
   const value = notPassed + tooFew + (r.code !== 0 && notPassed + tooFew === 0 ? 1 : 0);
-  return result('tests', 'failed_tests', value, t, { exit_code: r.code, total, pass, fail, cancelled, skipped, todo, min_tests: minTests }, { log: rel(r.log), error: r.error });
+  return result('tests', 'failed_tests', value, t, { exit_code: r.code, total, pass, fail, cancelled, skipped, todo, min_tests: minTests, empty_files: emptyFiles }, { log: rel(r.log), error: r.error });
 }
 
 /** invariants.ts・golden.ts を別のプロセスで動かす（モジュールの状態を確認ごとに分ける） */
@@ -215,6 +217,31 @@ const TEST_LINE = /^test\(/gm;
 const ASSERT_CALL = /\bassert(?:\.\w+)?\(/g;
 const showAt = (base: string | null, path: string) => (base ? git('show', `${base}:${path}`) : null);
 
+/** テストのファイル（ファイルごとに別のプロセスで、並べて動かす）。helpers.ts は共に使う準備と補助の関数 */
+const SUITE_DIR = 'tests/suite';
+/** 分ける前の1つのファイル。比べる元がまだこれのときは、これを読む */
+const OLD_SUITE = 'tests/test_suite.ts';
+const TEST_FILE = /\.test\.ts$/;
+interface SuiteFile {
+  path: string;
+  text: string;
+}
+const suiteNow = (): SuiteFile[] =>
+  readdirSync(join(ROOT, SUITE_DIR))
+    .filter((name) => name.endsWith('.ts'))
+    .sort()
+    .map((name) => ({ path: `${SUITE_DIR}/${name}`, text: readFileSync(join(ROOT, SUITE_DIR, name), 'utf8') }));
+/** 比べる元のテストのファイル（比べる元が無い・テストが無ければ null） */
+function suiteAt(base: string | null): SuiteFile[] | null {
+  const listed = base ? git('ls-tree', '-r', '--name-only', base, '--', OLD_SUITE, SUITE_DIR) : null;
+  if (!listed) return null;
+  return listed.split('\n').filter((p) => p.endsWith('.ts')).map((path) => ({ path, text: showAt(base, path) ?? '' }));
+}
+/** 動くテストの数（*.test.ts と、分ける前のファイルの test( の行） */
+const countTests = (files: SuiteFile[] | null) =>
+  files && files.filter((f) => TEST_FILE.test(f.path) || f.path === OLD_SUITE).reduce((n, f) => n + (countMatches(f.text, TEST_LINE) ?? 0), 0);
+const countAsserts = (files: SuiteFile[] | null) => files && files.reduce((n, f) => n + (countMatches(f.text, ASSERT_CALL) ?? 0), 0);
+
 /** ゲートが弱められていないか（比べる元のコミットと比べる） */
 function integrity(base: string | null, why: string | undefined): Integrity {
   const t = Date.now();
@@ -227,14 +254,25 @@ function integrity(base: string | null, why: string | undefined): Integrity {
   const review: string[] = [];
 
   // テストの数（test( で始まる行）が減っていない。assert の数が減ったら人が確かめる
-  const suiteBase = show('tests/test_suite.ts');
-  const suiteNow = readFileSync(join(ROOT, 'tests/test_suite.ts'), 'utf8');
-  const testsBase = countMatches(suiteBase, TEST_LINE);
-  const testsNow = countMatches(suiteNow, TEST_LINE);
-  if (testsBase !== null && testsNow !== null && testsNow < testsBase) violations.push(`tests/test_suite.ts has ${testsNow} tests, ${testsBase} at the base`);
-  const assertsBase = countMatches(suiteBase, ASSERT_CALL);
-  const assertsNow = countMatches(suiteNow, ASSERT_CALL);
-  if (assertsBase !== null && assertsNow !== null && assertsNow < assertsBase) review.push(`tests/test_suite.ts has ${assertsNow} assert calls, ${assertsBase} at the base`);
+  const filesBase = suiteAt(base);
+  const filesNow = suiteNow();
+  const testsBase = countTests(filesBase);
+  const testsNow = countTests(filesNow);
+  if (testsBase !== null && testsNow !== null && testsNow < testsBase) violations.push(`${SUITE_DIR} has ${testsNow} tests, ${testsBase} at the base`);
+  // 分ける前のファイルは動かさないので、残っていれば（古いブランチを合わせたとき）、その中のテストは確かめられていない
+  if (existsSync(join(ROOT, OLD_SUITE))) violations.push(`${OLD_SUITE} is not run any more; move its tests to ${SUITE_DIR}/*.test.ts`);
+  // 動かないファイル（下の階層・別の拡張子・.test.ts でない名前）にテストを書いていないか
+  for (const name of readdirSync(join(ROOT, SUITE_DIR), { recursive: true, encoding: 'utf8' })) {
+    if (!/\.[cm]?[jt]sx?$/.test(name) || (!/[\\/]/.test(name) && TEST_FILE.test(name))) continue;
+    if (countMatches(readFileSync(join(ROOT, SUITE_DIR, name), 'utf8'), TEST_LINE)) violations.push(`${SUITE_DIR}/${name} has tests but is not run; name it *.test.ts directly in ${SUITE_DIR}`);
+  }
+  // 通信の遮断と環境の準備は helpers.ts にある（読み込まないファイルは、本物の API を呼びうる）
+  for (const f of filesNow) {
+    if (TEST_FILE.test(f.path) && !/^import\b[^;]*'\.\/helpers';/m.test(f.text)) violations.push(`${f.path} does not import ./helpers`);
+  }
+  const assertsBase = countAsserts(filesBase);
+  const assertsNow = countAsserts(filesNow);
+  if (assertsBase !== null && assertsNow !== null && assertsNow < assertsBase) review.push(`${SUITE_DIR} has ${assertsNow} assert calls, ${assertsBase} at the base`);
 
   // 決まりの一覧と数
   const manifestBaseText = show('tests/gate/manifest.json');
@@ -304,7 +342,7 @@ async function main(): Promise<number> {
   const want = (id: CheckId) => selected.includes(id);
   const { base, why } = resolveBase();
   const integ = want('integrity') ? integrity(base, why) : null;
-  const minTests = countMatches(showAt(base, 'tests/test_suite.ts'), TEST_LINE);
+  const minTests = countTests(suiteAt(base));
   const checks = await Promise.all([
     want('typecheck') ? typecheck() : null,
     want('lint') ? lint() : null,

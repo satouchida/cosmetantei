@@ -1,6 +1,6 @@
 /**
- * 結果のカードを描いて HTML にする（tests/test_suite.ts の test 328・338 等が別のプロセスで動かす）。
- * test_suite.ts は --conditions=react-server で動き、そこでは react-dom/server を使えないため。
+ * 結果のカードを描いて HTML にする（tests/suite の test 328・338 等が別のプロセスで動かす）。
+ * テストは --conditions=react-server で動き、そこでは react-dom/server を使えないため。
  * 標準入力：{ card, props }[]（JSON）。標準出力：HTML の配列（JSON）
  */
 import { readFileSync } from 'node:fs';

@@ -1,5 +1,5 @@
 /**
- * リストの hook（useRoutineLists・useRoutineTransfer）を実際に動かし、操作の後の2つのリストを返す（tests/test_suite.ts の
+ * リストの hook（useRoutineLists・useRoutineTransfer）を実際に動かし、操作の後の2つのリストを返す（tests/suite の
  * test 338 が別のプロセスで動かす。render-cards.tsx と同じ理由）。
  * サーバーでの描画なので、描画の後の setState は何もしない。確かめるのは、描画を待たない最新の値（badRef・使えるコスメの保存先）。
  * 標準入力：Scenario[]（JSON）。標準出力：ScenarioResult[]（JSON）
