@@ -13,5 +13,6 @@ export default defineConfig([
       '@typescript-eslint/no-require-imports': 'off',
     },
   },
-  globalIgnores(['.next/**', '.open-next/**', '.wrangler/**', 'next-env.d.ts', 'worker.ts']),
+  // .agents は、手元に入れたエージェント用のスキル（このアプリのコードではない）
+  globalIgnores(['.next/**', '.open-next/**', '.wrangler/**', '.agents/**', 'next-env.d.ts', 'worker.ts']),
 ]);
