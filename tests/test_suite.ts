@@ -22167,7 +22167,7 @@ test('337. Saving as an image never promises to load back products that cannot b
 });
 
 test('338. Samples never mix with the visitor\'s own products: the first own product (either list, or an import) removes them before the limits are counted, 「リセットする」 removes them and keeps the saved list, and neither the client nor the server compares them together', async () => {
-  const { SAMPLE_BAD, SAMPLE_USABLE, SAMPLE_CUREL, SAMPLE_IHADA, SAMPLE_MELANO, isSampleProduct } = await import('../src/lib/sample-routine');
+  const { SAMPLE_BAD, SAMPLE_USABLE, SAMPLE_CUREL, SAMPLE_IHADA, SAMPLE_MELANO, SAMPLE_NOTE, isSampleProduct } = await import('../src/lib/sample-routine');
   const { splitCulprits } = await import('../src/lib/culprit-groups');
   const { MAX_USABLE, routineFromLists } = await import('../src/lib/usable-products');
   const { MAX_ROUTINE_PRODUCTS } = await import('../src/lib/product-validation');
@@ -22236,6 +22236,16 @@ test('338. Samples never mix with the visitor\'s own products: the first own pro
   assert.ok(names(sampleResult).length > 0 && names(ownResult).some((n) => n.includes('レチノール')));
   assert.deepStrictEqual(exports[0], { ids: [own.id, saved.id], culprits: [] });
   assert.deepStrictEqual(exports[1], { ids: [own.id, saved.id], culprits: names(ownResult) });
+
+  // 結果のカード：サンプルをリストのボタンで比べた結果も例と書き、（中身の無い）画像のボタンを出さない
+  const cardRequests: import('./render-cards').CardRequest[] = [sampleResult, ownResult].map((result) => ({ card: 'differential', props: { result } }));
+  const cards = JSON.parse(
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(cardRequests), encoding: 'utf8' })
+  ) as string[];
+  assert.deepStrictEqual(
+    cards.map((html) => ({ note: html.includes(SAMPLE_NOTE), exportButton: html.replace(/<wbr\/?>/g, '').includes('結果を画像で保存・共有') })),
+    [{ note: true, exportButton: false }, { note: false, exportButton: true }]
+  );
 
   // 2. サーバーに送る形：混ざっていればサンプルを除く。サンプルだけなら、例としてそのまま
   const ids = (r: import('../src/lib/types').UserRoutineState) => [r.badProducts, r.safeProducts, r.currentlyUsing ?? []].map((l) => l.map((p) => p.id));

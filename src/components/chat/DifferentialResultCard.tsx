@@ -9,7 +9,7 @@ import { AmazonAlternativeCard } from './AmazonAlternativeCard';
 import { PairFindingList } from './PairFindingList';
 import { MedicalNotice } from './MedicalNotice';
 import { badge, buttonPrimary, card, panel, riskBadge, riskOf } from '../ui/design';
-import { SAMPLE_NOTE } from '@/lib/sample-routine';
+import { isSampleProduct, SAMPLE_NOTE } from '@/lib/sample-routine';
 
 interface DifferentialResultCardProps {
   result: DifferentialAnalysisResult;
@@ -18,7 +18,10 @@ interface DifferentialResultCardProps {
   /** 比較結果とリストを画像で保存・共有する */
   onExportImage?: () => void;
   busy?: boolean;
-  /** サンプル（例）の比較（「サンプル」と、利用者の結果でも商品の評価でもないことを書く） */
+  /**
+   * サンプル（例）の比較（「サンプル」と、利用者の結果でも商品の評価でもないことを書く）。サンプルの製品をリストのボタンで比べた
+   * 結果には印が無いので、比べた製品でも見分ける
+   */
   sample?: boolean;
 }
 
@@ -75,10 +78,11 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({
   onPriceLookup,
   onExportImage,
   busy = false,
-  sample = false,
+  sample: markedSample = false,
 }) => {
   const { badProducts, safeProducts, notComparedProducts = [], culprits, summaryJa, adviceJa, safeAlternatives, pairFindings } = result;
   const { candidates, gentle } = splitCulprits(culprits);
+  const sample = markedSample || badProducts.some(isSampleProduct);
 
   return (
     <div className={`@container/diff my-3 p-4 sm:p-5 space-y-4 text-ink ${card}`}>
