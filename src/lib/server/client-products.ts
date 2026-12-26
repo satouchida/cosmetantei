@@ -1,5 +1,6 @@
 import 'server-only';
 import { Product, UserRoutineState } from '../types';
+import { isSampleProduct, withoutSamples } from '../sample-routine';
 import { COSMETICS_DATABASE, hydrateVerifiedProducts, isShareable, isStoredSource } from '../data/cosmetics-db';
 
 /**
@@ -30,11 +31,15 @@ export async function resolveClientProduct(product: Product): Promise<Product> {
   return resolved;
 }
 
+/**
+ * 比較リスト。サンプルではない製品が1つでもあれば、サンプル（例の成分）はどのリストからも除く。画面でも除いているが
+ * （routineFromLists）、前の版のままのタブや、書き換えた要求からも混ざらないように。サンプルだけなら、例としてそのまま比べる
+ */
 export async function resolveClientRoutine(routine: UserRoutineState): Promise<UserRoutineState> {
-  const [badProducts, safeProducts, currentlyUsing] = await Promise.all([
-    resolveClientProducts(routine.badProducts),
-    resolveClientProducts(routine.safeProducts ?? []),
-    resolveClientProducts(routine.currentlyUsing ?? []),
-  ]);
+  const lists = [routine.badProducts, routine.safeProducts ?? [], routine.currentlyUsing ?? []];
+  const mixed = lists.some((products) => products.some((p) => !isSampleProduct(p)));
+  const [badProducts, safeProducts, currentlyUsing] = await Promise.all(
+    lists.map((products) => resolveClientProducts(mixed ? withoutSamples(products) : products))
+  );
   return { badProducts, safeProducts, currentlyUsing };
 }

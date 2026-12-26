@@ -42,7 +42,7 @@ export interface ChatRequestDeps {
   staleEntries: UsableEntry[];
   handleAddToBad: (product: Product) => AddResult;
   handleAddToUsable: (product: Product) => AddResult;
-  updateBad: (change: (prev: Product[]) => Product[]) => void;
+  resetLists: () => void;
   /** 比較の結果のあとの「リストを画像で保存しませんか？」（useRoutineTransfer） */
   offerExportAfterResult: () => void;
   /** 「💡 サンプル（例）で比較を試す」（ChatContainer。通信しない） */
@@ -71,7 +71,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     staleEntries,
     handleAddToBad,
     handleAddToUsable,
-    updateBad,
+    resetLists,
     offerExportAfterResult,
     runSample,
     ensureConsent,
@@ -357,7 +357,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
       addToUsable: handleAddToUsable,
       priceLookup: (label, product) => void handlePriceLookup(label, product),
       researchProduct: (label, product) => void handleResearchProduct(label, product),
-      clearBad: () => updateBad(() => []),
+      resetLists,
       runSample,
       appendLocalExchange,
       focusInput: () => inputRef.current?.focus(),

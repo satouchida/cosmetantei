@@ -15,7 +15,7 @@ import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { MAX_ROUTINE_PRODUCTS } from '@/lib/product-validation';
 import { currentTime } from './chat-helpers';
 import { withoutSizeVariants } from '@/lib/search/size-option';
-import { isSampleProduct } from '@/lib/sample-routine';
+import { isSampleProduct, withoutMixedSamples, withoutSampleEntries, withoutSamples } from '@/lib/sample-routine';
 import { keepSymptomsOf, NO_SYMPTOMS, type SymptomTag, type SymptomTags, toggleSymptom } from '@/lib/symptom-tags';
 
 /** 画面の下に短い案内を出す（ChatContainer の showToast） */
@@ -39,7 +39,7 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   // 肌荒れしたコスメ（このページを開いている間だけ。保存しない。docs/plans/two-lists.md）。
   // badRef は最新の値（再描画の前に続けて呼ばれても正しく数える。使えるコスメの getUsableSnapshot と同じ役目）。
   // 変えるときは updateBad だけを使う
-  const [badProducts, setBadState] = useState<Product[]>([]);
+  const [badState, setBadState] = useState<Product[]>([]);
   const badRef = useRef<Product[]>([]);
   // 肌荒れしたコスメのメモ（どうなったか。src/lib/symptom-tags.ts）。リストと同じく、この画面の中だけ：
   // routine（サーバーに送る形）・listsKey・画像・共有リンクには入れない
@@ -61,10 +61,15 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   // 使えるコスメはこの端末のブラウザに保存する（src/lib/usable-products.ts）。ほかのタブで、このタブの肌荒れした
   // コスメにある製品が使えるコスメに追加されたときは、このタブでは肌荒れしたコスメだけに出す（1つの製品は1つのリスト）
   const storedUsable = useSyncExternalStore(subscribeUsable, getUsableSnapshot, getUsableServerSnapshot);
-  const usable = useMemo(() => {
-    const badIds = new Set(badProducts.map((p) => p.id));
-    return storedUsable.some((e) => badIds.has(e.product.id)) ? storedUsable.filter((e) => !badIds.has(e.product.id)) : storedUsable;
-  }, [storedUsable, badProducts]);
+  // サンプルを見ているタブに、ほかのタブで追加した利用者のコスメが届いたときは、サンプルを出さない・比べない
+  // （このタブで追加したときは evictSamples が消す）
+  const { badProducts, usable } = useMemo(() => {
+    const badIds = new Set(badState.map((p) => p.id));
+    return withoutMixedSamples(
+      badState,
+      storedUsable.some((e) => badIds.has(e.product.id)) ? storedUsable.filter((e) => !badIds.has(e.product.id)) : storedUsable
+    );
+  }, [storedUsable, badState]);
   // 消える製品（肌荒れしたコスメ・保存しない使えるコスメ。サンプルは除く）がある間は、ページを閉じる・読み込み直す前に
   // ブラウザが確かめる（文言はブラウザが決める。保存のしかたはリストの下に書く）。Instagram・Threads のアプリの中のブラウザで、
   // うっかり閉じて消えないように
@@ -85,6 +90,22 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
   // 2つのリストの中身（画像で保存した後で変わったかを比べる）
   const listsKey = `${badProducts.map((p) => p.id).join(',')}|${usable.map((e) => e.product.id).join(',')}`;
 
+  /** 使えるコスメからサンプルを消す（無ければ、保存したリストを書き直さない） */
+  const evictUsableSamples = () => {
+    if (withoutSampleEntries(getUsableSnapshot()).length < getUsableSnapshot().length) updateUsable(withoutSampleEntries);
+  };
+  /** サンプル（例）の製品を2つのリストから消す。利用者のコスメは消さない */
+  const evictSamples = () => {
+    if (badRef.current.some(isSampleProduct)) updateBad(withoutSamples);
+    evictUsableSamples();
+  };
+
+  /** 「🔄 リセットする」：肌荒れしたコスメを空にし、使えるコスメからはサンプルだけを消す（利用者のコスメは残す） */
+  const resetLists = () => {
+    updateBad(() => []);
+    evictUsableSamples();
+  };
+
   /** 肌荒れしたコスメに追加する。使えるコスメにあれば、移すか削除するかを聞く（1つの製品は1つのリストだけ） */
   const handleAddToBad = (shown: Product): AddResult => {
     const product = withoutSizeVariants(shown);
@@ -92,6 +113,8 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
       showToast(NO_INGREDIENTS_TOAST, 'error');
       return 'no_ingredients';
     }
+    // 上限・重複を数える前に消す（サンプルのせいで追加できないことがないように）
+    if (!isSampleProduct(product)) evictSamples();
     if (badRef.current.some((p) => p.id === product.id)) {
       showToast('すでに肌荒れしたコスメに登録されています', 'error');
       return 'exists';
@@ -117,6 +140,7 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
       showToast(NO_INGREDIENTS_TOAST, 'error');
       return 'no_ingredients';
     }
+    if (!isSampleProduct(product)) evictSamples();
     // 再描画の前に続けて押されても正しく数えるよう、最新のリストで確かめる
     const latest = getUsableSnapshot();
     const inBad = badRef.current.some((p) => p.id === product.id);
@@ -219,6 +243,8 @@ export function useRoutineLists({ showToast }: { showToast: ShowToast }) {
     badProducts,
     badRef,
     updateBad,
+    evictSamples,
+    resetLists,
     symptoms,
     handleToggleSymptom,
     usable,
