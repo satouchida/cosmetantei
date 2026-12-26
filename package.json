@@ -12,7 +12,7 @@
     "start": "next start -p 3001",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --conditions=react-server --test tests/test_suite.ts",
+    "test": "tsx --conditions=react-server --test \"tests/suite/*.test.ts\"",
     "gate": "tsx tests/gate/gate.ts",
     "gate:update": "tsx tests/gate/gate.ts --update-golden",
     "check:responsive": "node scripts/check-responsive.mjs",

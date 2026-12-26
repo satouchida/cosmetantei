@@ -172,7 +172,7 @@ the link in Terms Art. 11(5) works in `pnpm dev` and `pnpm build` too. `pnpm dev
 | Command | What it does |
 | --- | --- |
 | `pnpm dev` | Next dev server on http://localhost:3001; loads `.dev.vars` |
-| `pnpm test` | Test suite, offline: `fetch` and Cloudflare bindings are stubbed (`tsx --conditions=react-server --test tests/test_suite.ts`) |
+| `pnpm test` | Test suite, offline: `fetch` and Cloudflare bindings are stubbed (`tsx --conditions=react-server --test "tests/suite/*.test.ts"`). The files run side by side, each in its own process. To run one: `node_modules/.bin/tsx --conditions=react-server --test tests/suite/from-166.test.ts` |
 | `pnpm gate` | Quality gate: one pass/fail verdict for the app (see [Quality gate](#quality-gate)) |
 | `pnpm gate:update` | Rewrite the gate's saved outputs (`tests/gate/golden.jsonl`) after an intended change, then run the gate |
 | `pnpm typecheck` | `tsc --noEmit` |
@@ -193,10 +193,10 @@ passes only at 0:
 
 | Check | Number |
 | --- | --- |
-| `integrity` | Ways the gate was weakened since `origin/main`: fewer tests, an invariant removed, fewer cases, a lower exercised share, a new seed, a saved case removed. In CI, having no `origin/main` to compare with also counts |
+| `integrity` | Ways the gate was weakened since `origin/main`: fewer tests, an invariant removed, fewer cases, a lower exercised share, a new seed, a saved case removed, tests in a file that isn't run, a test file that doesn't import `./helpers`. In CI, having no `origin/main` to compare with also counts |
 | `typecheck` | `tsc` errors |
 | `lint` | ESLint errors (warnings are not counted) |
-| `tests` | Tests in `tests/test_suite.ts` that didn't pass (failed, cancelled, skipped or todo), plus 1 if fewer tests ran than `test(` lines at `origin/main` |
+| `tests` | Tests in `tests/suite/*.test.ts` that didn't pass (failed, cancelled, skipped or todo), plus 1 if fewer tests ran than `test(` lines at `origin/main` or a file ran no tests. Put new tests in the last file, or in a new `*.test.ts` directly in `tests/suite/` that imports `./helpers` (it blocks the network) |
 | `invariants` | Broken rules in `tests/gate/invariants.ts`, each tried on hundreds of seeded inputs (comparison, alternatives, single-product analysis, label parsing, the routine file and link, search keys). A rule that its inputs rarely exercise also counts as broken |
 | `golden` | Cases in `tests/gate/golden-cases.ts` whose output differs from `tests/gate/golden.jsonl`, or differs between two runs (analyses, comparisons, labels, search, sharing, every ingredient-database name, chat API requests) |
 
@@ -207,7 +207,7 @@ Exit codes:
 - **2** the gate couldn't run (including a command that ran over 10 minutes).
 - **3** pass, but files that decide how strict the gate is changed since `origin/main`. They are
   `tests/gate/`, `tests/search-cases.ts`, `tsconfig.json`, `eslint.config.mjs`, `package.json` and
-  `ci.yml`; fewer `assert` calls in `tests/test_suite.ts` also count. A person should review that
+  `ci.yml`; fewer `assert` calls in `tests/suite/` also count. A person should review that
   diff: CI fails until the PR has the `gate-reviewed` label.
 - **4** what ran passed, but not the whole gate: `-- --only=invariants,golden` runs some checks,
   `-- --base=<ref>` compares with another commit, and outside CI there may be no `origin/main`.
