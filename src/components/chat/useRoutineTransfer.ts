@@ -10,6 +10,7 @@ import {
 } from '@/lib/client/export-reminder';
 import { decodeShareFragment, isEmptySnapshot, RoutineSnapshot, shareFragment } from '@/lib/routine-share';
 import { exportableSnapshot } from '@/lib/routine-handoff';
+import { isSampleProduct } from '@/lib/sample-routine';
 import {
   appendProducts,
   appendStats,
@@ -35,6 +36,7 @@ export function useRoutineTransfer({
   badProducts,
   badRef,
   updateBad,
+  evictSamples,
   usable,
   listsKey,
   listConflict,
@@ -52,6 +54,8 @@ export function useRoutineTransfer({
   badProducts: Product[];
   badRef: RefObject<Product[]>;
   updateBad: (change: (prev: Product[]) => Product[]) => void;
+  /** サンプル（例）の製品を2つのリストから消す（useRoutineLists） */
+  evictSamples: () => void;
   usable: UsableEntry[];
   listsKey: string;
   listConflict: { product: Product; target: 'bad' | 'usable' } | null;
@@ -119,8 +123,11 @@ export function useRoutineTransfer({
   /** 画像で保存・共有する。気をつけたい成分は、最近の差分分析の結果から */
   const handleExportImage = () => {
     exportedListsRef.current = listsKey;
-    // サンプルの比較の結果は使わない（例の成分の結果で、利用者の結果ではない）
-    const latest = [...messages].reverse().find((m) => !m.sample && m.differentialAnalysis)?.differentialAnalysis;
+    // サンプルの比較の結果は使わない（例の成分の結果で、利用者の結果ではない）。sample の印は「サンプルで比較を試す」の
+    // 吹き出しだけなので、サンプルをリストのボタンで比べた結果は、比べた製品で見分ける
+    const latest = [...messages]
+      .reverse()
+      .find((m) => !m.sample && m.differentialAnalysis && !m.differentialAnalysis.badProducts.some(isSampleProduct))?.differentialAnalysis;
     setIsSidebarOpen(false);
     setRoutineExport({
       // サンプル（sample_・sessionOnly）は書き出さない（routine-handoff.ts。アプリ内ブラウザから移すリンクと同じ）
@@ -174,6 +181,8 @@ export function useRoutineTransfer({
     if (!routineImport) return;
     if (!hasConsented() && !(await ensureConsent('save'))) return;
     const { snapshot } = routineImport;
+    // 読み込むのは利用者のコスメなので、サンプルは先に消す（上限・重複にも数えない）
+    evictSamples();
     let skipped = 0;
     if (mode === 'replace') {
       updateBad(() => snapshot.badProducts);

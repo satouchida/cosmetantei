@@ -96,6 +96,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     badProducts,
     badRef,
     updateBad,
+    evictSamples,
+    resetLists,
     usable,
     routine,
     registeredProducts,
@@ -131,6 +133,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     badProducts,
     badRef,
     updateBad,
+    evictSamples,
     usable,
     listsKey,
     listConflict,
@@ -174,7 +177,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
         role: 'assistant',
         content: keepLists
           ? `${SAMPLE_NOTE}\n\n${sampleResult.summaryJa}\n\nリストにあなたのコスメがあるため、リストは変えていません。`
-          : `${SAMPLE_NOTE}\n\n${sampleResult.summaryJa}\n\nサンプルの商品をリストに入れました（使えるコスメの分は保存しません）。「🔄 リセットする」で肌荒れしたコスメのリストを空にできます。`,
+          : `${SAMPLE_NOTE}\n\n${sampleResult.summaryJa}\n\nサンプルの商品をリストに入れました（使えるコスメの分は保存しません）。あなたのコスメを追加するか、「🔄 リセットする」を押すと、サンプルはリストから消えます。`,
         differentialAnalysis: sampleResult,
         sample: true,
         quickReplies: keepLists
@@ -217,7 +220,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     staleEntries,
     handleAddToBad,
     handleAddToUsable,
-    updateBad,
+    resetLists,
     offerExportAfterResult,
     runSample: handleRunSample,
     ensureConsent,
@@ -284,6 +287,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
 
   /** 開発用のサンプル（サイドバーのボタン） */
   const handleLoadSample = () => {
+    // 利用者のコスメがあるとサンプルは比べないので、入れない（handleRunSample と同じ。利用者のリストを勝手に消さない）
+    if (hasOwnProducts(badRef.current, getUsableSnapshot())) {
+      showToast('リストにあなたのコスメがあるため、テストデータを入れませんでした。先にリストをクリアしてください', 'error');
+      return;
+    }
     loadSampleLists();
     showToast(`テストデータを読み込みました！「${DIFFERENTIAL_LABEL}」を押せます`);
   };

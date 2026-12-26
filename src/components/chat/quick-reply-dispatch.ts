@@ -21,8 +21,8 @@ export interface QuickReplyHandlers {
   addToUsable: (product: Product) => AddResult;
   priceLookup: (label: string, product: Product) => void;
   researchProduct: (label: string, product: Product) => void;
-  /** 肌荒れしたコスメのリストを空にする */
-  clearBad: () => void;
+  /** 肌荒れしたコスメのリストを空にし、使えるコスメからサンプルを消す（利用者の使えるコスメは残す） */
+  resetLists: () => void;
   /** サンプル（例）の比較の結果を見せる（ブラウザだけ） */
   runSample: (label: string) => void;
   /** 利用者の吹き出しと、ブラウザで作った返答の吹き出しを足す（サーバーには送らない） */
@@ -130,9 +130,9 @@ export function dispatchQuickReply(label: string, sourceMessage: ChatMessage, h:
       h.appendLocalExchange(label, PICK_FROM_CARDS_HINT);
       return;
     case 'reset':
-      // 保存している使えるコスメは消さない（消すときはサイドバーの「使えるコスメのリストをクリア」）
-      h.clearBad();
-      h.appendLocalExchange(label, '肌荒れしたコスメのリストを空にしました（使えるコスメはそのままです）。', [
+      // 利用者の使えるコスメは消さない（消すときはサイドバーの「使えるコスメのリストをクリア」）
+      h.resetLists();
+      h.appendLocalExchange(label, '肌荒れしたコスメのリストを空にしました（あなたが登録した使えるコスメはそのままです）。', [
         '🧴 肌荒れしたコスメを入力する',
       ]);
       return;

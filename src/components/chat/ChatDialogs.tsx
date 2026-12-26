@@ -9,7 +9,7 @@ import { RoutineImportDialog } from '../routine/RoutineImportDialog';
 import { ChoiceDialog } from '../routine/ChoiceDialog';
 import { ExportReminderDialog } from '../routine/ExportReminderDialog';
 import { isPersistable } from '@/lib/usable-products';
-import { isSampleProduct } from '@/lib/sample-routine';
+import { hasOwnProducts, isSampleProduct } from '@/lib/sample-routine';
 import { turnOffExportReminder } from '@/lib/client/export-reminder';
 import { ROUTINE_QR_READER_ID } from './chat-helpers';
 import type { useRoutineLists } from './useRoutineLists';
@@ -60,7 +60,6 @@ export const ChatDialogs: React.FC<ChatDialogsProps> = ({
     setIsExportReminderOpen,
     handleExportImage,
   } = transfer;
-  const routineCount = badProducts.length + usable.length;
 
   return (
     <>
@@ -92,7 +91,8 @@ export const ChatDialogs: React.FC<ChatDialogsProps> = ({
         <RoutineImportDialog
           snapshot={routineImport.snapshot}
           namesOnly={routineImport.namesOnly}
-          hasCurrentLists={routineCount > 0}
+          // サンプルは読み込む前に消すので、サンプルだけなら「追加」と「置き換え」は同じ
+          hasCurrentLists={hasOwnProducts(badProducts, usable)}
           typedLabelsLost={[...badProducts, ...usable.map((e) => e.product)].filter((p) => !isSampleProduct(p) && !isPersistable(p)).length}
           onImport={(mode) => void applyImport(mode)}
           onClose={() => setRoutineImport(null)}
