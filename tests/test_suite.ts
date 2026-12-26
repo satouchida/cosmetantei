@@ -20392,7 +20392,7 @@ test('316. Just-in-time consent: the top page and the offline sample work before
   const { readFileSync } = await import('node:fs');
   const read = (path: string) => readFileSync(path, 'utf8');
 
-  // (1) SNS のリンク：sample は "1" だけ、q は制御文字を除いて上限まで。送らない（入力欄に入れるだけ）
+  // (1) SNS のリンク：sample は "1" だけ、q は制御文字を除いて上限まで。チャットには送らない（入力欄に入れるだけ。同意済みなら候補は探す）
   const { readCampaignLink, withoutCampaignParams, MAX_CAMPAIGN_QUERY_LENGTH } = await import('../src/lib/campaign-link');
   assert.deepStrictEqual(readCampaignLink('?sample=1'), { sample: true, query: null });
   for (const search of ['', '?sample=true', '?sample=0', '?sample=', '?q=', '?q=%20%20']) {
@@ -20801,7 +20801,8 @@ test('320. In-app browsers (Instagram, Threads, LINE, Facebook, WebViews) get a 
   assert.match(container, /<ChatHeader[\s\S]*?\/>\s*\{\/\*[^*]*\*\/\}\s*<InAppBrowserBanner/);
   assert.match(container, /useMemo\(\(\) => exportableSnapshot\(badProducts, usable\), \[badProducts, usable\]\)/);
   // 閉じたとき、タッチの端末では入力欄へ動かさない（キーボードが開く）
-  assert.match(container, /onDismissed=\{\(\) => \{\s*if \(window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) mainRef\.current\?\.focus\(\{ preventScroll: true \}\);\s*else inputRef\.current\?\.focus\(\);/);
+  assert.match(container, /const focusAfterClosing = \(\) => \{\s*if \(window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) mainRef\.current\?\.focus\(\{ preventScroll: true \}\);\s*else inputRef\.current\?\.focus\(\);/);
+  assert.match(container, /onDismissed=\{focusAfterClosing\}/);
   // フックは standalone を見分ける inAppBrowserNow を使う
   assert.match(read('src/components/ui/useInAppBrowser.ts'), /useSyncExternalStore\(noSubscribe, inAppBrowserNow, \(\) => null\)/);
   assert.doesNotMatch(banner, /localStorage|sessionStorage|document\.cookie/);
@@ -22318,7 +22319,7 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   assert.match(chat, /const reduceMotion = window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches;/);
   assert.match(chat, /const behavior: ScrollBehavior = reduceMotion \? 'auto' : 'smooth';/);
   assert.match(chat, /if \(!isLoading && last\?\.role === 'assistant' && hasResultCard\(last\) && latestResultRef\.current\) \{\s*latestResultRef\.current\.scrollIntoView\(\{ behavior, block: 'start' \}\);/);
-  assert.match(chat, /messagesEndRef\.current\?\.scrollIntoView\(\{ behavior, block: 'end' \}\);/);
+  assert.match(chat, /messagesEndRef\.current\?\.scrollIntoView\(\{ behavior \}\);/, 'clamped to the very bottom (block: end stops above the padding)');
 
   const messageList = read('src/components/chat/MessageList.tsx');
   assert.match(messageList, /const isLatestResult = index === messages\.length - 1 && msg\.role === 'assistant' && hasResultCard\(msg\);/);
@@ -22333,9 +22334,16 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   assert.match(inputBar, /<LiveRegion mode="polite">[\s\S]*?data-testid="campaign-query-cue"[\s\S]*?<\/LiveRegion>/);
   assert.match(inputBar, /aria-label="入力の案内を閉じる"/);
   assert.match(inputBar, /const highlightSend = Boolean\(campaignQuery && input\.trim\(\) && !busy\);/);
-  assert.match(inputBar, /if \(!value\.trim\(\)\) \{\s*clearCandidates\(\);\s*onDismissCampaignQuery\?\.\(\);\s*\}/);
+  // Any edit removes the cue, so it never names a word that is no longer in the input
+  assert.match(inputBar, /setInput\(value\);\s*(?:\/\/[^\n]*\n\s*)*onDismissCampaignQuery\?\.\(\);\s*(?:\/\/[^\n]*\n\s*)*if \(!value\.trim\(\)\) clearCandidates\(\);/);
+  // Closing the cue removes the focused button, so focus moves on (never opening the keyboard on touch devices)
+  assert.match(inputBar, /onClick=\{onCloseCampaignQuery\}\s*aria-label="入力の案内を閉じる"/);
+  assert.match(chat, /onCloseCampaignQuery=\{\(\) => \{\s*setCampaignQuery\(null\);\s*focusAfterClosing\(\);\s*\}\}/);
   assert.match(chat, /setCampaignQuery\(null\);\s*setIsTrayOpen\(false\);/);
-  assert.match(chat, /onSubmit=\{\(\) => \{\s*setCampaignQuery\(null\);\s*void handleSendMessage\(\);\s*\}\}/);
+  // The cue shows only while the input still holds the link's word: a send or a quick reply empties the input and hides it,
+  // and closing the consent dialog without agreeing keeps both the word and the cue
+  assert.match(chat, /campaignQuery=\{input === campaignQuery \? campaignQuery : null\}/);
+  assert.match(chat, /onSubmit=\{\(\) => void handleSendMessage\(\)\}/);
 
   // Unconsented visitors still trigger zero typeahead network calls
   const typeahead = read('src/components/chat/useTypeahead.ts');

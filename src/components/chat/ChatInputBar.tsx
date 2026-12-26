@@ -22,8 +22,10 @@ interface ChatInputBarProps {
   spendLimit: ReturnType<typeof getSpendLimitSnapshot>;
   /** SNS リンク（?q=…）から入力欄に入れた語（表示中は送信を促す案内を出す） */
   campaignQuery?: string | null;
-  /** SNS リンクの案内を閉じる */
+  /** SNS リンクの案内を消す（入力欄を書き換えた・候補を選んだとき） */
   onDismissCampaignQuery?: () => void;
+  /** SNS リンクの案内の「閉じる」を押した（案内を消し、フォーカスの行き先も決める） */
+  onCloseCampaignQuery?: () => void;
   /** 入力欄の文を送る */
   onSubmit: () => void;
   onOpenScanner: () => void;
@@ -48,6 +50,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   spendLimit,
   campaignQuery = null,
   onDismissCampaignQuery,
+  onCloseCampaignQuery,
   onSubmit,
   onOpenScanner,
   isTrayVisible,
@@ -85,7 +88,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           {spendLimit && <SpendLimitNotice reason={spendLimit.reason} onDismiss={dismissSpendLimit} />}
         </LiveRegion>
 
-        {/* SNS リンク（?q=…）から入ったときのコンパクトな案内。スクリーンリーダーには polite で読み上げ、フォーカスは奪わない */}
+        {/* SNS リンク（?q=…）から入ったときのコンパクトな案内。スクリーンリーダーには polite で読み上げ、案内にはフォーカスを移さない */}
         <LiveRegion mode="polite">
           {campaignQuery && (
             <div
@@ -99,7 +102,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
               </p>
               <button
                 type="button"
-                onClick={onDismissCampaignQuery}
+                onClick={onCloseCampaignQuery}
                 aria-label="入力の案内を閉じる"
                 className="min-h-11 min-w-11 flex items-center justify-center rounded-full text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200 shrink-0"
               >
@@ -150,11 +153,10 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             onChange={(e) => {
               const value = e.target.value;
               setInput(value);
-              // 入力を消したら前の検索候補とリンクの案内を破棄する（次の入力で古い候補が一瞬表示されないように）
-              if (!value.trim()) {
-                clearCandidates();
-                onDismissCampaignQuery?.();
-              }
+              // 書き換えたら、リンクの案内を消す（案内の語と入力欄の語が食い違わないように）
+              onDismissCampaignQuery?.();
+              // 入力を消したら前の検索候補を破棄する（次の入力で古い候補が一瞬表示されないように）
+              if (!value.trim()) clearCandidates();
             }}
             aria-label="商品名・ブランド名で検索"
             // 320px の画面でも切れない長さ（例は最初の吹き出しのボタンが見せる）。読み上げの名前は aria-label

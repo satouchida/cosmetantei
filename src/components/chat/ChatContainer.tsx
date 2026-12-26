@@ -278,7 +278,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       latestResultRef.current.scrollIntoView({ behavior, block: 'start' });
       return;
     }
-    messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+    messagesEndRef.current?.scrollIntoView({ behavior });
   };
 
   useEffect(() => {
@@ -294,6 +294,12 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     }
     loadSampleLists();
     showToast(`テストデータを読み込みました！「${DIFFERENTIAL_LABEL}」を押せます`);
+  };
+
+  /** 押した「閉じる」が消えたあとのフォーカス。タッチの端末では会話の欄へ（入力欄だとキーボードが開く）。ほかは入力欄へ */
+  const focusAfterClosing = () => {
+    if (window.matchMedia('(pointer: coarse)').matches) mainRef.current?.focus({ preventScroll: true });
+    else inputRef.current?.focus();
   };
 
   const routineCount = badProducts.length + usable.length;
@@ -369,11 +375,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       <InAppBrowserBanner
         snapshot={handoffSnapshot}
         onOpenExport={handleExportImage}
-        // 閉じたら：タッチの端末では会話の欄へ（入力欄だとキーボードが開く）。ほかは入力欄へ
-        onDismissed={() => {
-          if (window.matchMedia('(pointer: coarse)').matches) mainRef.current?.focus({ preventScroll: true });
-          else inputRef.current?.focus();
-        }}
+        onDismissed={focusAfterClosing}
         inert={isDrawerModal}
       />
 
@@ -420,12 +422,14 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
             inputRef={inputRef}
             busy={isLoading}
             spendLimit={spendLimit}
-            campaignQuery={campaignQuery}
+            // 入力欄がリンクの語のままのときだけ案内を出す（送る・ボタンを押すと入力欄は空になる。同意の確認を閉じたら残る）
+            campaignQuery={input === campaignQuery ? campaignQuery : null}
             onDismissCampaignQuery={() => setCampaignQuery(null)}
-            onSubmit={() => {
+            onCloseCampaignQuery={() => {
               setCampaignQuery(null);
-              void handleSendMessage();
+              focusAfterClosing();
             }}
+            onSubmit={() => void handleSendMessage()}
             onOpenScanner={() => setIsScannerOpen(true)}
             isTrayVisible={isTrayVisible}
             setIsTrayOpen={setIsTrayOpen}
