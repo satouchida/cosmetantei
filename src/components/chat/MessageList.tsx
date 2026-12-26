@@ -6,6 +6,7 @@ import { ChatMessage } from '@/lib/types';
 import { AFFILIATE_DISCLOSURE } from '@/lib/site';
 import { MessageBubble, type MessageActions } from './MessageBubble';
 import { ScrollRegion } from '../ui/ScrollRegion';
+import { hasResultCard } from './chat-helpers';
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -15,7 +16,9 @@ interface MessageListProps {
   actions: MessageActions;
   /** 応答を待っている要求を止める（「中止」） */
   onAbort: () => void;
-  /** 会話の最後（新しい吹き出しが届いたら、ここまでスクロールする） */
+  /** 結果カードを含む最新の返信の先頭（背の高いカードは上端を画面内に合わせる） */
+  latestResultRef: RefObject<HTMLDivElement | null>;
+  /** 会話の最後（短い返信・応答待ちはここまでスクロールする） */
   messagesEndRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -27,6 +30,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   usedActions,
   actions,
   onAbort,
+  latestResultRef,
   messagesEndRef,
 }) => (
   <>
@@ -34,9 +38,14 @@ export const MessageList: React.FC<MessageListProps> = ({
     {/* relative は ScrollRegion が付与：読み上げ用の sr-only（position: absolute）をこの中に収める。無いとページ全体が伸び、
         カードにフォーカスしたときにチャットではなくページがスクロールして画面が空になる */}
     <ScrollRegion aria-label="会話の履歴" className="flex-1 overscroll-contain px-3 py-4 sm:p-6 space-y-4">
-      {messages.map((msg) => (
-        <MessageBubble key={msg.id} msg={msg} usedActions={usedActions} busy={isLoading} {...actions} />
-      ))}
+      {messages.map((msg, index) => {
+        const isLatestResult = index === messages.length - 1 && msg.role === 'assistant' && hasResultCard(msg);
+        return (
+          <div key={msg.id} ref={isLatestResult ? latestResultRef : undefined} className={isLatestResult ? 'scroll-mt-4' : undefined}>
+            <MessageBubble msg={msg} usedActions={usedActions} busy={isLoading} {...actions} />
+          </div>
+        );
+      })}
 
       {isLoading && (
         <div className="flex gap-3 items-center text-sm text-ink-muted">

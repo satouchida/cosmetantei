@@ -51,7 +51,7 @@ export function useTypeahead({ input, consented }: { input: string; consented: b
   useEffect(() => {
     const trimmed = input.trim();
     // 入力が空のときは何もしない（候補トレイは描画側で入力が空なら非表示にする）。同意の前も探さない
-    // （下の「探し直さない文」の印は残す：同意した後も、リンクで入れた語・戻した文では探さない）
+    // （下の「探し直さない文」の印は残す：送れなかった文を戻したときは探し直さない）
     if (!trimmed || consented !== true) return;
     // 送れなかった文を入力欄に戻したときは、候補を探し直さない（失敗の吹き出しの上に候補を出さない）
     if (restoredInputRef.current === input) {
