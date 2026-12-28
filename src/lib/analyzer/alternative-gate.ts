@@ -1,3 +1,4 @@
+import { coversUvAbsorbers, isUvAbsorberName } from './uv-absorber';
 import { COSMETICS_DATABASE, isVerifiedSource } from '../data/cosmetics-db';
 import { isSellerTextProduct } from '../product-source';
 import { isKnownBrand } from '../display-brand';
@@ -261,6 +262,8 @@ function gateReason(
   // 鉱物油を避けるとき、名前で決まらない炭化水素（イソパラフィン等）は AI の判定で「鉱物油でない」ものだけ通す
   // （判定は確認の前に取ってくる。services/mineral-oil-judge.ts）
   const avoidsMineralOil = avoidIds.has('mineral_oil');
+  // 紫外線吸収剤をまとめて避けるときは、成分DBに無い吸収剤（化粧品基準の別表第4など）も外す（カードの「紫外線吸収剤フリー」と同じ見分け方）
+  const avoidsUvAbsorbers = coversUvAbsorbers(avoidIds);
   // 香料・精油・アルコールは、避けると言われた種類だけ外す（ほかは注意を書いて出す。alternativeCautions）
   const blockedGroups = avoidedCautionGroups(cautionAvoids);
   const blocks = (rating: KnownIngredient) => {
@@ -291,6 +294,7 @@ function gateReason(
       }
       if (known && avoidIds.has(known.id)) return 'suspect';
       if (avoidsMineralOil && mayBeMineralOil(raw)) return 'suspect';
+      if (avoidsUvAbsorbers && isUvAbsorberName(raw)) return 'suspect';
       if (words.some((word) => mayContainAvoidedWord(word, raw))) return 'suspect';
       // 原因成分以外でも、強い刺激成分を含む製品は代替品として推奨しない（成分DBに無い精油などはルールの評価で見る）。
       // 香料・精油・アルコールは、避けると言われていなければ外さない（カードに注意を書く）

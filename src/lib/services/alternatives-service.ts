@@ -9,6 +9,7 @@ import {
   AlternativeCategory,
   candidateSubKind,
   categoryFromText,
+  isPrimerWord,
   kindLabel,
   makeupWordIn,
   mostCommonCategory,
@@ -20,6 +21,8 @@ import {
   subKindFromText,
   withoutKindWords,
 } from '../analyzer/product-category';
+import { coversUvAbsorbers, UV_ABSORBERS } from '../analyzer/uv-absorber';
+import { freeOfFlags } from '../analyzer/free-of';
 import { FORM_LABELS_JA, formFromText, FormProfile, formProfile, mostCommonForm, ProductForm, withoutFormWords } from '../analyzer/product-form';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findShopAlternatives, shopFormWord, shopSearchLabel, ShopAlternativeResult, ShopSearchCounts } from './shop-alternatives';
@@ -115,11 +118,17 @@ export function alternativeRequestFromText(text: string): AlternativeRequest | n
   // 「セラミド配合で香料フリー」のように、避けたいと書かれた成分があれば、それだけを避ける
   const negated = mentioned.filter((k) => isNegatedInText(k, text));
   const known = negated.length > 0 ? negated : mentioned;
-  const category = categoryFromText(text);
+  const namedCategory = categoryFromText(text);
   // 成分DBに無い語だけの頼み（「シリコンフリー」）も、種類を問わず、その語に当たる成分と強い刺激成分を含まない物を探す
   const unknownAvoid = unknownAvoidWords(text);
   // 種類が分からなければ、頼まれた物の語（「下地」）を取っておく（化粧品の種類かは resolveUnknownWords で AI が判定）
-  const askedItem = category ? undefined : askedItemWord(text, unknownAvoid);
+  const uvAbsorberFree = wantsUvAbsorberFree(text);
+  const itemWord = namedCategory ? undefined : askedItemWord(text, unknownAvoid);
+  // 「子供用のノンケミカル」「石鹸で落ちるノンケミカル」の子供・石鹸は、頼まれた物ではない
+  const askedItem = uvAbsorberFree && itemWord && isCommonWord(itemWord) ? undefined : itemWord;
+  // 「ノンケミカル」「紫外線吸収剤フリー」だけなら日焼け止めを探す（種類を決めないと、もともと紫外線吸収剤を使わない化粧水などが並び、
+  // お店でも探せない）
+  const category = namedCategory ?? (uvAbsorberFree && !askedItem ? 'sunscreen' : undefined);
   if (known.length === 0 && !category && unknownAvoid.length === 0 && !askedItem) return null;
   // 下位の種類と形は、探す種類を書いた部分だけから読む（「ボディミルクで荒れたので化粧水を探して」の
   // 「ボディ」で、からだ用の化粧水だけを探さない）
@@ -155,9 +164,25 @@ const NOT_AN_INGREDIENT_AFTER_MU = /^(料|理|難|限|駄|効|事|償|数|線|�
 /** 返事で言う、成分DBに無い語の数の上限 */
 const MAX_UNKNOWN_AVOID = 2;
 
+/** 含まないという意味の語（空白で離れていても、前の語に続けて読む：「シリコン フリー」） */
+const AVOID_TAIL = /\s+(?=(?:が|を|は)?(?:フリー|free|不使用|入っていない|入ってない|含まない|含まれていない|無添加|なし|無し|抜き|避け|控え|苦手|ダメ|だめ|ng))/g;
+
+/** 空白で区切った語を「、」で区切り直す（「化粧下地 紫外線吸収剤フリー」の2つの語を、1つの語としてつなげない） */
+function separatedWords(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+(?=[がをは]\s)/g, '')
+    .replace(AVOID_TAIL, '')
+    // 英字どうし・カタカナどうしは今までどおりつなぐ（「mineral oil」「ミネラル オイル」「メイクアップ ベース」）
+    .replace(/(?<=[a-z0-9])\s+(?=[a-z0-9])|(?<=[ァ-ヶー])\s+(?=[ァ-ヶー])/g, '')
+    .replace(/\s+/g, '、');
+}
+
 /** 避けたいと書かれたが、成分DBの成分でも、まとまりの語（アルコール・紫外線吸収剤等）でもない語（「シリコン不使用」のシリコン） */
 export function unknownAvoidWords(text: string): string[] {
-  const t = text.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const t = separatedWords(text);
   const words = new Set<string>();
   for (const m of t.matchAll(AVOID_PHRASE)) {
     const word = m[1] ?? m[2];
@@ -180,7 +205,7 @@ const AVOID_WISH = /[ァ-ヶー一-龠a-z0-9]{2,15}(?:は|を|が)?(?:避け|控
  * 頼み方の語は除き、最後の語（頼みごとは後ろに来る）。無ければ undefined
  */
 export function askedItemWord(text: string, avoidWords: readonly string[]): string | undefined {
-  const t = text.normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(AVOID_PHRASE, '、').replace(AVOID_WISH, '、');
+  const t = separatedWords(text).replace(AVOID_PHRASE, '、').replace(AVOID_WISH, '、');
   const words = [...t.matchAll(ITEM_RUN)]
     .map((m) => m[0])
     .filter((w) => !NOT_AN_ITEM.test(w) && !avoidWords.includes(w) && findIngredientsInText(w, { includeNegated: true }).length === 0);
@@ -202,13 +227,19 @@ export async function resolveUnknownWords(req: AlternativeRequest): Promise<Alte
     ...(item ? [{ word: item, ask: 'kind' as const }] : []),
   ]);
   const kept = avoidWords.filter((word) => classes.get(word)?.ingredient !== 'no');
-  const kindWord = item && classes.get(item)?.kind === 'yes' ? item : undefined;
+  // 化粧下地の語はアプリも種類と知っているので、AI が答えられなかったときも種類とみなす（頼まれた物を落としてほかの種類を出さない）
+  const itemVerdict = item && (classes.get(item)?.kind ?? (isPrimerWord(item) ? 'yes' : undefined));
+  const kindWord = itemVerdict === 'yes' ? item : undefined;
   const resolved: AlternativeRequest = kindWord
     ? { ...req, category: undefined, subKind: undefined, profile: undefined, unknownKind: undefined, subKindChoice: undefined, kindWord }
     : { ...req };
   delete resolved.askedItem;
   delete resolved.unknownAvoid;
   if (kept.length > 0) resolved.unknownAvoid = kept;
+  // 「プチプラのノンケミカル」：頼まれた物が種類でなければ、種類を書かない「ノンケミカル」と同じに日焼け止めを探す
+  if (itemVerdict === 'no' && !resolved.category && !resolved.unknownKind && coversUvAbsorbers(new Set(resolved.known.map((k) => k.id)))) {
+    resolved.category = 'sunscreen';
+  }
   const nothingToSearch = resolved.avoid.length === 0 && !resolved.category && !resolved.kindWord && kept.length === 0 && !resolved.unknownKind;
   return nothingToSearch ? null : resolved;
 }
@@ -218,7 +249,13 @@ export async function resolveUnknownWords(req: AlternativeRequest): Promise<Alte
  * 「セラミド配合で香料フリー」のセラミドは、否定の前に「配合」があるので求めていない
  */
 export function isNegatedInText(item: KnownIngredient, text: string): boolean {
-  const t = text.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  // 空白を消してつなぎ、語の始まりの位置を残す（「化粧下地 紫外線吸収剤フリー」の「紫外線吸収剤」は語の途中ではない）
+  let t = '';
+  const wordStarts = new Set<number>();
+  for (const word of text.normalize('NFKC').toLowerCase().split(/\s+/)) {
+    wordStarts.add(t.length);
+    t += word;
+  }
   // まとまりの言い方（「アルコールフリー」のアルコール）も、その成分の名前として見る
   const groupWords = INGREDIENT_GROUP_WORDS.filter((g) => inIngredientGroup(g, item)).map((g) => g.word);
   const names = [...item.nameJa.split(/[（(/／)）]/), ...item.aliases, ...groupWords]
@@ -229,7 +266,7 @@ export function isNegatedInText(item: KnownIngredient, text: string): boolean {
     for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
       if (isGroupWord) {
         // まとまりの言い方は、1つの語のときだけ（「セチルアルコールフリー」はエタノールを避けるという意味ではない）
-        const found = standaloneGroupWord(t, i, i + n.length);
+        const found = standaloneGroupWord(t, i, i + n.length, wordStarts);
         if (!found) continue;
         if (found.negated) return true;
       }
@@ -240,6 +277,11 @@ export function isNegatedInText(item: KnownIngredient, text: string): boolean {
     }
     return false;
   });
+}
+
+/** 「ノンケミカル」「紫外線吸収剤フリー」「紫外線吸収剤が入っていない」のように、紫外線吸収剤をまとめて避けたいと書いているか */
+export function wantsUvAbsorberFree(text: string): boolean {
+  return UV_ABSORBERS.every((k) => isNegatedInText(k, text));
 }
 
 /**
@@ -710,7 +752,7 @@ const MAX_TYPE_SEARCH_LENGTH = 30;
  */
 const TYPE_SEARCH_WORDS = [
   // 種類の一覧に無い種類・形の語
-  'リキッド', 'ブースター', 'ピーリング', 'スクラブ', 'ゴマージュ', 'マスク',
+  'プライマー', 'リキッド', 'ブースター', 'ピーリング', 'スクラブ', 'ゴマージュ', 'マスク',
   // 使う人・使う場所・使う時
   'メンズ', 'ベビー', 'キッズ', 'ボディ', 'カラダ', 'フェイシャル', 'フェイス', 'メイク', 'デリケート', 'ゾーン', 'ナイト', 'スリーピング',
   // 肌の悩み・肌の書き方
@@ -761,26 +803,73 @@ function hasProductNameWord(text: string): boolean {
 }
 
 /**
+ * 商品名ではない漢字の語（肌・使う人・使う場所・選び方・頼み方）。種類で探す依頼か商品名かを、漢字だけのブランド（一覧に無い
+ * もの）でも見分けるために消す。空白で区切った語が漢字だけで、2文字以上残れば、名前かもしれない語とみなす（「通勤用の」
+ * 「刺激の少ない」のように、かなの付く語は名前とみなさない）
+ */
+const COMMON_KANJI_WORDS =
+  /敏感肌|敏感|刺激|影響|意味|仕組|違|効果|市販|通販|通勤|通学|毎朝|朝用|夜用|提案|比較|評判|定番|最新|新作|高保湿|海|屋外|乾燥肌|脂性肌|混合肌|普通肌|超?低刺激|無添加|無香料|無着色|化粧品|化粧下地|下地|化粧|商品|製品|成分|紫外線|吸収剤|散乱剤|人気|赤|子供|子ども|大人|顔用|全身|体用|男性|女性|妊婦|保湿|美白|薬用|毛穴|皮脂|透明|保護|崩れ?防止|防止|石鹸|石けん|検索|紹介|種類|一覧|安全|日本|韓国|国産|夏用|冬用|普段|毎日|使用|選[びぶ]方?|探|教|欲|買|使|知|見|合/g;
+
+/** 商品名でも種類でもない語だけか（「子供」「石鹸」）。化粧下地の語は種類なので除く */
+function isCommonWord(word: string): boolean {
+  return !isPrimerWord(word) && word.replace(COMMON_KANJI_WORDS, '') === '';
+}
+
+/** 商品名・ブランド（一覧のブランドと、保存した製品のブランド）らしい語があるか。あれば、種類や成分で探す依頼ではなく製品の名前 */
+export function namesSpecificProduct(text: string): boolean {
+  return namesBrand(text) || hasProductNameWord(text) || hasKanjiNameWord(text);
+}
+
+function namesBrand(text: string): boolean {
+  return SEED_INDEX.some((b) => textHasBrand(text, b)) || buildBrandIndex(COSMETICS_DATABASE).some((b) => textHasBrand(text, b));
+}
+
+function hasKanjiNameWord(text: string): boolean {
+  const kanjiWords = text.normalize('NFKC').split(/\s+/).filter((w) => /^[一-鿿々]{2,}$/.test(w));
+  if (kanjiWords.length === 0) return false;
+  let rest = kanjiWords.join(' ');
+  const ingredientNames = findIngredientsInText(text, { includeNegated: true, includeGroups: false }).flatMap((k) => k.aliases);
+  for (const word of [...ingredientNames, ...unknownAvoidWords(text)]) rest = rest.replaceAll(word.normalize('NFKC').toLowerCase(), ' ');
+  rest = withoutFormWords(withoutKindWords(rest)).replace(REQUEST_WORD, ' ').replace(COMMON_KANJI_WORDS, ' ');
+  return /[一-鿿々]{2,}/.test(rest);
+}
+
+/**
  * 種類で探す依頼（「美容液ファンデ」「クッションファンデ」「ファンデーションを探して」「エタノール無添加の化粧水」）。
  * 種類が分かり、ブランド（一覧のブランドと、保存した製品のブランド）を書いていない短い文章だけ。名前で探して見つからなかった
  * ときに、その種類の、強い刺激成分（と、書いた成分・登録した肌荒れしたコスメの原因候補の成分）を含まない商品を探すのに使う。
  * ブランドのある文章は、ブランドの製品を探しているので使わない。一覧に無いブランドの商品名（種類の語のほかに名前らしい語が
- * 残る文章）も使わない
+ * 残る文章）も使わない。
+ * アプリの種類に無い化粧下地と、種類を書かずに紫外線吸収剤を避ける依頼（「ノンケミカル」）も同じに探す。どちらも種類の語が
+ * 無い分、漢字だけの名前（「〇〇 化粧下地」）も商品名とみなす
  */
 export function typeSearchRequest(text: string, routine: UserRoutineState | undefined): AlternativeRequest | null {
   if (text.normalize('NFKC').trim().length > MAX_TYPE_SEARCH_LENGTH) return null;
-  if (!alternativeRequestFromText(text)?.category) return null;
-  if (SEED_INDEX.some((b) => textHasBrand(text, b))) return null;
-  if (buildBrandIndex(COSMETICS_DATABASE).some((b) => textHasBrand(text, b))) return null;
-  if (hasProductNameWord(text)) return null;
+  const uvAbsorberFree = wantsUvAbsorberFree(text);
+  if (!categoryFromText(text) && !uvAbsorberFree) {
+    const askedItem = alternativeRequestFromText(text)?.askedItem;
+    if (!askedItem || !isPrimerWord(askedItem)) return null;
+    if (hasKanjiNameWord(text)) return null;
+  }
+  // 「紫外線予報 ノンケミカルUVクリアミスト」は製品の名前
+  if (uvAbsorberFree && hasKanjiNameWord(text)) return null;
+  if (namesBrand(text) || hasProductNameWord(text)) return null;
   return alternativeRequest(text, routine);
 }
 
 /**
  * 種類で探す依頼（typeSearchRequest）に合う製品か。名前で見つかった製品のうち、その種類・下位の種類の物だけを答えにする
- * （「クッションファンデ」に、名前の「ファンデ」で見つかったリキッドファンデを出さない）
+ * （「クッションファンデ」に、名前の「ファンデ」で見つかったリキッドファンデを出さない）。
+ * 紫外線吸収剤をまとめて避ける依頼では、紫外線吸収剤フリーと確かめた製品だけ
  */
-export function fitsRequestedKind(req: AlternativeRequest, product: Pick<Product, 'category' | 'name'>): boolean {
+export function fitsRequestedKind(req: AlternativeRequest, product: Product): boolean {
+  if (coversUvAbsorbers(new Set(req.known.map((k) => k.id))) && !freeOfFlags(product).uvAbsorberFree) return false;
+  // アプリの種類に無い頼まれた物（化粧下地）は、名前がその物を言う製品だけ
+  if (req.askedItem) {
+    const word = makeupWordIn(product.name);
+    if (!word) return false;
+    return isPrimerWord(req.askedItem) ? isPrimerWord(word) : word === makeupWordIn(req.askedItem);
+  }
   return !req.category || fitsKind(product, req.category, req.subKind);
 }
 

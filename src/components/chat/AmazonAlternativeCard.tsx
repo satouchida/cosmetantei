@@ -116,6 +116,9 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                   {p.alcoholFree && (
                     <span className={badge('neutral')}>アルコールフリー</span>
                   )}
+                  {p.uvAbsorberFree && (
+                    <span className={badge('neutral')}>紫外線吸収剤フリー</span>
+                  )}
                 </div>
                 <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />
               </div>

@@ -1488,10 +1488,11 @@ test('180. 無香料・アルコールフリーの印 come from the full ingredi
   // 全成分の無いページ・AI の推定・成分の取れなかった製品には印を付けない
   assert.deepStrictEqual(flags(await page('empty', [])), { fragranceFree: undefined, alcoholFree: undefined });
   const base = verifiedProduct({ id: 't180_base', ingredients: ['水', 'BG'] });
-  assert.deepStrictEqual(freeOfFlags({ ...base, isEstimatedFromMarketplaces: true }), { fragranceFree: undefined, alcoholFree: undefined });
+  assert.deepStrictEqual(freeOfFlags({ ...base, isEstimatedFromMarketplaces: true }), { fragranceFree: undefined, alcoholFree: undefined, uvAbsorberFree: undefined });
   assert.deepStrictEqual(freeOfFlags({ ...base, ingredients: ['成分情報はGoogle検索およびオンラインマーケットプレイスより補完'] }), {
     fragranceFree: undefined,
     alcoholFree: undefined,
+    uvAbsorberFree: undefined,
   });
 
   // 成分DBの「香料」「エタノール」の名前・別名はどれも印を外す（照合する前に名前の語で絞っても漏らさない）

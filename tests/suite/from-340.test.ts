@@ -1,0 +1,197 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { clearGatewayEnv, setGatewayEnv, verifiedProduct, withCloudflareEnv } from './helpers';
+import type { Product } from '../../src/lib/types';
+
+const render = (requests: import('../render-cards').CardRequest[]): string[] =>
+  JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
+
+const FIND_BUTTON = '同じ種類で原因候補の成分を含まない商品を探す';
+const UV_BUTTON = '🔍 紫外線吸収剤が入っていないコスメを探す';
+
+test('340. uvAbsorberFree: true only for a complete label without UV absorbers (DB entries and 化粧品基準 別表第4), scatterers allowed, undefined when the label is incomplete or estimated', async () => {
+  const { freeOfFlags } = await import('../../src/lib/analyzer/free-of');
+  const { UV_ABSORBERS, isUvAbsorberName } = await import('../../src/lib/analyzer/uv-absorber');
+  const { COSMETIC_STANDARD } = await import('../../src/lib/data/cosmetic-standards-jp');
+  const flag = (ingredients: string[], extra: Partial<Product> = {}) => freeOfFlags(verifiedProduct({ ingredients, ...extra })).uvAbsorberFree;
+
+  assert.strictEqual(UV_ABSORBERS.length, 10);
+  // 名前の絞り込みで、成分DBの名前・別名と別表第4の名前を1つも落とさない
+  for (const k of UV_ABSORBERS) for (const name of [k.nameJa, k.nameEn, ...k.aliases]) assert.strictEqual(flag(['水', name]), false, name);
+  for (const e of COSMETIC_STANDARD.filter((x) => x.table.startsWith('別表第4'))) {
+    for (const name of e.names) assert.strictEqual(flag(['水', name]), false, name);
+  }
+  for (const name of ['4-メチルベンジリデンカンフル', 'ジエチルヘキシルブタミドトリアゾン', 'イソアミルp-メトキシケイヒ酸', 'Phenylene Bis-Diphenyltriazine', 'Disodium Phenyl Dibenzimidazole Tetrasulfonate', 'Methoxypropylamino Cyclohexenylidene Ethoxyethylcyanoacetate', 'Menthyl Anthranilate', 'アントラニル酸メンチル', 'TEA-Salicylate', 'サリチル酸TEA']) assert.ok(isUvAbsorberName(name), name);
+  // 散乱剤と、名前の似たほかの成分は吸収剤ではない
+  for (const name of ['酸化チタン', '酸化亜鉛', 'Titanium Dioxide', 'Zinc Oxide', 'サリチル酸', '安息香酸Na', 'サリチル酸ベンジル', 'シアノコバラミン']) {
+    assert.strictEqual(flag(['水', name]), true, name);
+  }
+  assert.strictEqual(flag([]), undefined);
+  assert.strictEqual(flag(['水'], { isEstimatedFromMarketplaces: true }), undefined);
+  assert.strictEqual(flag(['水'], { ingredientSource: 'ai_estimate' }), undefined);
+  assert.strictEqual(flag(['水'], { undisclosedIngredientCount: 1 }), undefined);
+  assert.strictEqual(flag(['水', 'オクトクリレン'], { undisclosedIngredientCount: 1 }), false);
+
+  // 紫外線吸収剤をまとめて避ける探し方でも、成分DBに無い吸収剤の製品を出さない
+  const { alternativeGate } = await import('../../src/lib/analyzer/alternative-gate');
+  const passes = alternativeGate(UV_ABSORBERS.map((k) => ({ nameJa: k.nameJa, nameEn: k.nameEn })));
+  const sun = (name: string) => verifiedProduct({ name: 'UV ミルク', brand: 'キュレル', category: 'sunscreen', ingredients: ['水', name] });
+  assert.strictEqual(passes(sun('酸化亜鉛')), true);
+  assert.strictEqual(passes(sun('メチレンビスベンゾトリアゾリルテトラメチルブチルフェノール')), false);
+});
+
+test('341. UV-free, non-chemical and primer phrases reach the alternative search; 「〜とは」 is an ingredient question; product names stay a product lookup, whatever intent Clef gives', async () => {
+  const { classifyWithHeuristics, classifyChatMessage, quickReplyIntent } = await import('../../src/lib/services/chat-gate');
+  const { alternativeRequestFromText, typeSearchRequest } = await import('../../src/lib/services/alternatives-service');
+  const alternatives = [
+    '紫外線吸収剤フリー', 'ノンケミカル', 'ノンケミカルの日焼け止め', '紫外線吸収剤フリー 日焼け止め', 'ノンケミカルの化粧下地',
+    '紫外線吸収剤フリー 化粧下地', 'ノンケミカル BBクリーム', '化粧下地 紫外線吸収剤フリー', 'BBクリーム 紫外線吸収剤フリー', 'ノンケミカル プライマー',
+    '敏感な肌向けのノンケミカル日焼け止め', '刺激の少ないノンケミカル日焼け止め', '通勤用のノンケミカル日焼け止め',
+  ];
+  const questions = ['紫外線散乱剤とは', 'ノンケミカルとは', '紫外線吸収剤とは', 'ノンケミカルって何？', 'ノンケミカルの意味を教えて', '紫外線散乱剤の仕組み'];
+  const names = ['紫外線予報 ノンケミカルUVクリアミスト', 'アネッサ ノンケミカル', 'キュレル 紫外線吸収剤フリー', '白鳥堂 ノンケミカル', 'フリープラス 化粧水', 'ニベア オイルフリー クリーム'];
+  const intent = (m: string) => classifyWithHeuristics(m).intent;
+  for (const m of [...alternatives, '香料フリー', 'パラベン不使用']) assert.strictEqual(intent(m), 'find_alternative', m);
+  for (const m of questions) assert.strictEqual(intent(m), 'ingredient_question', m);
+  for (const m of names) assert.strictEqual(intent(m), 'product_lookup', m);
+  assert.strictEqual(intent('ノンケミカルの日焼け止めで肌荒れした'), 'find_cause');
+  assert.strictEqual(intent('ノンケミカルの日焼け止め どこで買える'), 'price_inquiry');
+
+  // 語だけで決まる文は、Clef が別の意図を返しても変わらない。製品の名前は Clef の判定のまま
+  const clef = (choice: string) => ({
+    run: async () => ({
+      answers: {
+        scope: { type: 'choice', choice: 'in_scope', probabilities: { in_scope: 0.99 } },
+        intent: { type: 'choice', choice, probabilities: { [choice]: 0.95 } },
+      },
+    }),
+  });
+  const withClef = (choice: string, m: string) => withCloudflareEnv({ AI: clef(choice) }, () => classifyChatMessage(m));
+  for (const m of alternatives) {
+    const d = await withClef('product_lookup', m);
+    assert.deepStrictEqual([d.source, d.intent], ['clef', 'find_alternative'], m);
+  }
+  for (const m of questions) assert.strictEqual((await withClef('find_alternative', m)).intent, 'ingredient_question', m);
+  assert.strictEqual((await withClef('product_lookup', names[0])).intent, 'product_lookup');
+
+  // 依頼の中身：吸収剤10成分を避け、種類は書かれた物。種類が無ければ日焼け止め
+  const parsed = (m: string) => {
+    const r = alternativeRequestFromText(m)!;
+    return [r.known.length, r.category, r.askedItem, r.unknownAvoid];
+  };
+  assert.deepStrictEqual(parsed('ノンケミカル'), [10, 'sunscreen', undefined, undefined]);
+  assert.deepStrictEqual(parsed(UV_BUTTON), [10, 'sunscreen', undefined, undefined]);
+  assert.deepStrictEqual(parsed('化粧下地 紫外線吸収剤フリー'), [10, undefined, '化粧下地', undefined]);
+  assert.deepStrictEqual(parsed('BBクリーム 紫外線吸収剤フリー'), [10, 'foundation', undefined, undefined]);
+  assert.deepStrictEqual(parsed('石鹸で落ちるノンケミカル'), [10, 'sunscreen', undefined, undefined]);
+
+  // 空白で分けて書いた名前を切らない・高級アルコールを「アルコール」と読まない
+  assert.strictEqual(alternativeRequestFromText('ミネラル オイル フリー')!.unknownAvoid, undefined);
+  assert.deepStrictEqual(alternativeRequestFromText('シリコン は 入っていない')!.unknownAvoid, ['シリコン']);
+  assert.strictEqual(alternativeRequestFromText('メイクアップ ベース 香料フリー')!.askedItem, 'メイクアップベース');
+  assert.ok(!alternativeRequestFromText('セチル アルコールフリー')?.known.some((k) => k.id === 'ethanol'));
+  // 丁寧な質問は Clef の判定に任せる
+  for (const m of ['ノンケミカルは肌に優しいですか', '紫外線吸収剤フリーは敏感肌に安全ですか']) {
+    assert.strictEqual((await withClef('ingredient_question', m)).intent, 'ingredient_question', m);
+  }
+
+  for (const m of [...alternatives, '化粧下地', 'メイクアップベース', '下地を探して']) assert.ok(typeSearchRequest(m, undefined), m);
+  for (const m of [...names, '白鳥堂 化粧下地', '紫外線吸収剤とは', 'シャンプー']) assert.strictEqual(typeSearchRequest(m, undefined), null, m);
+  assert.strictEqual(quickReplyIntent(UV_BUTTON), 'find_alternative');
+  assert.strictEqual(quickReplyIntent('🔍 知らない成分が入っていないコスメを探す'), undefined);
+});
+
+test('342. Chat replies: a UV-absorber question names all 10 absorbers and offers the group button, and a name search for a UV-free kind shows only checked UV-free products', async () => {
+  const { POST } = await import('../../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const { fitsRequestedKind, typeSearchRequest } = await import('../../src/lib/services/alternatives-service');
+  const { UV_ABSORBERS } = await import('../../src/lib/analyzer/uv-absorber');
+  clearGatewayEnv();
+  process.env.CHAT_GATE_MODE = 'off';
+  try {
+    const ask = async (message: string) => {
+      const res = await POST(
+        new NextRequest('http://localhost/api/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.42' },
+          body: JSON.stringify({ message, routine: { badProducts: [] } }),
+        })
+      );
+      return (await res.json()) as { reply: string; quickReplies: string[] };
+    };
+    for (const m of ['紫外線吸収剤とは', 'ノンケミカルとは']) {
+      const { reply, quickReplies } = await ask(m);
+      for (const k of UV_ABSORBERS) assert.ok(reply.includes(k.nameJa), `${m}: ${k.nameJa}`);
+      assert.strictEqual(quickReplies[0], UV_BUTTON, m);
+    }
+    const scatterers = await ask('紫外線散乱剤とは');
+    assert.match(scatterers.reply, /酸化チタン.*酸化亜鉛|酸化亜鉛.*酸化チタン/);
+    assert.strictEqual(scatterers.quickReplies[0], UV_BUTTON);
+    // 1つの成分の質問は、今までどおりその成分のボタン
+    assert.strictEqual((await ask('オキシベンゾンは紫外線吸収剤？')).quickReplies[0], '🔍 オキシベンゾン-3が入っていないコスメを探す');
+    assert.match((await ask(UV_BUTTON)).reply, /紫外線吸収剤.*日焼け止め/);
+    // AI が使えなくても、頼まれた化粧下地をほかの種類に広げない
+    assert.match((await ask('紫外線吸収剤フリー 化粧下地')).reply, /紫外線吸収剤.*化粧下地/);
+  } finally {
+    delete process.env.CHAT_GATE_MODE;
+  }
+
+  const primer = (ingredients: string[], name = 'テスト メイクアップベース') => verifiedProduct({ name, category: 'other', ingredients });
+  const req = typeSearchRequest('紫外線吸収剤フリー 化粧下地', undefined)!;
+  assert.strictEqual(fitsRequestedKind(req, primer(['水', '酸化亜鉛'])), true);
+  assert.strictEqual(fitsRequestedKind(req, primer(['水', 'オクトクリレン'])), false);
+  assert.strictEqual(fitsRequestedKind(req, primer([])), false);
+  assert.strictEqual(fitsRequestedKind(req, primer(['水'], 'テスト コンシーラー')), false);
+  assert.strictEqual(fitsRequestedKind(req, primer(['水'], 'テスト 化粧水')), false);
+});
+
+test('343. Cards: the alternative-search button shows for primers and other makeup words, and the 紫外線吸収剤フリー badge shows on both cards only when the flag is true', async () => {
+  const { analyzeProduct } = await import('../../src/lib/analyzer/ingredient-analyzer');
+  const { alternativeRequestFromProduct } = await import('../../src/lib/services/alternatives-service');
+  const analysisOf = (name: string) => {
+    const product = verifiedProduct({ name, category: 'other', ingredients: ['水', 'オキシベンゾン-3'] });
+    return { product, analysis: { ...analyzeProduct(product), safeAlternatives: [] } };
+  };
+  const primers = ['テスト 化粧下地', 'テスト メイク下地', 'テスト メイクアップベース', 'テスト コントロールカラー', 'Silk Primer'];
+  const cards = render([...primers, 'テスト なぞの物'].map((name) => ({ card: 'analysis', props: { analysis: analysisOf(name).analysis }, canFindAlternatives: true })));
+  primers.forEach((name, i) => {
+    assert.ok(cards[i].includes(FIND_BUTTON), name);
+    const req = alternativeRequestFromProduct(analysisOf(name).product);
+    assert.ok(req.askedItem && req.known.some((k) => k.id === 'oxybenzone'), name);
+  });
+  assert.strictEqual(alternativeRequestFromProduct(analysisOf('Silk Primer').product).askedItem, '化粧下地');
+  assert.ok(!cards[primers.length].includes(FIND_BUTTON), 'kind unknown');
+
+  const flags = [true, false, undefined];
+  const requests = flags.flatMap((uvAbsorberFree) => {
+    const products = [verifiedProduct({ uvAbsorberFree })];
+    return [{ card: 'suggestion' as const, props: { products } }, { card: 'alternative' as const, props: { products } }];
+  });
+  assert.deepStrictEqual(render(requests).map((html) => html.includes('紫外線吸収剤フリー')), [true, true, false, false, false, false]);
+});
+
+test('344. 「プチプラのノンケミカル」: an item word the AI says is not a product kind falls back to sunscreen, and a primer word stays the asked kind when the AI gives no answer', async () => {
+  const { alternativeRequestFromText, resolveUnknownWords } = await import('../../src/lib/services/alternatives-service');
+  const originalFetch = globalThis.fetch;
+  let answer: number | null = 0.02;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (answer === null || !String(url).endsWith('/decisions')) return new Response('offline in tests', { status: 503 });
+    const ids = Object.keys(JSON.parse(String(init?.body)).questions);
+    return Response.json({ answers: Object.fromEntries(ids.map((id) => [id, { type: 'noul', noul: answer }])), usage: { total_input_tokens: 1 } });
+  }) as typeof fetch;
+  const APP_CACHE = { get: async () => null, put: async () => {} };
+  setGatewayEnv();
+  try {
+    await withCloudflareEnv({ APP_CACHE }, async () => {
+      const cheap = await resolveUnknownWords(alternativeRequestFromText('プチプラのノンケミカル')!);
+      assert.deepStrictEqual([cheap?.category, cheap?.kindWord, cheap?.known.length], ['sunscreen', undefined, 10]);
+      answer = null;
+      const primer = await resolveUnknownWords(alternativeRequestFromText('ノンケミカルのメイクアップベース')!);
+      assert.deepStrictEqual([primer?.category, primer?.kindWord], [undefined, 'メイクアップベース']);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+  }
+});

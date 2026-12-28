@@ -93,6 +93,7 @@ export interface Product {
   descriptionJa?: string;
   fragranceFree?: boolean;
   alcoholFree?: boolean; // エタノールフリー
+  uvAbsorberFree?: boolean; // 紫外線吸収剤フリー（紫外線散乱剤は入っていてもよい）
   amazonSearchUrl?: string; // Amazonアフィリエイトリンク
   isEstimatedFromMarketplaces?: boolean; // Amazon/Sephora/Olive Young/Rakuten等のオンライン情報から補完
   ingredientSource?: IngredientSource;
