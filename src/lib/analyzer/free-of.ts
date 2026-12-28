@@ -15,8 +15,9 @@ export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree' | 'uvAbs
  * 2: 2026-12-28 「紫外線吸収剤フリー」の印（uvAbsorberFree）を足した
  * 3: 2026-12-28 韓国語の名前（「향료」「에탄올」「호모살레이트」）も照合する（それまでは「無香料」などの印が付いた）。対訳の無い韓国語の名前があれば「含まない」としない
  * 4: 2026-12-28 「紫外線吸収剤フリー」の印で、ジイソプロピルケイヒ酸メチル・オクチルトリアゾン・エチルPABA なども紫外線吸収剤と見分ける
+ * 5: 2026-12-28 「ブトキシエタノール」「ジイソプロパノールアミン」「フェノキシイソプロパノール」などを揮発性アルコールとみなさない
  */
-export const FREE_OF_FORMAT = 4;
+export const FREE_OF_FORMAT = 5;
 
 /** 全成分が分からない製品には印を付けない（成分の無い製品・AI の推定に「無香料」と出さない） */
 const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined, uvAbsorberFree: undefined };

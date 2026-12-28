@@ -3748,7 +3748,7 @@ test('315. Saved products load in one indexed pass, and entries saved with the c
   assert.ok(uvFilters.every(Boolean));
   assert.deepStrictEqual(
     [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter, uvStandard, uvFilters])).digest('hex')],
-    [4, 'ab4cd175f1aa94fe882e8444eeb6fe3b96ce09b1b3ce033b14172fb3c5be9cc1'],
+    [5, 'c12a58fe9bd2a0fc8f1ce55363c0860a2ad6812f21fc03db252e70392dc70c28'],
     'The fragrance / drying-alcohol / UV-absorber entries or a name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
   );
 });

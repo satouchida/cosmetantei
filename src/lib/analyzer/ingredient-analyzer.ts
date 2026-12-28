@@ -5,6 +5,7 @@ import { abbreviateIngredientName, isWheatDerivedName, normalizeIngredientName }
 import { japaneseKey } from './canonical-ingredient';
 import { findStandardEntry, productUseType, standardLabelNotes, standardNote } from './jp-standards';
 import { designatedNote, findDesignatedEntry } from './jp-designated';
+import { DESIGNATED_RATING_NAME } from './ingredient-rules';
 import { COSMETIC_STANDARD_REFERENCE, StandardEntry } from '../data/cosmetic-standards-jp';
 import { productCategory, productSubKind } from './product-category';
 import { formProfile } from './product-form';
@@ -174,20 +175,23 @@ function labelNotesFor(product: Product, undisclosedCount: number, standardFound
   return { labelNotesJa, standardNotes, labelReferences };
 }
 
+/** 表示指定成分であることだけを理由に「軽度の注意」にした成分（ラノリン等。ingredient-rules.ts の 21c）か */
+const isDesignatedRating = (i: AnalyzedIngredient) => i.matchedKnown?.nameEn === DESIGNATED_RATING_NAME;
+
 /**
  * 総合リスク判定（刺激成分の検出が優先。検出が無くても、評価できた成分が少なければ「安全」とは判定しない）。
- * 紫外線吸収剤は、「やや注意」が1つでも「注意」にする（ほかの「やや注意」の成分は3つから）
+ * 紫外線吸収剤と、評価の無い表示指定成分は、「やや注意」が1つでも「注意」にする（ほかの「やや注意」の成分は3つから）
  */
 function overallRiskOf(
   riskCounts: ProductAnalysisResult['riskCounts'],
-  uvAbsorber: boolean,
+  cautionByOne: boolean,
   evaluatedCount: number,
   undisclosedCount: number
 ): ProductAnalysisResult['overallRiskLevel'] {
   const unratedCount = riskCounts.unknown + undisclosedCount;
   if (riskCounts.high_irritant > 0 || riskCounts.moderate_irritant >= 2) {
     return 'warning';
-  } else if (riskCounts.moderate_irritant > 0 || riskCounts.active_caution > 0 || riskCounts.low_caution >= 3 || uvAbsorber) {
+  } else if (riskCounts.moderate_irritant > 0 || riskCounts.active_caution > 0 || riskCounts.low_caution >= 3 || cautionByOne) {
     return 'caution';
   } else if (evaluatedCount === 0 || unratedCount / (evaluatedCount + undisclosedCount) >= 0.5) {
     return 'insufficient_data';
@@ -221,7 +225,7 @@ function levelSummaryJa(
               !i.raisedForLabel &&
               (i.riskLevel === 'low_caution' || i.riskLevel === 'moderate_irritant' || i.riskLevel === 'active_caution')
           )
-          .map((i) => CAUTION_KIND_JA[i.category])
+          .map((i) => (isDesignatedRating(i) ? '表示指定成分' : CAUTION_KIND_JA[i.category]))
           .filter((k): k is string => !!k)
       ),
     ].slice(0, 3);
@@ -292,7 +296,8 @@ export function analyzeProduct(
     rated.wheatNames
   );
 
-  const overallRiskLevel = overallRiskOf(riskCounts, hasUvAbsorber(analyzedIngredients), analyzedIngredients.length, undisclosedCount);
+  const cautionByOne = hasUvAbsorber(analyzedIngredients) || analyzedIngredients.some(isDesignatedRating);
+  const overallRiskLevel = overallRiskOf(riskCounts, cautionByOne, analyzedIngredients.length, undisclosedCount);
   const summaryJa = summaryFor(overallRiskLevel, rated, undisclosedCount, isEstimatedFromMarketplaces);
 
   // 高リスク時は同じ種類の代替品を提示する。種類が分からなければ出さない（日焼け止めにリップを勧めない）
