@@ -1,5 +1,6 @@
 import 'server-only';
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
+import { hairDyeIdOf } from '../data/hair-dyes';
 import { isSyntheticOrganicCiNumber, tarDyeOf, tarDyeOfCi } from '../data/tar-dyes';
 import { BoundedCache } from '../utils/bounded-cache';
 import { abbreviateIngredientName, foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
@@ -47,7 +48,8 @@ function knownNameIndex(): KnownNames {
 function isEthanolName(norm: string): boolean {
   // エタノールアミン・エタノールアミド（TEA・界面活性剤）は別成分
   if (/エタノールアミ|ethanolamine|ethanolamide/.test(norm)) return false;
-  if (norm.includes('エタノール')) return true;
+  // 「ブトキシエタノール」「メルカプトエタノール」「〜ビスエタノール」は別の溶剤・アルカリ・染料
+  if (norm.includes('エタノール')) return hasOccurrenceNotAfter(norm, 'エタノール', /(キシ|アミノ|メルカプト|チオ|フェニル|クロロ|ブロモ|ビス)$/);
   // 先頭一致のみ（セチルアルコール・ベンジルアルコール等の「〜アルコール」を拾わない）
   return (
     /^(sd|変性|無水|含水|醸造|発酵|植物性|エチル)?アルコール/.test(norm) ||
@@ -67,7 +69,7 @@ function hasOccurrenceNotAfter(text: string, needle: string, before: RegExp): bo
  * 部分一致させない成分。名前を含む別成分が多い
  * （ジプロピレングリコール≠PG、エチルヘキシルグリセリン・ポリグリセリン≠グリセリン、次亜硫酸Na≠亜硫酸Na）
  */
-const EXACT_MATCH_ONLY = new Set(['propylene_glycol', 'glycerin', 'sulfites']);
+const EXACT_MATCH_ONLY = new Set(['propylene_glycol', 'glycerin', 'sulfites', 'rosin_esters']);
 /** 部分一致させない成分でも、この修飾語（「植物性」「(PG)」等）を除くと別名に一致すれば同じ成分とみなす */
 const QUALIFIER_PATTERN = /植物性|植物由来|天然|濃|vegetable|natural|pg|\d+(\.\d+)?%/g;
 /**
@@ -95,6 +97,11 @@ function aliasIsPartOf(item: KnownIngredient, normAlias: string, norm: string): 
     return norm.startsWith(normAlias) && ACID_SALT_SUFFIX.test(norm.slice(normAlias.length));
   }
 
+  // ゲラニルゲラニオールは、香料のゲラニオールとは別の成分
+  if (item.id === 'geraniol' && /ゲラニルゲラニオール|geranylgeraniol/.test(norm)) return false;
+  // 学名の後にエキス・水・種子油と書いた英語名は、果皮の精油ではない（日本語の「レモン果実エキス」と同じく、ルールの評価にする）
+  if (item.id === 'citrus_oils' && /^citrus/.test(norm) && /extract|water$|juice|seedoil$|ferment|filtrate/.test(norm)) return false;
+
   // 精油・エキス系
   if (item.category === 'essential_oil' && norm.includes(normAlias)) {
     return true;
@@ -113,6 +120,8 @@ function aliasIsPartOf(item: KnownIngredient, normAlias: string, norm: string): 
   // 果汁の発酵液・ろ過物は、果汁そのものの報告（日光での皮膚炎）の対象ではない（ルールの発酵物の評価にする）
   if (item.id === 'citrus_juice' && /発酵|ferment|filtrate|ろ過|培養/.test(norm)) return false;
 
+  // フェノキシイソプロパノール（防腐剤）・ジイソプロパノールアミン（アルカリ剤）は、イソプロパノールではない
+  if (item.id === 'isopropanol' && /フェノキシイソプロパノール|イソプロパノールアミ|phenoxyisopropanol|isopropanolami|ゲラニルイソプロパノール/.test(norm)) return false;
   // 有効成分（グリチルリチン酸2K, アラントイン, ナイアシンアミド）
   if (norm.includes(normAlias) && normAlias.length >= 4) {
     // 水酸化亜鉛・過酸化亜鉛・水酸化チタンは紫外線散乱剤の酸化亜鉛・酸化チタンではない
@@ -209,6 +218,10 @@ function matchKnownIngredient(rawName: string): KnownIngredient | undefined {
 
   // 加水分解コムギデンプンはタンパク質ではない（加水分解コムギの事例はタンパク質の成分）
   if (/加水分解(コムギ|小麦)(でんぷん|デンプン)|hydrolyzedwheatstarch/.test(norm)) return undefined;
+
+  // 染毛剤の染料（「〜硫酸塩」「2,4-ジアミノフェノキシエタノールHCl」）は、洗浄成分・フェノキシエタノールより先に
+  const hairDye = hairDyeIdOf(norm);
+  if (hairDye) return KNOWN_INGREDIENTS.find((i) => i.id === hairDye);
 
   // 2. 特殊ケースの除外ルール
   // 「フェノキシエタノール」は「エタノール」ではない

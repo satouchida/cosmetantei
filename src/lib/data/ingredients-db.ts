@@ -1,5 +1,6 @@
 import 'server-only';
 import { KnownIngredient, ReferenceLink } from '../types';
+import { DESIGNATED_LIST_REFERENCE, DESIGNATED_NOTICE_REFERENCE } from './labeling-designated-jp';
 
 /**
  * 既知成分の辞書。リスク度と説明文は出典（sources）と照合済み。
@@ -16,7 +17,7 @@ const REVIEWED_2026_12_03 = '2026-12-03';
 /** 2026-12-07：お店の成分表示で評価の無かった名前（防腐剤・陽イオン界面活性剤・メントール等。docs/plans/moisturising-gel-drop.md） */
 const REVIEWED_2026_12_07 = '2026-12-07';
 
-/** 2026-12-28：亜硫酸塩（名前の「硫酸」から、洗浄成分と説明していた） */
+/** 2026-12-28：亜硫酸塩・染毛剤の染料など、名前の一部から別の成分と説明していた成分 */
 const REVIEWED_2026_12_28 = '2026-12-28';
 
 const UV_ABSORBER_ADVICE =
@@ -69,6 +70,40 @@ const REF = {
     title: '日本化粧品工業連合会「医薬部外品の成分表示名称リスト」(平成20年3月25日版)',
     url: 'https://www.jcia.org/user/common/download/business/ingredients/qdlnl.pdf',
   },
+  dermnetPpd: {
+    title: 'DermNet. Paraphenylenediamine and hair dye contact allergy',
+    url: 'https://dermnetnz.org/topics/allergy-to-paraphenylenediamine',
+  },
+  dermDigestPtds2025: {
+    title: 'The Dermatology Digest. Toluene-2,5-diamine sulfate: ACDS 2025 Allergen of the Year',
+    url: 'https://thedermdigest.com/hair-dye-alternative-named-allergen-of-the-year/',
+  },
+  tgaDiaminophenoxyethanol: {
+    title: 'TGA (Australia). Final decision on 2,4-diaminophenoxyethanol hydrochloride (2017): moderate skin sensitiser, hair dyes',
+    url: 'https://tga.gov.au/resources/publication/scheduling-decisions-final/scheduling-delegates-final-decisions-january-2017/14-24-diaminophenoxyethanol-hydrochloride',
+  },
+  dermnetPersulfate: {
+    title: 'DermNet. Allergy to ammonium persulfate',
+    url: 'https://dermnetnz.org/topics/allergy-to-ammonium-persulfate',
+  },
+  ansesPersulfates: {
+    title: 'ANSES recommends restricting persulphates (ammonium, potassium, sodium) in hair products',
+    url: 'https://www.anses.fr/en/node/139363',
+  },
+  nacdgBenzophenones: {
+    title: 'North American Contact Dermatitis Group. Patch testing to benzophenone-3 and -4, 2013-2020 (19,618 patients)',
+    url: 'https://scholars.duke.edu/publication/1569407',
+  },
+  dermnetRosin: { title: 'DermNet. Rosin allergy', url: 'https://dermnetnz.org/topics/rosin-allergy' },
+  esterGums2001: {
+    title: 'Bonamonte D et al. Contact allergy to ester gums in cosmetics. Contact Dermatitis 2001',
+    url: 'https://www.researchgate.net/publication/11794820_Contact_allergy_to_ester_gums_in_cosmetics',
+  },
+  cosmileBetaineSalicylate: {
+    title: 'COSMILE Europe. Betaine Salicylate (functions: antimicrobial, keratolytic)',
+    url: 'https://cosmileeurope.eu/inci/detail/1649/betaine-salicylate/',
+  },
+  dermnetPropolis: { title: 'DermNet. Contact allergy to propolis', url: 'https://dermnetnz.org/topics/contact-allergy-to-propolis' },
   sccnfpSulfites: {
     title: 'SCCNFP Opinion on inorganic sulfites and bisulfites (SCCNFP/0648/03, final, 18 March 2003)',
     url: 'https://ec.europa.eu/health/archive/ph_risk/committees/sccp/documents/out_200.pdf',
@@ -551,7 +586,8 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     id: 'methylisothiazolinone',
     nameJa: 'メチルイソチアゾリノン (MI/MIT)',
     nameEn: 'Methylisothiazolinone',
-    aliases: ['メチルイソチアゾリノン', 'methylisothiazolinone', 'mit'],
+    // 告示・別表の化学名も同じ成分（「未評価」になっていた）
+    aliases: ['メチルイソチアゾリノン', 'methylisothiazolinone', 'mit', 'メチルイソチアゾリンオン', '2-メチル-4-イソチアゾリン-3-オン'],
     category: 'preservative',
     riskLevel: 'high_irritant',
     reasonJa: '接触アレルギーの増加が問題になった防腐剤。EUでは洗い流さない化粧品への配合が禁止され、洗い流す製品も0.0015%までに制限されています。',
@@ -563,7 +599,7 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     id: 'methylchloroisothiazolinone',
     nameJa: 'メチルクロロイソチアゾリノン (MCI)',
     nameEn: 'Methylchloroisothiazolinone',
-    aliases: ['メチルクロロイソチアゾリノン', 'methylchloroisothiazolinone', 'mci', 'kathon cg', 'メチルクロロイソチアゾリノン・メチルイソチアゾリノン液'],
+    aliases: ['メチルクロロイソチアゾリノン', 'methylchloroisothiazolinone', 'mci', 'kathon cg', 'メチルクロロイソチアゾリノン・メチルイソチアゾリノン液', 'メチルクロロイソチアゾリンオン', '5-クロロ-2-メチル-4-イソチアゾリン-3-オン'],
     category: 'preservative',
     riskLevel: 'high_irritant',
     reasonJa: 'MIとの混合物として使われる、感作性の高い防腐剤です。',
@@ -582,6 +618,72 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     sensitiveSkinAdviceJa: '日本・EUとも配合上限は1%です。',
     sources: [REF.sccsPhenoxyethanol, REF.jpCosmeticStandard],
     reviewedAt: REVIEWED,
+  },
+  {
+    // 塩の書き方が多いので、名前は data/hair-dyes.ts で見分ける（ingredient-match.ts）
+    id: 'hair_dye_ppd',
+    nameJa: 'パラフェニレンジアミン・トルエン-2,5-ジアミン',
+    nameEn: 'p-Phenylenediamine / Toluene-2,5-Diamine (Hair Dye)',
+    aliases: ['パラフェニレンジアミン', 'トルエン-2,5-ジアミン', 'p-phenylenediamine', 'toluene-2,5-diamine'],
+    category: 'other',
+    riskLevel: 'high_irritant',
+    reasonJa: '髪を染める染毛剤の染料です。かぶれ（接触アレルギー）の原因として知られ、まぶた・頭皮・顔などが強く腫れることがあります。一度アレルギーになると、一生続くことが多いとされています。トルエン-2,5-ジアミン硫酸塩は、米国接触皮膚炎学会の2025年「今年のアレルゲン」です。',
+    sensitiveSkinAdviceJa: '染毛剤でかぶれたことがある場合は避けてください。パラフェニレンジアミンにアレルギーのある人の約半数は、トルエン-2,5-ジアミンにも反応するとされています。',
+    sources: [REF.dermnetPpd, REF.dermDigestPtds2025, REF.acdsAllergenOfTheYear, DESIGNATED_LIST_REFERENCE],
+    reviewedAt: REVIEWED_2026_12_28,
+  },
+  {
+    // 名前は data/hair-dyes.ts で見分ける
+    id: 'hair_dye_intermediates',
+    nameJa: 'アミノフェノール類・2,4-ジアミノフェノキシエタノール等',
+    nameEn: 'Hair Dye Intermediates (Aminophenols, 2,4-Diaminophenoxyethanol)',
+    aliases: ['パラアミノフェノール', 'メタアミノフェノール', '2,4-ジアミノフェノキシエタノールHCl', '2,4-diaminophenoxyethanol hcl'],
+    category: 'other',
+    riskLevel: 'moderate_irritant',
+    reasonJa: '髪を染める染毛剤の染料に使われる成分です。名前に「硫酸」「フェノキシエタノール」とあっても、洗浄成分や防腐剤ではありません。アレルギーなどの皮膚障害を起こすおそれのある製品を避けられるよう、医薬部外品で名前の表示が義務付けられている成分（表示指定成分）です。',
+    sensitiveSkinAdviceJa: '染毛剤でかぶれたことがある場合は避けてください。',
+    sources: [DESIGNATED_NOTICE_REFERENCE, DESIGNATED_LIST_REFERENCE, REF.tgaDiaminophenoxyethanol],
+    reviewedAt: REVIEWED_2026_12_28,
+  },
+  {
+    id: 'persulfates',
+    nameJa: '過硫酸塩（過硫酸アンモニウム・過硫酸K・過硫酸Na）',
+    nameEn: 'Persulfates (Ammonium, Potassium, Sodium Persulfate)',
+    aliases: ['過硫酸アンモニウム', '過硫酸K', '過硫酸Na', 'ammonium persulfate', 'potassium persulfate', 'sodium persulfate'],
+    category: 'other',
+    riskLevel: 'moderate_irritant',
+    reasonJa: '髪の色を抜く脱色剤（ブリーチ）に使われる酸化剤です。名前に「硫酸」とありますが、洗浄成分ではありません。かぶれ（接触アレルギー）、触れてすぐのかゆみ・赤み・腫れ（じんましん）、粉を吸い込んだときのぜんそくが報告されています。',
+    sensitiveSkinAdviceJa: '脱色剤でかぶれやじんましん、息苦しさが出たことがある場合は避けてください。',
+    sources: [REF.dermnetPersulfate, REF.ansesPersulfates],
+    reviewedAt: REVIEWED_2026_12_28,
+  },
+  {
+    // 名前の一部では照合しない（英語の「rosin」は「tyrosine」にも入る）
+    id: 'rosin_esters',
+    nameJa: 'ロジン・ロジン酸グリセリル等（松やにの成分）',
+    nameEn: 'Rosin and Rosin Esters (Colophonium, Glyceryl Rosinate)',
+    aliases: [
+      'ロジン', '水添ロジン', 'ロジン酸グリセリル', '水添ロジン酸グリセリル', 'ロジン酸ペンタエリスリチル', '水添ロジン酸ペンタエリスリチル', 'コロホニウム',
+      'rosin', 'colophonium', 'hydrogenated rosin', 'glyceryl rosinate', 'glyceryl hydrogenated rosinate', 'pentaerythrityl rosinate', 'pentaerythrityl hydrogenated rosinate',
+    ],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa: '松やに（ロジン）と、ロジンから作る成分です。口紅や脱毛ワックスなどに使われ、化粧品でのかぶれ（接触アレルギー）が報告されています。',
+    sensitiveSkinAdviceJa: '松やにを使った製品や、口紅・脱毛ワックスでかぶれたことがある場合は、全成分表示で確認したい成分の一つです。',
+    sources: [REF.dermnetRosin, REF.esterGums2001],
+    reviewedAt: REVIEWED_2026_12_28,
+  },
+  {
+    id: 'propolis',
+    nameJa: 'プロポリスエキス',
+    nameEn: 'Propolis (Extract)',
+    aliases: ['プロポリス', 'プロポリスエキス', 'propolis', 'propolis extract'],
+    category: 'other',
+    riskLevel: 'low_caution',
+    reasonJa: 'ミツバチが木の芽の樹脂などから作る成分です。かぶれ（接触アレルギー）の原因として知られ、ヨーロッパの皮膚科のパッチテストでは、検査を受けた人の1.2〜6.6%が陽性でした。',
+    sensitiveSkinAdviceJa: 'プロポリスや蜂の産物でかぶれたことがある場合は避けてください。クリームやリップのほか、歯磨きにも使われます。',
+    sources: [REF.dermnetPropolis],
+    reviewedAt: REVIEWED_2026_12_28,
   },
   {
     // 名前の一部では照合しない（「次亜硫酸Na」は別の成分。ingredient-match.ts の EXACT_MATCH_ONLY）
@@ -665,6 +767,18 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     reviewedAt: REVIEWED,
   },
   {
+    id: 'betaine_salicylate',
+    nameJa: 'サリチル酸ベタイン（ベタインサリチル酸）',
+    nameEn: 'Betaine Salicylate',
+    aliases: ['サリチル酸ベタイン', 'ベタインサリチル酸', 'betaine salicylate'],
+    category: 'potent_active',
+    riskLevel: 'active_caution',
+    reasonJa: 'サリチル酸とベタインから作られ、古い角質を取り除く目的で使われる成分です。名前に「ベタイン」とありますが、洗浄成分ではありません。',
+    sensitiveSkinAdviceJa: '濃度や使う頻度によっては、サリチル酸と同じように乾燥や刺激の原因になることがあります。肌荒れ中は使用を控えてください。',
+    sources: [REF.cosmileBetaineSalicylate],
+    reviewedAt: REVIEWED_2026_12_28,
+  },
+  {
     id: 'glycolic_acid',
     nameJa: 'グリコール酸（AHA）',
     nameEn: 'Glycolic Acid (AHA)',
@@ -707,13 +821,45 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     id: 'oxybenzone',
     nameJa: 'オキシベンゾン-3',
     nameEn: 'Benzophenone-3 / Oxybenzone',
-    aliases: ['オキシベンゾン-3', 'オキシベンゾン', 'ベンゾフェノン-3', 'oxybenzone', 'benzophenone-3'],
+    aliases: ['オキシベンゾン-3', 'オキシベンゾン', 'ベンゾフェノン-3', 'oxybenzone', 'benzophenone-3', '2-ヒドロキシ-4-メトキシベンゾフェノン', '2-hydroxy-4-methoxybenzophenone'],
     category: 'uv_filter',
     riskLevel: 'high_irritant',
     reasonJa: '紫外線吸収剤の中でも、接触アレルギーや光アレルギーの原因として知られる成分です（ベンゾフェノン類は米国接触皮膚炎学会の2014年「今年のアレルゲン」）。',
     sensitiveSkinAdviceJa: '日本の化粧品基準では洗い流さない製品で5%まで。EUでも2022年に配合上限が引き下げられました。',
     sources: [REF.acdsAllergenOfTheYear, REF.jpCosmeticStandard, REF.euUvFilters2022],
     reviewedAt: REVIEWED,
+  },
+  {
+    // 日本の表示名称は「オキシベンゾン-n」、INCI 名は「Benzophenone-n」。どちらの書き方でも同じ評価にする
+    id: 'benzophenone_4',
+    nameJa: 'オキシベンゾン-4 / ベンゾフェノン-4（ナトリウム塩の-5を含む）',
+    nameEn: 'Benzophenone-4 / Sulisobenzone (and its sodium salt, Benzophenone-5)',
+    aliases: [
+      'オキシベンゾン-4', 'ベンゾフェノン-4', 'benzophenone-4', 'sulisobenzone', 'ヒドロキシメトキシベンゾフェノンスルホン酸', 'ヒドロキシメトキシベンゾフェノンスルホン酸三水塩',
+      'オキシベンゾン-5', 'ベンゾフェノン-5', 'benzophenone-5', 'ヒドロキシメトキシベンゾフェノンスルホン酸ナトリウム',
+    ],
+    category: 'uv_filter',
+    riskLevel: 'high_irritant',
+    reasonJa: '紫外線吸収剤のベンゾフェノン類の一つです。北米の皮膚科のパッチテスト（2013〜2020年、19,618人）では、オキシベンゾン-4で1.6%の人が陽性になり、オキシベンゾン-3（0.5%）より高い割合でした。ベンゾフェノン類は、米国接触皮膚炎学会の2014年「今年のアレルゲン」です。',
+    sensitiveSkinAdviceJa: '日焼け止めなどでかぶれたことがある場合に、確認したい成分の一つです。「オキシベンゾン-4」と「ベンゾフェノン-4」は同じ成分です。',
+    sources: [REF.nacdgBenzophenones, REF.acdsAllergenOfTheYear, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_28,
+  },
+  {
+    id: 'benzophenones_other',
+    nameJa: 'オキシベンゾン-1・-2・-6・-9（ベンゾフェノン-1・-2・-6・-9）',
+    nameEn: 'Benzophenone-1, -2, -6, -9',
+    aliases: [
+      'オキシベンゾン-1', 'ベンゾフェノン-1', 'benzophenone-1', 'ジヒドロキシベンゾフェノン', 'オキシベンゾン-2', 'ベンゾフェノン-2', 'benzophenone-2', 'テトラヒドロキシベンゾフェノン',
+      'オキシベンゾン-6', 'ベンゾフェノン-6', 'benzophenone-6', 'ジヒドロキシジメトキシベンゾフェノン',
+      'オキシベンゾン-9', 'ベンゾフェノン-9', 'benzophenone-9', 'ジヒドロキシジメトキシベンゾフェノンジスルホン酸ナトリウム',
+    ],
+    category: 'uv_filter',
+    riskLevel: 'high_irritant',
+    reasonJa: '紫外線吸収剤のベンゾフェノン類の一つです。ベンゾフェノン類は、接触アレルギーの原因として、米国接触皮膚炎学会の2014年「今年のアレルゲン」に選ばれました。報告はオキシベンゾン-3と-4のもので、この成分だけの報告は確かめていません。',
+    sensitiveSkinAdviceJa: '日焼け止めなどでかぶれたことがある場合に、確認したい成分の一つです。',
+    sources: [REF.acdsAllergenOfTheYear, REF.nacdgBenzophenones, REF.jpCosmeticStandard],
+    reviewedAt: REVIEWED_2026_12_28,
   },
   {
     id: 'octocrylene',

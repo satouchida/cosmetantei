@@ -1,6 +1,7 @@
 import { KnownIngredient } from '../types';
 import { foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
 import { japaneseNameFor } from './canonical-ingredient';
+import { findDesignatedEntry } from './jp-designated';
 import { isRatedAsUvAbsorber } from './uv-absorber';
 
 /**
@@ -111,6 +112,9 @@ const POLYOL_NAME =
 /** 韓国語の多価アルコール（つづりをそろえた形。POLYOL_NAME と同じ範囲で、ほかのグリコール類は「未評価」） */
 const POLYOL_NAME_KO =
   /^농?글리세린$|^(디|폴리)글리세린\d*$|^(1,?[23])?(부틸렌|펜틸렌|헥실렌|디프로필렌|프로필렌)글리콜$|^(1,?[2-5])?(메틸)?(프로판|펜탄|헥산)디올$|^폴리에틸렌글리콜\d*$/;
+
+/** 名前に「〜硫酸」とあるが洗浄成分ではないもの：多糖（コンドロイチン硫酸 等）、ビタミンC誘導体、グルコサミン、コレステロールの硫酸エステル */
+const NOT_A_SULFATE_CLEANSER = /コンドロイチン|デキストラン|ケラタン|ヘパリン|フコイダン|デルマタン|ヘパラン|アスコルビ[ルン]酸?硫酸|グルコサミン|コレステ(リル|ロール)硫酸/;
 
 /** 天然保湿因子（NMF）にも含まれるアミノ酸・保湿成分（単独の名前のときだけ） */
 const NMF_NAMES = [
@@ -279,11 +283,13 @@ const PROTEIN_MOISTURIZER = /^(水溶性|加水分解|可溶性|サクシノイ�
 
 /** 肌の脂質に近い成分（ステロール・リン脂質・スフィンゴ脂質） */
 const SKIN_LIPID =
-  /^コレステロール|^(フィト|ダイズ)ステロール|フィトスフィンゴシン$|^スフィンゴ脂質$|^(水添)?(リゾ)?レシチン$|^水酸化レシチン$|スフィンゴ糖脂質$|^(水添)?(大豆)?リン脂質$/;
+  /^コレステロール(?!硫酸)|^(フィト|ダイズ)ステロール|フィトスフィンゴシン$|^スフィンゴ脂質$|^(水添)?(リゾ)?レシチン$|^水酸化レシチン$|スフィンゴ糖脂質$|^(水添)?(大豆)?リン脂質$/;
 
 /** 防腐剤・防腐を助ける成分（配合上限は化粧品基準が成分のカードに出す） */
 const PRESERVATIVE_NAMES = new Set([
   'クロルフェネシン',
+  'フェノキシイソプロパノール',
+  'phenoxyisopropanol',
   '安息香酸',
   '安息香酸na',
   '安息香酸ナトリウム',
@@ -299,6 +305,12 @@ const PRESERVATIVE_NAMES = new Set([
   'sodiumbenzoate',
   'caprylylglycol',
 ]);
+
+/** 防腐剤の酸とその塩（「ソルビン酸」と「ソルビン酸カリウム」を同じ評価にする） */
+const PRESERVATIVE_ACID = /^((安息香酸|ソルビン酸|デヒドロ酢酸)(na|k|ナトリウム|カリウム|塩類?)?|benzoicacid|sorbicacid|dehydroaceticacid)$/;
+
+/** 表示指定成分であることだけを理由に「軽度の注意」にした成分の名前（ルール 21c。総合判定は1つでも「注意」にする） */
+export const DESIGNATED_RATING_NAME = 'Designated Ingredient (Label Disclosure Required)';
 
 /**
  * Layer 2: 化粧品化学・皮膚科学ルールベース動的推論エンジン
@@ -369,7 +381,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     isLaurylSulfate ||
     // 日本語名はアルキル基が「硫酸」の前に付く。「硫酸Mg」「硫酸Na」「無水硫酸Na」（塩）や多糖の硫酸エステルは除く。
     // 「亜硫酸」「チオ硫酸」は「硫酸」とは別の物（還元剤。亜硫酸塩は成分DB、チオ硫酸塩は 2b）
-    (/(?<!亜|チオ|無水|乾燥)硫酸/.test(norm) && !norm.startsWith('硫酸') && !/コンドロイチン|デキストラン|ケラタン|ヘパリン|フコイダン/.test(norm)) ||
+    (/(?<!亜|チオ|無水|乾燥)硫酸/.test(norm) && !norm.startsWith('硫酸') && !NOT_A_SULFATE_CLEANSER.test(norm)) ||
     /(lauryl|laureth|myristyl|myreth|cetyl|cetearyl|coco|coceth|pareth|trideceth|tridecyl|decyl|octyl|alkyl|ethylhexyl)(ether)?\d*sulfate/.test(norm) ||
     /(オレフィン|アルキルベンゼン|ドデシルベンゼン).*スルホン酸|(olefin|benzene)sulfonate/.test(norm) ||
     /(라우레스|미리스틸|미레스|세틸|세테아릴|코코|파레스|데실|옥틸|알킬)설페이트|(올레핀|벤젠)설포네이트/.test(norm)
@@ -497,7 +509,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
 
   // 8b. 安定型のビタミンC誘導体（アスコルビン酸そのものは成分DB）。脂肪酸（パルミチン酸アスコルビル）・シリコーン（〜シラノールペクチン）・
   //     トコフェリルのルールより先に見る
-  if (/アスコルビル|エチルアスコルビン酸/.test(norm)) {
+  if (/アスコルビル|エチルアスコルビン酸|アスコルビン酸硫酸/.test(norm)) {
     return {
       ...base,
       nameEn: 'Vitamin C Derivative',
@@ -574,6 +586,8 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     norm === 'tea' ||
     norm === 'triethanolamine' ||
     norm === 'トリエタノールアミン' ||
+    // ジイソプロパノールアミン・トリイソプロパノールアミン（TEA と同じアルカリ剤。イソプロパノールではない）
+    /^((ジ|トリ)イソプロパノールアミン|(di|tri)isopropanolamine|dipa|tipa)$/.test(norm) ||
     norm.includes('アルギニン') ||
     norm.includes('potassiumhydroxide') ||
     norm.includes('sodiumhydroxide')
@@ -779,8 +793,9 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     norm.includes('プロテアーゼ') ||
     norm.includes('リパーゼ') ||
     norm.includes('スブチリシン') ||
-    norm.includes('酵素') ||
-    norm.includes('enzyme')
+    // 「補酵素Q10」「Coenzyme Q10」（ユビキノン）と、酵素で処理した別の成分（「酵素処理イソクエルシトリン」）は酵素ではない
+    (norm.includes('酵素') && !/補酵素|酵素(処理|分解)/.test(norm)) ||
+    (norm.includes('enzyme') && !norm.includes('coenzyme'))
   ) {
     return {
       ...base,
@@ -812,7 +827,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     norm === 'amp' ||
     norm.includes('トコフェリル') ||
     norm === 'トコトリエノール' ||
-    norm === 'ユビキノン' ||
+    /^(ユビキノン|ユビデカレノン|(コエンザイム|補酵素|coenzyme)q10|ubiquinone|ubidecarenone)$/.test(norm) ||
     norm === 'フェルラ酸' ||
     /^(メタ)?リン酸(水素)?\d?(na|k|ナトリウム|カリウム)$/.test(norm)
   ) {
@@ -929,7 +944,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
   }
 
   // 20i. 防腐剤・防腐を助ける成分
-  if (PRESERVATIVE_NAMES.has(norm)) {
+  if (PRESERVATIVE_NAMES.has(norm) || PRESERVATIVE_ACID.test(norm)) {
     return {
       ...base,
       nameEn: 'Preservative / Preservative Booster',
@@ -973,6 +988,30 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       riskLevel: 'low_caution',
       reasonJa: '保湿や肌を整える目的で配合される、植物・発酵由来の成分です。',
       sensitiveSkinAdviceJa: '天然由来成分ですが、植物固有の成分に対して稀にアレルギー反応を起こす体質の方もいます。初めて使う際は、腕の内側などで試してから使うことをおすすめします。',
+    };
+  }
+
+  // 21b. ブトキシエタノール（溶剤）。名前に「エタノール」とあるが、アルコールのエタノールではない
+  if (/^(2)?(ブトキシエタノール|butoxyethanol)$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Butoxyethanol (Solvent)',
+      category: 'other',
+      riskLevel: 'unknown',
+      reasonJa: '染毛剤やネイル製品などに使われる溶剤です。名前に「エタノール」とありますが、アルコールのエタノールとは別の成分です。刺激性は評価できていません。',
+      sensitiveSkinAdviceJa: '刺激性を判断できないため、気になる場合は、腕の内側などの目立たない部分で試してから使用してください。',
+    };
+  }
+
+  // 21c. ほかのルールに当たらない表示指定成分（告示第332号）。「未評価」のままだと、総合判定が「刺激成分は見当たらない」になっていた
+  if (findDesignatedEntry(norm)) {
+    return {
+      ...base,
+      nameEn: DESIGNATED_RATING_NAME,
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: 'アレルギーなどの皮膚障害を起こすおそれのある製品を避けられるよう、医薬部外品で名前の表示が義務付けられている成分（表示指定成分）です。刺激の強さは、成分ごとには評価できていません。',
+      sensitiveSkinAdviceJa: 'この成分で肌に合わなかったことがある場合は、避ける目安にしてください。',
     };
   }
 

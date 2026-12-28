@@ -16,7 +16,7 @@ test('340. uvAbsorberFree: true only for a complete label without UV absorbers (
   const { COSMETIC_STANDARD } = await import('../../src/lib/data/cosmetic-standards-jp');
   const flag = (ingredients: string[], extra: Partial<Product> = {}) => freeOfFlags(verifiedProduct({ ingredients, ...extra })).uvAbsorberFree;
 
-  assert.strictEqual(UV_ABSORBERS.length, 10);
+  assert.strictEqual(UV_ABSORBERS.length, 12);
   // 名前の絞り込みで、成分DBの名前・別名と別表第4の名前を1つも落とさない
   for (const k of UV_ABSORBERS) for (const name of [k.nameJa, k.nameEn, ...k.aliases]) assert.strictEqual(flag(['水', name]), false, name);
   for (const e of COSMETIC_STANDARD.filter((x) => x.table.startsWith('別表第4'))) {
@@ -80,11 +80,11 @@ test('341. UV-free, non-chemical and primer phrases reach the alternative search
     const r = alternativeRequestFromText(m)!;
     return [r.known.length, r.category, r.askedItem, r.unknownAvoid];
   };
-  assert.deepStrictEqual(parsed('ノンケミカル'), [10, 'sunscreen', undefined, undefined]);
-  assert.deepStrictEqual(parsed(UV_BUTTON), [10, 'sunscreen', undefined, undefined]);
-  assert.deepStrictEqual(parsed('化粧下地 紫外線吸収剤フリー'), [10, undefined, '化粧下地', undefined]);
-  assert.deepStrictEqual(parsed('BBクリーム 紫外線吸収剤フリー'), [10, 'foundation', undefined, undefined]);
-  assert.deepStrictEqual(parsed('石鹸で落ちるノンケミカル'), [10, 'sunscreen', undefined, undefined]);
+  assert.deepStrictEqual(parsed('ノンケミカル'), [12, 'sunscreen', undefined, undefined]);
+  assert.deepStrictEqual(parsed(UV_BUTTON), [12, 'sunscreen', undefined, undefined]);
+  assert.deepStrictEqual(parsed('化粧下地 紫外線吸収剤フリー'), [12, undefined, '化粧下地', undefined]);
+  assert.deepStrictEqual(parsed('BBクリーム 紫外線吸収剤フリー'), [12, 'foundation', undefined, undefined]);
+  assert.deepStrictEqual(parsed('石鹸で落ちるノンケミカル'), [12, 'sunscreen', undefined, undefined]);
 
   // 空白で分けて書いた名前を切らない・高級アルコールを「アルコール」と読まない
   assert.strictEqual(alternativeRequestFromText('ミネラル オイル フリー')!.unknownAvoid, undefined);
@@ -102,7 +102,7 @@ test('341. UV-free, non-chemical and primer phrases reach the alternative search
   assert.strictEqual(quickReplyIntent('🔍 知らない成分が入っていないコスメを探す'), undefined);
 });
 
-test('342. Chat replies: a UV-absorber question names all 10 absorbers and offers the group button, and a name search for a UV-free kind shows only checked UV-free products', async () => {
+test('342. Chat replies: a UV-absorber question names all 12 absorbers and offers the group button, and a name search for a UV-free kind shows only checked UV-free products', async () => {
   const { POST } = await import('../../src/app/api/chat/route');
   const { NextRequest } = await import('next/server');
   const { fitsRequestedKind, typeSearchRequest } = await import('../../src/lib/services/alternatives-service');
@@ -185,7 +185,7 @@ test('344. 「プチプラのノンケミカル」: an item word the AI says is 
   try {
     await withCloudflareEnv({ APP_CACHE }, async () => {
       const cheap = await resolveUnknownWords(alternativeRequestFromText('プチプラのノンケミカル')!);
-      assert.deepStrictEqual([cheap?.category, cheap?.kindWord, cheap?.known.length], ['sunscreen', undefined, 10]);
+      assert.deepStrictEqual([cheap?.category, cheap?.kindWord, cheap?.known.length], ['sunscreen', undefined, 12]);
       answer = null;
       const primer = await resolveUnknownWords(alternativeRequestFromText('ノンケミカルのメイクアップベース')!);
       assert.deepStrictEqual([primer?.category, primer?.kindWord], [undefined, 'メイクアップベース']);
@@ -557,4 +557,94 @@ test('359. Sulfites and thiosulfates are not explained as sulfate cleansers, and
   // カードの判定：香料・エタノールなどの無い製品は、ピロ亜硫酸Na だけで「刺激」にならない
   const card = analyzeProduct(verifiedProduct({ id: 'obf_t359', ingredients: ['水', 'グリセリン', 'ステアリン酸', 'ピロ亜硫酸Na'] }));
   assert.ok(!JSON.stringify(card).includes('陰イオン界面活性剤'));
+});
+
+test('360. Known allergens are not hidden: hair dyes, persulfates, benzophenones, rosin esters, betaine salicylate, propolis and unrated 表示指定成分 get a caution (label check 2026-12-28)', async () => {
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { findMatchingKnownIngredient } = await import('../../src/lib/analyzer/ingredient-match');
+  const { analyzeProduct } = await import('../../src/lib/analyzer/ingredient-analyzer');
+  const { mildCautionNames } = await import('../../src/lib/caution-reason');
+  const { isUvAbsorberName } = await import('../../src/lib/analyzer/uv-absorber');
+  const { DESIGNATED_INGREDIENTS } = await import('../../src/lib/data/labeling-designated-jp');
+  const rated = (name: string) => findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+  const check = (id: string, risk: string, names: string[]) => {
+    for (const name of names) assert.deepStrictEqual([rated(name).id, rated(name).riskLevel], [id, risk], name);
+  };
+  // 塩の書き方（前・後ろ・英語）が違っても同じ評価。洗浄成分・フェノキシエタノールにしない
+  check('hair_dye_ppd', 'high_irritant', ['パラフェニレンジアミン', '硫酸パラフェニレンジアミン', 'パラフェニレンジアミン硫酸塩', '塩酸パラフェニレンジアミン', 'トルエン-2,5-ジアミン硫酸塩', 'トルエン-2,5-ジアミン', 'p-Phenylenediamine', 'Toluene-2,5-Diamine Sulfate']);
+  check('hair_dye_intermediates', 'moderate_irritant', ['2,4-ジアミノフェノキシエタノールHCl', '塩酸2,4-ジアミノフェノキシエタノール', '2,4-Diaminophenoxyethanol HCl', 'パラアミノフェノール', '5-アミノオルトクレゾール硫酸塩', 'N-フェニルパラフェニレンジアミン', "硫酸2,2'-[(4-アミノフェニル)イミノ]ビスエタノール"]);
+  check('persulfates', 'moderate_irritant', ['過硫酸アンモニウム', '過硫酸K', '過硫酸ナトリウム', 'Ammonium Persulfate']);
+  assert.ok(!/界面活性剤/.test(rated('過硫酸アンモニウム').reasonJa));
+  check('phenoxyethanol', 'low_caution', ['フェノキシエタノール', 'Phenoxyethanol']);
+
+  // 同じ紫外線吸収剤は、日本の表示名称と INCI 名で同じ評価
+  for (const n of [1, 2, 3, 4, 5, 6, 9]) {
+    const [ja, inci, en] = [`オキシベンゾン-${n}`, `ベンゾフェノン-${n}`, `Benzophenone-${n}`].map(rated);
+    assert.ok(ja.id === inci.id && inci.id === en.id, `${n}: ${ja.id} ${inci.id} ${en.id}`);
+    assert.deepStrictEqual([ja.category, ja.riskLevel], ['uv_filter', 'high_irritant'], String(n));
+    assert.ok(isUvAbsorberName(`ベンゾフェノン-${n}`));
+  }
+  assert.notStrictEqual(rated('オキシベンゾン-4').id, 'oxybenzone');
+
+  check('rosin_esters', 'low_caution', ['ロジン', 'ロジン酸グリセリル', '水添ロジン酸グリセリル', 'Glyceryl Rosinate', 'Glyceryl Hydrogenated Rosinate']);
+  for (const name of ['チロシン', 'Tyrosine', 'Acetyl Tyrosine']) assert.notStrictEqual(rated(name).id, 'rosin_esters', name);
+  check('betaine_salicylate', 'active_caution', ['サリチル酸ベタイン', 'ベタインサリチル酸', 'Betaine Salicylate']);
+  for (const name of ['ラウリルベタイン', 'ココベタイン']) assert.match(rated(name).nameEn, /Mild Surfactant/, name);
+  check('propolis', 'low_caution', ['プロポリスエキス', 'プロポリス', 'Propolis Extract']);
+  assert.ok(!/植物/.test(rated('プロポリスエキス').reasonJa + rated('プロポリスエキス').sensitiveSkinAdviceJa));
+
+  // 表示指定成分に「未評価」は無い（告示の名前。名前が範囲を表すだけの項目を除く）
+  const unrated = DESIGNATED_INGREDIENTS.map((d) => d.nameJa).filter((n) => rated(n).riskLevel === 'unknown');
+  assert.ok(unrated.every((n) => /及び|塩類|限る|ホルモン|エステル/.test(n)), unrated.join('、'));
+  // 1つでも入っていれば、総合判定は「刺激成分は見当たりませんでした」にならない
+  const base = ['水', 'グリセリン', 'BG', 'キサンタンガム'];
+  const card = (...extra: string[]) => analyzeProduct(verifiedProduct({ id: `obf_t360_${extra[0] ?? 'base'}`, ingredients: [...base, ...extra] }));
+  assert.strictEqual(card().overallRiskLevel, 'safe');
+  for (const name of ['ラノリン', 'DMDMヒダントイン', 'イソプロピルメチルフェノール', 'レゾルシン']) {
+    const r = card(name);
+    assert.strictEqual(r.overallRiskLevel, 'caution', name);
+    assert.ok(r.summaryJa.includes('表示指定成分') && !r.summaryJa.includes('見当たりませんでした'), r.summaryJa);
+    assert.deepStrictEqual(mildCautionNames(r), [name]);
+  }
+  assert.strictEqual(card('パラフェニレンジアミン').overallRiskLevel, 'warning');
+  // 刺激の報告が少ないと評価済みの表示指定成分（セタノール等）と、評価済みの防腐剤は、今までどおり
+  assert.strictEqual(card('セタノール').overallRiskLevel, 'safe');
+  for (const name of ['ソルビン酸K', 'ソルビン酸', 'デヒドロ酢酸Na', 'デヒドロ酢酸']) assert.deepStrictEqual([rated(name).category, card(name).overallRiskLevel], ['preservative', 'safe'], name);
+});
+
+test('361. Look-alike names are not warned about: other solvents, English citrus extracts, geranylgeraniol, coenzyme Q10 and sulfate esters; the real ones keep their ratings (label check 2026-12-28)', async () => {
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { findMatchingKnownIngredient } = await import('../../src/lib/analyzer/ingredient-match');
+  const rated = (name: string) => findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+  const seen = (name: string) => [rated(name).category, rated(name).riskLevel];
+
+  assert.deepStrictEqual(seen('フェノキシイソプロパノール'), ['preservative', 'low_caution']);
+  assert.strictEqual(rated('ジイソプロパノールアミン').nameEn, rated('TEA').nameEn);
+  assert.strictEqual(rated('トリイソプロパノールアミン').nameEn, rated('TEA').nameEn);
+  assert.deepStrictEqual(seen('ブトキシエタノール'), ['other', 'unknown']);
+  assert.match(rated('ブトキシエタノール').reasonJa, /溶剤/);
+  for (const name of ['エタノール', '無水エタノール', '発酵エタノール', '変性アルコール', 'Alcohol Denat.', '30%エタノール水溶液', 'イソプロパノール', 'イソプロピルアルコール', 'Isopropyl Alcohol']) {
+    assert.deepStrictEqual(seen(name), ['drying_alcohol', 'moderate_irritant'], name);
+  }
+
+  // 英語の柑橘の名前は、日本語の名前と同じ評価。果皮の精油は今までどおり
+  for (const [en, ja] of [['Citrus Grandis Seed Extract', 'グレープフルーツ種子エキス'], ['Citrus Limon Fruit Extract', 'レモン果実エキス'], ['Citrus Aurantium Dulcis Peel Extract', 'オレンジ果皮エキス'], ['Citrus Aurantium Dulcis Flower Water', 'オレンジ花水']]) {
+    assert.deepStrictEqual(seen(en), seen(ja), en);
+  }
+  for (const name of ['Citrus Limon Peel Oil', 'Citrus Grandis Peel Oil', 'Citrus Aurantium Dulcis (Orange) Oil', 'オレンジ果皮油']) assert.deepStrictEqual(seen(name), ['essential_oil', 'high_irritant'], name);
+
+  assert.notStrictEqual(rated('ゲラニルゲラニオール').category, 'essential_oil');
+  assert.notStrictEqual(rated('Geranylgeraniol').category, 'essential_oil');
+  assert.deepStrictEqual(seen('ゲラニオール'), ['essential_oil', 'high_irritant']);
+
+  for (const name of ['Coenzyme Q10', '補酵素Q10', 'コエンザイムQ10', 'ユビデカレノン', 'Ubiquinone']) assert.deepStrictEqual(seen(name), seen('ユビキノン'), name);
+  assert.notStrictEqual(rated('酵素処理イソクエルシトリン').category, 'potent_active');
+  for (const name of ['パパイン', 'プロテアーゼ', '酵素']) assert.deepStrictEqual(seen(name), ['potent_active', 'active_caution'], name);
+
+  for (const name of ['アスコルビル硫酸2Na', 'アスコルビン酸硫酸2Na', 'グルコサミン硫酸塩', 'コレステリル硫酸Na', 'コレステロール硫酸Na', 'デルマタン硫酸Na', 'ヘパラン硫酸Na']) {
+    assert.notStrictEqual(rated(name).category, 'sulfate', name);
+  }
+  assert.strictEqual(rated('アスコルビル硫酸2Na').nameEn, rated('アスコルビルグルコシド').nameEn);
+  for (const name of ['ラウレス硫酸Na', 'ココ硫酸Na', 'セチル硫酸Na', 'ミレス硫酸Na', 'ドデシルベンゼンスルホン酸Na']) assert.deepStrictEqual(seen(name), ['sulfate', 'moderate_irritant'], name);
+  assert.deepStrictEqual(seen('ラウリル硫酸Na'), ['sulfate', 'high_irritant']);
 });

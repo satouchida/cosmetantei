@@ -381,7 +381,8 @@ test('72. Ingredient explanations: rules classify look-alike names correctly; th
     ['スルホコハク酸ラウリル2Na', 'low_caution', 'other'],
     // 保湿剤は名前を限って判定する
     ['ジエチレングリコール', 'unknown', 'other'],
-    ['チオグリコール酸アンモニウム', 'unknown', 'other'],
+    // 表示指定成分（告示第332号）。ほかのルールに当たらなくても「未評価」にしない
+    ['チオグリコール酸アンモニウム', 'low_caution', 'other'],
     ['エチルヘキシルグリセリン', 'low_caution', 'preservative'],
     ['ペンチレングリコール', 'safe', 'moisturizer'],
     ['Water/Aqua/Eau', 'safe', 'other'],
