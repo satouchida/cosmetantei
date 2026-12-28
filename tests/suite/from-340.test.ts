@@ -407,15 +407,18 @@ test('354. A card without alternatives searches the shops by itself: free shop A
   }
 });
 
-test('355. Lip and mask searches do not add 「ノンケミカル」, which almost no lip or mask listing says; the ingredient check still removes UV absorbers; other kinds keep the word', async () => {
+test('355. 「ノンケミカル」 is left out of mask searches, and of lip searches that already say 「無香料」, where it finds nothing; other lip searches and other kinds keep the word, and the ingredient check still removes UV absorbers', async () => {
   const { alternativeRequestFromProduct, shopTerms } = await import('../../src/lib/services/alternatives-service');
   const { alternativeGate } = await import('../../src/lib/analyzer/alternative-gate');
   const product = (category: Product['category'], name: string, extra: string[] = []) =>
     verifiedProduct({ id: `obf_t355_${name}`, name, brand: 'テスト', category, ingredients: ['スクワラン', 'グリセリン', 'オクトクリレン', ...extra] });
-  for (const [category, name] of [['other', 'テスト リップクリーム'], ['mask', 'テスト シートマスク']] as const) {
+  for (const [category, name, plain] of [['other', 'テスト リップクリーム', ['ノンケミカル']], ['mask', 'テスト シートマスク', []]] as const) {
     const req = alternativeRequestFromProduct(product(category, name));
-    assert.deepStrictEqual(shopTerms(req), [], name);
-    assert.deepStrictEqual(shopTerms(alternativeRequestFromProduct(product(category, name, ['香料']))), ['無香料'], name);
+    assert.deepStrictEqual(shopTerms(req), [...plain], name);
+    // 香料・精油を避けるときは、並び順にかかわらず「無香料」だけ
+    for (const scent of ['香料', 'ラベンダー油']) {
+      assert.deepStrictEqual(shopTerms(alternativeRequestFromProduct(product(category, name, [scent]))), ['無香料'], `${name} ${scent}`);
+    }
     const passes = alternativeGate(req.avoid);
     assert.strictEqual(passes(verifiedProduct({ ...product(category, name), id: 'obf_t355_a', ingredients: ['水', 'BG', 'エチルヘキシルトリアゾン'] })), false, name);
     assert.strictEqual(passes(verifiedProduct({ ...product(category, name), id: 'obf_t355_b', ingredients: ['水', 'BG', 'グリセリン'] })), true, name);
@@ -453,4 +456,45 @@ test('356. A shop description that says what a product does not contain is never
   // 「成分」のすぐあとから始まる本当の一覧は、今までどおり読む
   assert.strictEqual(cutIngredientBlock(`うるおいを与えます。成分${list} 内容量 50ml`), list);
   assert.strictEqual(cutIngredientBlock(`うるおいを与えます。成分はちみつ、${list} 内容量 50ml`), `はちみつ、${list}`);
+});
+
+test('357. A lip scrub is no alternative to a lip balm or lip color, and lip scrubs are only offered for a lip scrub', async () => {
+  const { categoryFromText, kindLabel, subKindFit, subKindFromText } = await import('../../src/lib/analyzer/product-category');
+  const { fitsKind } = await import('../../src/lib/analyzer/alternative-gate');
+  const { shopSearchLabel } = await import('../../src/lib/services/shop-alternatives');
+  for (const name of ['レブロン キス シュガースクラブ リップ', 'リップスクラブ', 'リップバーム シュガー スクラブ', 'Lip Scrub']) {
+    assert.strictEqual(categoryFromText(name), 'lip', name);
+    assert.strictEqual(subKindFromText('lip', name), 'lip_scrub', name);
+    for (const wanted of ['lip_care', 'lip_color', undefined] as const) {
+      assert.strictEqual(fitsKind({ category: 'lip', name }, 'lip', wanted), false, `${name} ${wanted}`);
+    }
+    assert.strictEqual(fitsKind({ category: 'lip', name }, 'lip', 'lip_scrub'), true, name);
+  }
+  // 本番で出た名前（2026-12-28）。リップの語が無くても、スクラブと分かる
+  assert.strictEqual(fitsKind({ category: 'lip', name: 'レブロン キスシュガースクラブ' }, 'lip', 'lip_care'), false);
+  assert.strictEqual(subKindFit('lip_scrub', 'lip_care', 'lip'), 'other');
+  assert.strictEqual(subKindFit('lip_scrub', undefined, 'lip'), 'other');
+  assert.strictEqual(subKindFromText('lip', 'ノンスクラブ リップクリーム'), 'lip_care');
+  // ほかの種類のスクラブ（洗顔料）は今までどおり
+  assert.strictEqual(subKindFromText('cleanser', '炭 スクラブ 洗顔'), 'face_wash');
+  assert.strictEqual(kindLabel('lip', 'lip_scrub'), 'リップスクラブ');
+  assert.strictEqual(shopSearchLabel('lip', 'lip_scrub'), 'リップスクラブ');
+});
+
+test('358. In a shop description, 「リモネン(+/-)マイカ」 is two ingredients; a marker at the start of a name and a compound name with 「(+/-)-」 are read as before', async () => {
+  const { ingredientsFromCaption } = await import('../../src/lib/services/shop-ingredients');
+  const { alternativeCautions, alternativeGate } = await import('../../src/lib/analyzer/alternative-gate');
+  const base = ['ヒマシ油', 'スクロース', 'シア脂', 'ミツロウ', 'グリセリン', 'スクワラン', 'トコフェロール'];
+  const read = async (tail: string) => (await ingredientsFromCaption(`全成分：${base.join('、')}、${tail} 内容量 3g`))?.ingredients.slice(base.length);
+  for (const mark of ['(+/-)', '（＋／－）', '[+/-]', '(+/−)', '(±)', ' (+/-) ']) {
+    assert.deepStrictEqual(await read(`リモネン${mark}マイカ、酸化チタン`), ['リモネン', 'マイカ', '酸化チタン'], mark);
+  }
+  const names = [...base, ...(await read('リモネン(+/-)マイカ'))!];
+  assert.deepStrictEqual(alternativeCautions(verifiedProduct({ ingredients: names })), ['リモネン']);
+  // くっついて見えなかった2つ目の成分も、避ける成分の確認に入る
+  const hidden = [...base, ...(await read('トコフェロール(+/-)オクトクリレン'))!];
+  assert.strictEqual(alternativeGate([{ nameJa: 'オクトクリレン' }])(verifiedProduct({ ingredients: hidden })), false);
+  // 項目の頭の印・化合物名の一部・終わりの印は、分け方を変えない
+  assert.deepStrictEqual(await read('リモネン、(+/-)マイカ、酸化チタン'), ['リモネン', '(+/-)マイカ', '酸化チタン']);
+  assert.deepStrictEqual(await read('(+/-)-リモネン、酢酸(±)-α-トコフェロール'), ['(+/-)-リモネン', '酢酸(±)-α-トコフェロール']);
 });

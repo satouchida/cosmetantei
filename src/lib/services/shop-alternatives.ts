@@ -120,6 +120,8 @@ const SUB_KIND_SEARCH: Partial<Record<AlternativeCategory, Partial<Record<SubKin
   // リップの種類のジャンルはリップクリーム（スキンケアの下）。口紅は、ベースメイク・メイクアップの下の「口紅・リップスティック」
   // （Yahoo!「口紅」）で探す（リップクリームのジャンルで「リップ」と探すと、口紅が出ない）
   lip: {
+    // リップスクラブは自分のジャンルが無いので、リップケアのジャンルの中で名前で探す
+    lip_scrub: { label: 'リップスクラブ', genre: GENRES.lip },
     lip_care: { label: 'リップクリーム', genre: GENRES.lip },
     lip_color: { label: '口紅', genre: { rakuten: 216600, yahoo: 1798 } },
   },

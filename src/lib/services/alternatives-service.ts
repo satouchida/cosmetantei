@@ -376,8 +376,14 @@ export function alternativeRequestFromProduct(product: Product, routine?: UserRo
   return excludingRegistered(req, registeredProducts(routine));
 }
 
-/** お店の商品名に「ノンケミカル」とほとんど書かれない種類 */
-const RARELY_NON_CHEMICAL: ReadonlySet<AlternativeCategory | undefined> = new Set<AlternativeCategory>(['lip', 'mask']);
+/**
+ * 「ノンケミカル」を足すと、お店の候補が無くなる検索か（どれも 2026-12-28 に本番で確認）
+ * - パック：商品名に「ノンケミカル」とほとんど書かれない。足さないと、0件が2〜3件になった
+ * - リップ：「無香料」と並べると0件。香料を避けないときは足す（足さないと、リップクリーム3件が2件になり、1件はスクラブだった）
+ */
+function nonChemicalFindsNothing(category: AlternativeCategory | undefined, avoidsFragrance: boolean): boolean {
+  return category === 'mask' || (category === 'lip' && avoidsFragrance);
+}
 
 /**
  * お店の検索語に足す決まった語（お店の商品名によく書かれる語だけ。多すぎると結果が減る）。
@@ -387,15 +393,16 @@ export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'
   const terms = new Set<string>();
   // 成分DBに無い語（「シリコン」）は、書かれた語に「フリー」（お店の商品名に多い言い方）。書かれた語を先に
   for (const word of req.unknownAvoid ?? []) terms.add(`${word}フリー`);
+  const isFragrance = (k: KnownIngredient) => k.category === 'fragrance' || k.category === 'essential_oil';
+  const skipNonChemical = nonChemicalFindsNothing(req.category, req.known.some(isFragrance));
   for (const k of req.known) {
-    if (k.category === 'fragrance' || k.category === 'essential_oil') terms.add('無香料');
+    if (isFragrance(k)) terms.add('無香料');
     else if (k.id === 'ethanol' || k.category === 'drying_alcohol') terms.add('アルコールフリー');
     // 酸化亜鉛・酸化チタンを避けるときも「ノンケミカル」。外すとエタノールの多いスプレーばかりになり、確かめられる商品が減った
     // （docs/plans/mineral-filter-terms-and-list-dedupe.md「Step 3」）
-    // リップとパックは、商品名に「ノンケミカル」と書く商品がほとんど無く、足すと候補が無くなる（2026-12-28 に本番で確認）。
-    // 語を足さないだけで、紫外線吸収剤を含む商品は今までどおり成分の確認で外す
+    // 語を足さないときも、紫外線吸収剤を含む商品は成分の確認で外す
     else if (k.category === 'uv_filter') {
-      if (!RARELY_NON_CHEMICAL.has(req.category)) terms.add('ノンケミカル');
+      if (!skipNonChemical) terms.add('ノンケミカル');
     }
     // お店の商品名に多い言い方（docs/plans/mineral-oil-avoid-request.md「Step 2」）
     else if (k.id === 'mineral_oil') terms.add('鉱物油フリー');
