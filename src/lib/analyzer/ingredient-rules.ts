@@ -1,6 +1,7 @@
 import { KnownIngredient } from '../types';
 import { foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
 import { japaneseNameFor } from './canonical-ingredient';
+import { isRatedAsUvAbsorber } from './uv-absorber';
 
 /**
  * 成分名の書き方（接尾辞・骨格・命名規則）から、成分の分類・注意の度合い・解説を決めるルール。
@@ -335,6 +336,20 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       riskLevel: 'moderate_irritant',
       reasonJa: '香りづけに使われる成分で、EUでは一定量以上を含む場合に成分名の表示が義務付けられている香料アレルゲンの一つです。',
       sensitiveSkinAdviceJa: '香料でかぶれた経験がある場合は注意が必要です。気になる場合は「無香料」の製品と比べてみてください。',
+    };
+  }
+
+  // 1b. 成分DBに無い紫外線吸収剤（化粧品基準の別表第4など）。名前にほかの成分の語が入っている（「〜エチルヘキサン酸グリセリル」
+  //     「〜トリメチルシロキシ〜」）ので、脂肪酸のエステル・シリコーンなどのルールより先に見る
+  if (isRatedAsUvAbsorber(norm)) {
+    return {
+      ...base,
+      nameEn: 'UV Absorber (Organic UV Filter)',
+      category: 'uv_filter',
+      riskLevel: 'low_caution',
+      reasonJa: '紫外線を吸収して、肌や製品に届く量を減らす紫外線吸収剤です。日焼け止めなどに使われます。',
+      sensitiveSkinAdviceJa:
+        '肌が敏感な時期は刺激を感じることがあります。日焼け止めで赤みやかゆみが出たことがある場合は、紫外線吸収剤を使わない「ノンケミカル」の製品と比べてみてください。',
     };
   }
 

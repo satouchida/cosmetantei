@@ -24,7 +24,7 @@ const MAY_BE_UV_ABSORBER =
 
 /** 成分DBにも別表第4にも無い書き方の紫外線吸収剤（海外の製品に多い物を含む） */
 const OTHER_UV_ABSORBER =
-  /オキシベンゾン|ベンゾフェノン\d|benzophenone\d|メトキシケイ[皮ヒ]酸|methoxycinnamate|ベンジリデンカンフル|benzylidenecamphor|ジメチルpaba|dimethylpaba|ジスリゾール|disulizole|ブタミドトリアゾン|butamidotriazone|ジフェニルトリアジン|diphenyltriazine|ジベンズイミダゾール|dibenzimidazole|シクロヘキセニリデン|cyclohexenylidene|アントラニル酸メンチル|menthylanthranilate|meradimate|サリチル酸tea|(?:tea|trolamine|triethanolamine)salicylate/;
+  /オキシベンゾン|ベンゾフェノン|benzophenone|メトキシケイ[皮ヒ]酸|methoxycinnamate|ジイソプロピルケイ[皮ヒ]酸|diisopropylcinnamate|ベンジリデンカンフル|benzylidenecamphor|ジメチルpaba|dimethylpaba|(?:エチル|プロピル|グリセリル|ethyl|propyl|glyceryl|peg25)paba|ジメチルアミノ安息香酸|dimethylaminobenzoate|オクチルトリアゾン|octyltriazone|ジメトキシベンジリデンジオキソイミダゾリジン|dimethoxybenzylidenedioxoimidazolidine|ジメトキシフェニル.*ペンタンジオン|dimethoxyphenyl.*pentanedione|ジスリゾール|disulizole|ブタミドトリアゾン|butamidotriazone|ジフェニルトリアジン|diphenyltriazine|ジベンズイミダゾール|dibenzimidazole|シクロヘキセニリデン|cyclohexenylidene|アントラニル酸メンチル|menthylanthranilate|meradimate|サリチル酸tea|(?:tea|trolamine|triethanolamine)salicylate/;
 
 /** 韓国語の紫外線吸収剤のうち、成分DBに無いもの（つづりをそろえた形。foldHangulSpelling） */
 const OTHER_UV_ABSORBER_KO =
@@ -44,6 +44,17 @@ export function isUvAbsorberName(raw: string): boolean {
   const known = findMatchingKnownIngredient(raw);
   if (known && isKnownAbsorber(known)) return true;
   return !!findStandardEntry(norm, abbreviateIngredientName(norm))?.table.startsWith('別表第4') || OTHER_UV_ABSORBER.test(norm);
+}
+
+/** フェルラ酸：別表第4に載っているが、化粧品では酸化防止剤としてもよく使われる */
+const FERULIC_ACID = /^(?:フェルラ酸|ferulicacid)$/;
+
+/**
+ * 名前のルール（ingredient-rules.ts）で「紫外線吸収剤」と評価する名前か。フェルラ酸だけの美容液を「紫外線吸収剤が入っている」と
+ * 言わないよう、フェルラ酸は酸化防止剤の評価のままにする（「紫外線吸収剤フリー」の印は、これまで通り付けない。isUvAbsorberName）
+ */
+export function isRatedAsUvAbsorber(name: string): boolean {
+  return isUvAbsorberName(name) && !FERULIC_ACID.test(normalizeIngredientName(name));
 }
 
 /** 避ける成分の ID が、成分DBの紫外線吸収剤をすべて含むか（「ノンケミカル」「紫外線吸収剤フリー」の依頼） */

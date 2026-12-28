@@ -173,16 +173,26 @@ function labelNotesFor(product: Product, undisclosedCount: number, standardFound
   return { labelNotesJa, standardNotes, labelReferences };
 }
 
-/** 総合リスク判定（刺激成分の検出が優先。検出が無くても、評価できた成分が少なければ「安全」とは判定しない） */
+/** 総合判定の理由になる、注意のある成分か（表示指定成分で引き上げただけの成分は数えない） */
+const isCautioned = (i: AnalyzedIngredient) => !i.raisedForLabel && i.riskLevel !== 'safe' && i.riskLevel !== 'unknown';
+
+/** 紫外線吸収剤が入っているか。紫外線散乱剤（酸化チタン・酸化亜鉛）は同じ uv_filter だが「刺激の報告が少ない」なので入らない */
+const hasUvAbsorber = (ingredients: AnalyzedIngredient[]) => ingredients.some((i) => i.category === 'uv_filter' && isCautioned(i));
+
+/**
+ * 総合リスク判定（刺激成分の検出が優先。検出が無くても、評価できた成分が少なければ「安全」とは判定しない）。
+ * 紫外線吸収剤は、「やや注意」が1つでも「注意」にする（ほかの「やや注意」の成分は3つから）
+ */
 function overallRiskOf(
   riskCounts: ProductAnalysisResult['riskCounts'],
+  uvAbsorber: boolean,
   evaluatedCount: number,
   undisclosedCount: number
 ): ProductAnalysisResult['overallRiskLevel'] {
   const unratedCount = riskCounts.unknown + undisclosedCount;
   if (riskCounts.high_irritant > 0 || riskCounts.moderate_irritant >= 2) {
     return 'warning';
-  } else if (riskCounts.moderate_irritant > 0 || riskCounts.active_caution > 0 || riskCounts.low_caution >= 3) {
+  } else if (riskCounts.moderate_irritant > 0 || riskCounts.active_caution > 0 || riskCounts.low_caution >= 3 || uvAbsorber) {
     return 'caution';
   } else if (evaluatedCount === 0 || unratedCount / (evaluatedCount + undisclosedCount) >= 0.5) {
     return 'insufficient_data';
@@ -235,6 +245,11 @@ function summaryFor(
   const unratedCount = riskCounts.unknown + undisclosedCount;
   let summaryJa = levelSummaryJa(overallRiskLevel, analyzedIngredients, isEstimatedFromMarketplaces);
 
+  // 紫外線吸収剤が入っていれば、総合判定が何でも書く（「注意」の要約が種類として書いたときは、くり返さない）
+  if (hasUvAbsorber(analyzedIngredients) && !summaryJa.includes('紫外線吸収剤')) {
+    summaryJa += ' 紫外線吸収剤が含まれています。';
+  }
+
   // 未評価・非表示の成分がある場合は「安全」と言い切らない
   if (unratedCount > 0 && overallRiskLevel !== 'insufficient_data') {
     const parts: string[] = [];
@@ -282,7 +297,7 @@ export function analyzeProduct(
     rated.wheatNames
   );
 
-  const overallRiskLevel = overallRiskOf(riskCounts, analyzedIngredients.length, undisclosedCount);
+  const overallRiskLevel = overallRiskOf(riskCounts, hasUvAbsorber(analyzedIngredients), analyzedIngredients.length, undisclosedCount);
   const summaryJa = summaryFor(overallRiskLevel, rated, undisclosedCount, isEstimatedFromMarketplaces);
 
   // 高リスク時は同じ種類の代替品を提示する。種類が分からなければ出さない（日焼け止めにリップを勧めない）

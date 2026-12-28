@@ -195,3 +195,65 @@ test('344. 「プチプラのノンケミカル」: an item word the AI says is 
     clearGatewayEnv();
   }
 });
+
+test('351. Every 別表第4 UV absorber is rated as a UV absorber (never 刺激の報告が少ない), also when its name contains an ester or silicone word; フェルラ酸 stays an antioxidant; scatterers and look-alike names keep their ratings', async () => {
+  const { COSMETIC_STANDARD } = await import('../../src/lib/data/cosmetic-standards-jp');
+  const { findMatchingKnownIngredient } = await import('../../src/lib/analyzer/ingredient-match');
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { isUvAbsorberName } = await import('../../src/lib/analyzer/uv-absorber');
+  const rate = (name: string) => findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+
+  const table = COSMETIC_STANDARD.filter((e) => e.table.startsWith('別表第4'));
+  assert.ok(table.length >= 34);
+  const tableNames = table.filter((e) => e.nameJa !== 'フェルラ酸').flatMap((e) => e.names);
+  // 成分表示の名前（表に名前の無い項目・表と書き方の違う項目・2026-12-28 の実際のサイトで見つけた名前）
+  const labelNames = [
+    'ジメトキシケイヒ酸エチルヘキサン酸グリセリル', 'トリメトキシケイヒ酸メチルビス(トリメチルシロキシ)シリルイソペンチル', 'ジイソプロピルケイヒ酸メチル',
+    'メトキシケイヒ酸イソプロピル', 'オクチルトリアゾン', 'エチルPABA', 'グリセリルPABA', 'Ethyl PABA', 'Methyl Diisopropylcinnamate', 'ジヒドロキシベンゾフェノン',
+    'ジメトキシベンジリデンジオキソイミダゾリジンプロピオン酸エチルヘキシル', '1-(3,4-ジメトキシフェニル)-4,4-ジメチル-1,3-ペンタンジオン', '호모살레이트',
+  ];
+  for (const name of [...tableNames, ...labelNames]) {
+    assert.ok(isUvAbsorberName(name), name);
+    const { category, riskLevel } = rate(name);
+    assert.strictEqual(category, 'uv_filter', name);
+    assert.ok(!['safe', 'unknown'].includes(riskLevel), `${name}: ${riskLevel}`);
+  }
+
+  assert.deepStrictEqual([rate('フェルラ酸').category, rate('フェルラ酸').riskLevel], ['other', 'safe']);
+  for (const name of ['酸化亜鉛', '酸化チタン']) assert.deepStrictEqual([rate(name).category, rate(name).riskLevel], ['uv_filter', 'safe'], name);
+  for (const name of ['サリチル酸ベンジル', '安息香酸Na', '安息香酸アルキル(C12-15)', 'エチルヘキサン酸セチル', 'ステアリン酸グリセリル', 'ジメチコン', 'ペンタンジオール']) {
+    assert.ok(!isUvAbsorberName(name) && rate(name).category !== 'uv_filter', name);
+  }
+});
+
+test('352. One UV absorber is enough for 「注意」 and the summary names 紫外線吸収剤, with or without AI ratings; a stronger headline still wins; labels with only 酸化亜鉛・酸化チタン stay 「刺激になりやすい成分なし」', async () => {
+  const { analyzeProduct, unratedIngredientNames } = await import('../../src/lib/analyzer/ingredient-analyzer');
+  const { normalizeIngredientName } = await import('../../src/lib/utils/ingredient-name');
+  const sun = (...ingredients: string[]) => verifiedProduct({ name: 'テスト UV ミルク', category: 'sunscreen', ingredients });
+  const pasted = '水、シクロペンタシロキサン、ホモサレート、グリセリン、BG、フェニルベンズイミダゾールスルホン酸、スクワラン、ヒアルロン酸Na、酸化亜鉛'.split('、');
+  const labels = [pasted, ['水', 'グリセリン', 'BG', 'ホモサレート'], ['水', 'グリセリン', 'BG', 't-ブチルメトキシジベンゾイルメタン', 'エチルヘキシルトリアゾン'], ['水', 'グリセリン', 'ジメトキシケイヒ酸エチルヘキサン酸グリセリル']];
+  const aiSafe = new Map(pasted.map((name) => [normalizeIngredientName(name), {
+    id: 'ai', nameJa: name, nameEn: name, aliases: [], category: 'other' as const, riskLevel: 'safe' as const, reasonJa: '', sensitiveSkinAdviceJa: '',
+  }]));
+  for (const label of labels) {
+    for (const ai of [undefined, aiSafe]) {
+      const analysis = analyzeProduct(sun(...label), ai);
+      assert.strictEqual(analysis.overallRiskLevel, 'caution', label.join('、'));
+      assert.ok(analysis.summaryJa.includes('紫外線吸収剤'), analysis.summaryJa);
+      assert.deepStrictEqual(unratedIngredientNames(analysis), [], label.join('、'));
+    }
+  }
+
+  // 強い判定はそのまま。要約に紫外線吸収剤も書く
+  const warning = analyzeProduct(sun('水', 'グリセリン', '香料', 'ホモサレート'));
+  assert.strictEqual(warning.overallRiskLevel, 'warning');
+  assert.ok(warning.summaryJa.includes('紫外線吸収剤'), warning.summaryJa);
+
+  for (const label of [['水', 'グリセリン', '酸化亜鉛', '酸化チタン'], ['水', 'グリセリン', 'BG', 'フェルラ酸']]) {
+    const analysis = analyzeProduct(sun(...label));
+    assert.strictEqual(analysis.overallRiskLevel, 'safe', label.join('、'));
+    assert.ok(!analysis.summaryJa.includes('紫外線吸収剤'), analysis.summaryJa);
+  }
+  // ほかの「やや注意」の成分は、これまで通り3つから
+  assert.strictEqual(analyzeProduct(sun('水', 'グリセリン', 'BG', 'フェノキシエタノール', 'メチルパラベン')).overallRiskLevel, 'safe');
+});
