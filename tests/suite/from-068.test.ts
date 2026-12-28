@@ -3768,6 +3768,37 @@ test('106. Alternatives from the shops: fixed search words and genre, ingredient
     assert.strictEqual(maskReq.searchParams.get('keyword'), 'シートマスク 無香料');
     assert.strictEqual(maskReq.searchParams.get('genreId'), '503020');
 
+    // 比較リストを送れば、その原因候補を含むお店の商品（フェノキシエタノールの入った r:6）は出さない。使えるコスメにもある成分は避けない
+    const listed = (id: string, ingredients: string[]) => verifiedProduct({ id, brand: 'テスト', name: `登録 ${id}`, ingredients });
+    const withRoutine = await post({
+      action: 'find_alternatives',
+      selectedProduct: scented,
+      routine: { badProducts: [listed('web_listed_bad', ['水', 'フェノキシエタノール'])], safeProducts: [], currentlyUsing: [] },
+    });
+    assert.ok(/「香料.*フェノキシエタノール/.test(withRoutine.reply) && !withRoutine.reply.includes('エラー'), withRoutine.reply);
+    assert.ok(!(withRoutine.productSuggestions ?? []).some((p: Product) => p.id === 'shoptext_rakuten_r:6'), JSON.stringify(withRoutine).slice(0, 300));
+    const cleared = await post({
+      action: 'find_alternatives',
+      selectedProduct: scented,
+      routine: { badProducts: [listed('web_listed_bad', ['水', 'フェノキシエタノール'])], safeProducts: [listed('web_listed_safe', ['水', 'フェノキシエタノール'])], currentlyUsing: [] },
+    });
+    assert.ok(cleared.productSuggestions.some((p: Product) => p.id === 'shoptext_rakuten_r:6'), 'An ingredient the user tolerates is not avoided');
+
+    // 依頼：分析した製品の成分が先。11件目以降の候補も避け、サンプルの製品は使わず、登録した製品は勧めない
+    const { alternativeRequestFromProduct, shopTerms, summarizeAlternatives } = await import('../../src/lib/services/alternatives-service');
+    const many = Array.from({ length: 14 }, (_, i) => `ナゾ成分${i}`);
+    const bad = listed('web_listed_many', ['香料', 'オキシベンゾン', ...many]);
+    const sample = { ...listed('sample_x', ['ナゾ成分サンプル']) };
+    const built = alternativeRequestFromProduct(scented, { badProducts: [bad, sample], safeProducts: [], currentlyUsing: [] });
+    const avoided = built.avoid.map((a) => a.nameJa);
+    const plain = alternativeRequestFromProduct(scented);
+    assert.deepStrictEqual(avoided.slice(0, plain.avoid.length), plain.avoid.map((a) => a.nameJa));
+    assert.ok(many.every((name) => avoided.includes(name)) && !avoided.includes('ナゾ成分サンプル'), avoided.join());
+    assert.strictEqual(new Set(avoided).size, avoided.length, 'No ingredient is listed twice');
+    assert.ok(built.excludeIds.includes(bad.id) && built.excludeProducts?.some((p) => p.id === bad.id));
+    assert.deepStrictEqual(shopTerms(built), shopTerms(plain), 'A UV filter from the lists is no search word for a mask');
+    assert.match(summarizeAlternatives(built, []), /などの成分を含まない.*などの原因候補の成分が無いか/s);
+
     // お店のキーが無ければ、今までの Web の探し方に戻る（お店には聞かない）
     for (const k of ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID']) delete process.env[k];
     requests.length = 0;

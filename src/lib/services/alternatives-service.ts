@@ -4,7 +4,7 @@ import { CulpritIngredient, KnownIngredient, PriceApiCredit, Product, UserRoutin
 import { analyzeProduct } from '../analyzer/ingredient-analyzer';
 import { findMatchingKnownIngredient, labelIngredients } from '../analyzer/ingredient-match';
 import { alternativeAvoidItems, avoidedIngredients, findSafeAlternatives, fitsKind, hasVerifiedIngredients } from '../analyzer/alternative-gate';
-import { performDifferentialAnalysis } from '../analyzer/differential-analysis';
+import { performDifferentialAnalysis, routineCulprits } from '../analyzer/differential-analysis';
 import {
   AlternativeCategory,
   candidateSubKind,
@@ -300,20 +300,25 @@ function commonMakeupWord(products: Product[]): string | undefined {
 
 /**
  * 1つの製品の分析から（分析カードの「同じ種類で原因成分を含まない商品を探す」）。サーバーで分析をやり直し、
- * そのカードと同じ成分を避ける。種類が分からなければ探さない
+ * そのカードと同じ成分を避ける。比較リストがあれば、その原因候補も避け、登録した製品は勧めない。
+ * お店の検索語は数が限られるので、分析した製品の成分を先に並べる。種類が分からなければ探さない
  */
-export function alternativeRequestFromProduct(product: Product): AlternativeRequest {
+export function alternativeRequestFromProduct(product: Product, routine?: UserRoutineState): AlternativeRequest {
   const analysis = analyzeProduct(product);
-  const avoid = alternativeAvoidItems(analysis.ingredients);
+  const own = alternativeAvoidItems(analysis.ingredients);
+  const ownNames = new Set(own.map((a) => a.nameJa));
+  const avoid = [...own, ...routineCulprits(routine).filter((c) => !ownNames.has(c.nameJa))];
+  const category = productCategory(product);
   const known: KnownIngredient[] = [];
   for (const a of avoid) {
     const k = findMatchingKnownIngredient(a.nameJa) ?? (a.nameEn ? findMatchingKnownIngredient(a.nameEn) : undefined);
+    // 比較リストだけにある紫外線吸収剤は、確認では避けるが検索語にしない（「化粧水 ノンケミカル」で探すと商品がほとんど無い）
+    if (k?.category === 'uv_filter' && category !== 'sunscreen' && !ownNames.has(a.nameJa)) continue;
     if (k && k.riskLevel !== 'safe' && !known.some((x) => x.id === k.id)) known.push(k);
   }
-  const category = productCategory(product);
   const subKind = productSubKind(product);
   const makeupWord = category ? undefined : makeupWordIn(product.name);
-  return {
+  const req: AlternativeRequest = {
     ...(makeupWord && { askedItem: makeupWord }),
     avoid,
     known,
@@ -324,6 +329,7 @@ export function alternativeRequestFromProduct(product: Product): AlternativeRequ
     excludeIds: [product.id],
     excludeProducts: [product],
   };
+  return excludingRegistered(req, registeredProducts(routine));
 }
 
 /**
@@ -672,10 +678,10 @@ function logAlternatives(line: AlternativesLog): void {
 }
 
 /**
- * 返答で見せる、避けた成分の名前（最大3つ）。名前のあるまとまりの成分をすべて避けるときは、成分を並べずにまとまりの名前
+ * 返答で見せる、避けた成分の名前（max まで。ふつうは3つ）。名前のあるまとまりの成分をすべて避けるときは、成分を並べずにまとまりの名前
  * （「ノンケミカル」：10の紫外線吸収剤のうち3つを並べず「紫外線吸収剤」）
  */
-export function avoidedNames(req: AlternativeRequest): string[] {
+export function avoidedNames(req: AlternativeRequest, max = 3): string[] {
   const groups = coveredIngredientGroups(req.known.map((k) => k.id));
   const inGroup = new Set(groups.flatMap((g) => g.members));
   // 比較リストの候補成分は表示の書き方（「オキシベンゾン」）のことがあるので、成分DBの名前で比べる
@@ -686,7 +692,7 @@ export function avoidedNames(req: AlternativeRequest): string[] {
     .filter((a) => (!('riskLevel' in a) || a.riskLevel !== 'safe') && !memberOfGroup(a))
     .map((a) => a.nameJa.split(/[（(]/)[0].trim().slice(0, 30))
     .filter(Boolean);
-  return [...new Set([...groups.map((g) => g.label), ...names, ...(req.unknownAvoid ?? [])])].slice(0, 3);
+  return [...new Set([...groups.map((g) => g.label), ...names, ...(req.unknownAvoid ?? [])])].slice(0, max);
 }
 
 /**
@@ -889,6 +895,8 @@ function requestedKindLabel(category: AlternativeCategory, subKind: SubKind | un
  */
 export function summarizeAlternatives(req: AlternativeRequest, products: Product[], shopCheck?: ShopCheckSummary | null): string {
   const names = avoidedNames(req);
+  // 名前を出しきれないときは、ほかにも避けた成分があることを言う
+  const more = avoidedNames(req, names.length + 1).length > names.length;
   if (req.unknownKind) {
     return '肌荒れしたコスメの種類が分からないため、代わりの商品を探せませんでした。「化粧水で代わりを探して」のように、種類を添えてお送りください。';
   }
@@ -920,7 +928,7 @@ export function summarizeAlternatives(req: AlternativeRequest, products: Product
   // 含まない」とは言わない
   const anyCautions = products.some((p) => !withoutCautions(p));
   const subject =
-    names.length > 0 ? `「${names.join('、')}」を含まない${kind}` : anyCautions ? kind : `刺激になりやすい成分を含まない${kind}`;
+    names.length > 0 ? `「${names.join('、')}」${more ? 'などの成分' : ''}を含まない${kind}` : anyCautions ? kind : `刺激になりやすい成分を含まない${kind}`;
   const shortfall = explainsShortfall(products.length, shopCheck) ? shortfallParagraphs(shopCheck, kind) : [];
   // 鉱物油の、名前で決まらない炭化水素（docs/plans/mineral-oil-avoid-request.md）と、成分DBに無い語に当たる成分は AI の判定
   const unknown = req.unknownAvoid ?? [];
@@ -934,7 +942,7 @@ export function summarizeAlternatives(req: AlternativeRequest, products: Product
       `${subject}は、全成分を確認できた商品の中からは見つかりませんでした。`,
       ...shortfall,
       names.length > 0
-        ? `商品を選ぶときは、パッケージの全成分表示に「${names.join('」「')}」が無いかをご確認ください。`
+        ? `商品を選ぶときは、パッケージの全成分表示に「${names.join('」「')}」${more ? 'などの原因候補の成分' : ''}が無いかをご確認ください。`
         : '商品を選ぶときは、パッケージの全成分表示をご確認ください。',
     ].join('\n\n');
   }

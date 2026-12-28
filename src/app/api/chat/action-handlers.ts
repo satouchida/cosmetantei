@@ -233,12 +233,12 @@ export async function lookupProductReply({ action, selectedProduct, registered }
 
 /**
  * 2a-2. 分析した商品の「同じ種類で原因成分を含まない商品を探す」（ボタン操作）。サーバーで分析をやり直し、
- *       種類と避ける成分を決める。お店に送るのは種類の名前と決まった語だけ（商品名・成分表示は送らない）
+ *       種類と避ける成分（比較リストの原因候補も）を決める。お店に送るのは種類の名前と決まった語だけ（商品名・成分表示は送らない）
  */
-export async function findAlternativesReply({ action, selectedProduct, sentProduct }: ChatContext) {
+export async function findAlternativesReply({ action, selectedProduct, sentProduct, routine }: ChatContext) {
   if (!(action === 'find_alternatives' && selectedProduct)) return null;
   // サーバーが持っていない製品（送られた内容のまま。入力した成分表示など）は、有料の調べものをしない
-  const asked = { ...alternativeRequestFromProduct(selectedProduct), allowPaidLookups: selectedProduct !== sentProduct };
+  const asked = { ...alternativeRequestFromProduct(selectedProduct, routine), allowPaidLookups: selectedProduct !== sentProduct };
   // メイク用品の語（「フィニッシュパウダー」）は、種類の語かを AI で確かめてから使う（文章で頼まれたときと同じ）。
   // 語は決まった一覧の語だけ（商品名そのものは送らない）
   const req = (await resolveUnknownWords(asked)) ?? asked;

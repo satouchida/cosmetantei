@@ -268,12 +268,13 @@ export function useChatRequests(deps: ChatRequestDeps) {
 
   /**
    * 分析した商品と同じ種類で、原因候補の成分を含まない商品を探す（分析カードのボタン）。
-   * お店の商品検索で探し、成分を確かめた商品だけを出す（サーバーは種類の名前と決まった語だけでお店を検索する）
+   * お店の商品検索で探し、成分を確かめた商品だけを出す（サーバーは種類の名前と決まった語だけでお店を検索する）。
+   * 比較リストの原因候補も避けるため、リストを送る
    */
   const handleFindAlternatives = async (product: Product) => {
     await runChatAction(
       `「${product.name}」と同じ種類で、原因候補の成分を含まない商品を探したい`,
-      { action: 'find_alternatives', selectedProduct: product },
+      { action: 'find_alternatives', selectedProduct: product, routine },
       (data) => ({ ...pickReply(data, ['productSuggestions', 'quickReplies']), ...alternativesOf(data) }),
       { loadingText: `代わりの商品を探しています${LONG_WAIT_NOTE}...` }
     );

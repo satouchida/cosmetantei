@@ -297,6 +297,19 @@ export function checkCurrentUse(products: Product[]): CurrentUseCheckResult {
   };
 }
 
+/**
+ * 比較リストの原因候補すべて（刺激の報告が少ない成分は除く。リスク度の順）。代わりの商品探しで避ける。
+ * 差分分析の結果と違い、上位10件で切らず、サンプル（例）の製品は使わない（checkAgainstRoutine と同じ候補）
+ */
+export function routineCulprits(routine: UserRoutineState | undefined): CulpritIngredient[] {
+  const bad = withoutSamples(routine?.badProducts ?? []).filter(hasKnownIngredients);
+  const safe = withoutSamples(routine?.safeProducts ?? []).filter(hasKnownIngredients);
+  const { safeIngredientIds, safeNormalizedNames } = safeIngredientSets(safe);
+  const culprits = culpritsOf(candidatesAbsentFromSafe(bad, safeIngredientIds, safeNormalizedNames), safe);
+  sortByRisk(culprits);
+  return splitCulprits(culprits).candidates;
+}
+
 /** 照合の間だけ分析した製品に付ける名前。同じ名前の製品（「入力した成分表示」など）と取り違えない */
 const SCANNED_NAME = '\u0000scanned';
 
