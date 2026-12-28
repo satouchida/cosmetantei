@@ -406,3 +406,51 @@ test('354. A card without alternatives searches the shops by itself: free shop A
     resetSpendCap();
   }
 });
+
+test('355. Lip and mask searches do not add 「ノンケミカル」, which almost no lip or mask listing says; the ingredient check still removes UV absorbers; other kinds keep the word', async () => {
+  const { alternativeRequestFromProduct, shopTerms } = await import('../../src/lib/services/alternatives-service');
+  const { alternativeGate } = await import('../../src/lib/analyzer/alternative-gate');
+  const product = (category: Product['category'], name: string, extra: string[] = []) =>
+    verifiedProduct({ id: `obf_t355_${name}`, name, brand: 'テスト', category, ingredients: ['スクワラン', 'グリセリン', 'オクトクリレン', ...extra] });
+  for (const [category, name] of [['other', 'テスト リップクリーム'], ['mask', 'テスト シートマスク']] as const) {
+    const req = alternativeRequestFromProduct(product(category, name));
+    assert.deepStrictEqual(shopTerms(req), [], name);
+    assert.deepStrictEqual(shopTerms(alternativeRequestFromProduct(product(category, name, ['香料']))), ['無香料'], name);
+    const passes = alternativeGate(req.avoid);
+    assert.strictEqual(passes(verifiedProduct({ ...product(category, name), id: 'obf_t355_a', ingredients: ['水', 'BG', 'エチルヘキシルトリアゾン'] })), false, name);
+    assert.strictEqual(passes(verifiedProduct({ ...product(category, name), id: 'obf_t355_b', ingredients: ['水', 'BG', 'グリセリン'] })), true, name);
+  }
+  for (const [category, name] of [['sunscreen', 'テスト UV ジェル'], ['foundation', 'テスト ファンデーション']] as const) {
+    assert.ok(shopTerms(alternativeRequestFromProduct(product(category, name))).includes('ノンケミカル'), name);
+  }
+});
+
+test('356. A shop description that says what a product does not contain is never read as its ingredients: 「成分表示に敏感な方、…」 is not a heading, and a list mixed with 「…、エタノール 無添加」 is refused, not trimmed', async () => {
+  const { cutIngredientBlock, ingredientsFromCaption } = await import('../../src/lib/services/shop-ingredients');
+  const { alternativeCautions } = await import('../../src/lib/analyzer/alternative-gate');
+  const list = '水、DPG、グリセリン、トリエチルヘキサノイン、酸化チタン、BG、シア脂、ヒアルロン酸Na、トコフェロール、ユーカリ葉油、カルボマー、水酸化K';
+  const claims = '・紫外線吸収剤、合成香料、タール色素、パラベン、鉱物油、エタノール 無添加 ・石けんラク落ち処方 ・ユーカリの香り';
+  const names = async (caption: string) => (await ingredientsFromCaption(caption))?.ingredients ?? null;
+  const cautions = async (caption: string) => alternativeCautions(verifiedProduct({ ingredients: (await names(caption)) ?? [] }));
+
+  // 実際の出品の形（2026-12-28）：文の中の「成分」から読み始め、宣伝の「合成香料」「エタノール 無添加」を成分にしていた
+  const real = `敏感肌の方に向けたシリーズ。成分表示に敏感な方、お子様にもオススメです。${claims} 【原材料・成分】 ${list}【使用方法】適量を手に取り…`;
+  assert.deepStrictEqual(await names(real), list.split('、'));
+  // 正しい注意（ユーカリ葉油）は残り、宣伝の成分だけが消える
+  assert.deepStrictEqual(await cautions(real), ['ユーカリ葉油']);
+
+  // 本当にエタノール・香料を含む商品の注意は、同じ宣伝が前にあっても消えない
+  const contains = `${list}、エタノール、香料`;
+  assert.deepStrictEqual(await cautions(real.replace(list, contains)), ['ユーカリ葉油', 'エタノール', '香料']);
+  assert.deepStrictEqual(await cautions(`全成分：${contains} 内容量 50ml`), ['ユーカリ葉油', 'エタノール', '香料']);
+
+  // 宣伝が一覧に混ざったら、その項目だけを除かず、一覧ごと使わない（その商品は出さない）
+  for (const tail of ['、パラベン、エタノール 無添加', '、パラベン、香料不使用', ' ●パラベン、香料、エタノール 不使用']) {
+    assert.strictEqual(await names(`全成分：${list}${tail} 内容量 50ml`), null, tail);
+  }
+  // 一覧ではない所から読み始めて、途中に本当の見出しがあるときも使わない
+  assert.strictEqual(cutIngredientBlock(`うるおうシリーズ。成分いろいろ、${claims} 【原材料・成分】${list} 内容量 50ml`), null);
+  // 「成分」のすぐあとから始まる本当の一覧は、今までどおり読む
+  assert.strictEqual(cutIngredientBlock(`うるおいを与えます。成分${list} 内容量 50ml`), list);
+  assert.strictEqual(cutIngredientBlock(`うるおいを与えます。成分はちみつ、${list} 内容量 50ml`), `はちみつ、${list}`);
+});
