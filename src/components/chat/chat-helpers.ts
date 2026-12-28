@@ -21,11 +21,10 @@ export function currentTime(): number {
   return Date.now();
 }
 
-/** メッセージの一意な ID とタイムスタンプ（同じミリ秒に複数作っても ID が重複しない） */
-export function messageMeta(prefix: string): { id: string; timestamp: number } {
+/** メッセージの一意な ID（同じミリ秒に複数作っても ID が重複しない） */
+export function messageMeta(prefix: string): { id: string } {
   messageSequence += 1;
-  const timestamp = currentTime();
-  return { id: `${prefix}-${timestamp}-${messageSequence}`, timestamp };
+  return { id: `${prefix}-${currentTime()}-${messageSequence}` };
 }
 
 /** 応答待ちの間に、ほかのサーバーへの操作が押されたときの案内 */

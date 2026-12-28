@@ -990,7 +990,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
     appendLocalExchange: record('appendLocalExchange'),
     focusInput: record('focusInput'),
   };
-  const welcome = { id: 'welcome-1', role: 'assistant' as const, content: '', timestamp: 0 };
+  const welcome = { id: 'welcome-1', role: 'assistant' as const, content: '' };
   dispatchQuickReply(RUN_SAMPLE_LABEL, welcome, handlers);
   assert.deepStrictEqual(calls, [`sample:${RUN_SAMPLE_LABEL}`]);
   calls.length = 0;
@@ -5238,7 +5238,7 @@ test('328. Products with no known ingredients (an empty list, or only the placeh
     priceLookup: noop, researchProduct: noop, resetLists: noop, runSample: noop, focusInput: noop,
     appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
   };
-  const bubble = { id: 't328', role: 'assistant' as const, content: '', timestamp: 0, singleAnalysis: analyzeProduct(placeholder) };
+  const bubble = { id: 't328', role: 'assistant' as const, content: '', singleAnalysis: analyzeProduct(placeholder) };
   dispatchQuickReply('🚨 このアイテムで肌荒れした（原因をさがす）', bubble, handlers);
   dispatchQuickReply('✅ 使えている（リストに追加）', bubble, handlers);
   assert.deepStrictEqual(replies, []);
@@ -5622,7 +5622,7 @@ test('338. Samples never mix with the visitor\'s own products: the first own pro
   const sampleResult = performDifferentialAnalysis(sampleBad, [...SAMPLE_USABLE]);
   const ownResult = performDifferentialAnalysis([own], [saved]);
   const bubble = (differentialAnalysis: typeof sampleResult, sample?: true) =>
-    ({ id: 'm', role: 'assistant' as const, content: '', timestamp: 0, differentialAnalysis, ...(sample && { sample }) });
+    ({ id: 'm', role: 'assistant' as const, content: '', differentialAnalysis, ...(sample && { sample }) });
 
   // 1. 画面のリスト（hook を別のプロセスで実際に動かす。tests/drive-routine-lists.tsx）
   const { execFileSync } = await import('node:child_process');
@@ -5742,7 +5742,7 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   const read = (path: string) => readFileSync(path, 'utf8');
 
   // hasResultCard identifies every structured result card and excludes plain text / errors
-  const base = { id: 'm1', role: 'assistant' as const, content: 'text', timestamp: 1 };
+  const base = { id: 'm1', role: 'assistant' as const, content: 'text' };
   assert.strictEqual(hasResultCard(base), false);
   assert.strictEqual(hasResultCard({ ...base, isError: true }), false);
   assert.strictEqual(hasResultCard({ ...base, productSuggestions: [verifiedProduct({})] }), true);

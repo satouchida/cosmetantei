@@ -17,7 +17,6 @@ import { CautionIngredientsNote } from './CautionIngredientsNote';
 
 interface AmazonAlternativeCardProps {
   products: Product[];
-  avoidedIngredients?: string[];
   /** 楽天・Yahoo! などの価格を調べる（チャットの「楽天・Yahoo!の価格一覧を見る」と同じ） */
   onPriceLookup?: (product: Product) => void;
   busy?: boolean;
