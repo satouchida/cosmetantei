@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import { Camera, ChevronDown, FileText, ImagePlus, Loader2, X, AlertCircle } from 'lucide-react';
+import { AlternativeCategory, CATEGORY_LABELS_JA, isAlternativeCategory } from '@/lib/analyzer/product-category';
 import { ModalDialog } from '../ui/ModalDialog';
 import { LiveRegion } from '../ui/LiveRegion';
 import { useFormField } from '../ui/FormField';
@@ -12,6 +13,7 @@ export interface LabelInput {
   text: string;
   name?: string;
   brand?: string;
+  category?: AlternativeCategory;
 }
 
 interface LabelInputModalProps {
@@ -36,6 +38,7 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
   const [text, setText] = useState('');
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
+  const [category, setCategory] = useState<AlternativeCategory | ''>('');
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -43,9 +46,11 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
     text,
     name,
     brand,
+    category,
     setText,
     setName,
     setBrand,
+    setCategory,
     onSubmit,
     onClose,
   });
@@ -208,6 +213,22 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
               maxLength={MAX_NAME_LENGTH}
               className="w-full h-12 px-3 text-sm bg-white border-[1.5px] border-outline rounded-xl focus:outline-hidden focus:border-primary focus:ring-1 focus:ring-primary text-ink"
             />
+          </label>
+          <label className="block space-y-1 sm:col-span-2">
+            <span className="text-sm font-semibold text-ink">商品の種類（任意）</span>
+            <select
+              value={category}
+              onChange={(e) => setCategory(isAlternativeCategory(e.target.value) ? e.target.value : '')}
+              className="w-full h-12 px-3 text-sm bg-white border-[1.5px] border-outline rounded-xl focus:outline-hidden focus:border-primary focus:ring-1 focus:ring-primary text-ink"
+            >
+              <option value="">選択しない</option>
+              {Object.entries(CATEGORY_LABELS_JA).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <span className="block text-xs text-ink-muted">選ぶと、注意したい成分があったときに、同じ種類の代わりの商品を探せます。</span>
           </label>
         </div>
 

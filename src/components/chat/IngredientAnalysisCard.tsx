@@ -17,9 +17,11 @@ import { WarningsSection } from './WarningsSection';
 import { SoothingIngredientsSection } from './SoothingIngredientsSection';
 import { AIRatedIngredients } from './AIRatedIngredients';
 import { FullIngredientList } from './FullIngredientList';
+import { RoutineCheckPanel } from './RoutineCheckPanel';
 import { AnalysisRoutineActions } from './AnalysisRoutineActions';
 import { AnalyzedProductShopLinks } from './AnalyzedProductShopLinks';
 import { showsShopLinks } from '@/lib/analysis-shop-links';
+import { isUserLabelProduct } from '@/lib/product-source';
 import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { mildCautionNames } from '@/lib/caution-reason';
 import { makeupWordIn, productCategory } from '@/lib/analyzer/product-category';
@@ -84,6 +86,9 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
         overallRiskLevel={overallRiskLevel}
         outsideJpStandard={outsideJpStandard}
       />
+
+      {/* 比較リストとの照合（入力した成分表示だけ） */}
+      {analysis.routineCheck && <RoutineCheckPanel check={analysis.routineCheck} />}
 
       {/* Summary Box */}
       <p className="text-sm leading-relaxed">{summaryJa}</p>
@@ -172,7 +177,11 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
 
       {/* Routine Quick Actions（成分の分からない製品はリストに入れない。比較・組み合わせのチェックに使えない） */}
       {hasKnownIngredients(product) && (
-        <AnalysisRoutineActions onAddToBadRoutine={onAddToBadRoutine} onAddToUsableRoutine={onAddToUsableRoutine} />
+        <AnalysisRoutineActions
+          onAddToBadRoutine={onAddToBadRoutine}
+          onAddToUsableRoutine={onAddToUsableRoutine}
+          note={isUserLabelProduct(product) ? '購入前のテスターの確認なら、登録しなくても大丈夫です' : undefined}
+        />
       )}
     </div>
   );

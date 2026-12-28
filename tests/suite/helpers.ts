@@ -30,6 +30,8 @@ process.env.TRUSTED_SITES_MODE = 'off';
 beforeEach(async () => {
   const { resetSpendCap } = await import('../../src/lib/server/spend-cap');
   resetSpendCap();
+  const { clearInFlightResearchForTests } = await import('../../src/lib/services/web-research');
+  clearInFlightResearchForTests();
 });
 
 /** Open Beauty Facts から取得した体裁の、成分が確認済みの製品 */

@@ -2286,7 +2286,7 @@ test('62. Label photos: only real JPEG/PNG/WebP within the size limit; Gemini tr
   }
 });
 
-test('345. Foreign labels: Korean headings are stripped, and shared ingredients match across languages', async () => {
+test('347. Foreign labels: Korean headings are stripped, and shared ingredients match across languages', async () => {
   const { parseIngredientLabel } = await import('../../src/lib/analyzer/label-parser');
   const { productFromLabel } = await import('../../src/lib/services/label-reader');
   const { hasCredibleList } = await import('../../src/lib/analyzer/ingredient-match');
@@ -2337,6 +2337,11 @@ test('345. Foreign labels: Korean headings are stripped, and shared ingredients 
     }
   }
 
+  // 保存した比較リストとの照合でも、韓国語の製品と日本語の原因候補が一致する
+  const { checkAgainstRoutine } = await import('../../src/lib/analyzer/differential-analysis');
+  const routine = { badProducts: [await label('肌荒れ', '水、香料、グリセリン')], safeProducts: [await label('使える', '水、グリセリン')], currentlyUsing: [] };
+  assert.deepStrictEqual(checkAgainstRoutine(toner, routine)?.matchedCulprits, [{ nameJa: '香料', foundInProducts: ['肌荒れ'] }]);
+
   // 配合量・英語の併記があっても同じ成分。日本語にできない韓国語の名前があれば「含まない」と言わない
   for (const [name, key] of [
     ['변성알코올(5%)', '変性アルコール'], ['나이아신아마이드(20,000ppm)', 'ナイアシンアミド'], ['Niacinamide 4%', 'ナイアシンアミド'], ['정제수(Water)', '水'],
@@ -2361,7 +2366,8 @@ test('345. Foreign labels: Korean headings are stripped, and shared ingredients 
   const { readFileSync } = await import('node:fs');
   const hook = readFileSync('src/components/label/useLabelReader.ts', 'utf8');
   assert.match(hook, /setOriginalText\(body\.translated && body\.originalText \? body\.originalText : ''\)/);
-  assert.match(hook, /onSubmit\(\{ text: text\.trim\(\), name: name\.trim\(\) \|\| undefined, brand: brand\.trim\(\) \|\| undefined \}\)/);
+  const sent = /await onSubmit\(\{([\s\S]*?)\}\)/.exec(hook)?.[1];
+  assert.ok(sent?.includes('text: text.trim()') && !sent.includes('originalText'), 'The original text is not sent');
   const modal = readFileSync('src/components/label/LabelInputModal.tsx', 'utf8');
   assert.match(modal, /\{originalText && \(\s*<details[\s\S]*?\{originalText\}<\/p>\s*<\/details>/);
 });
