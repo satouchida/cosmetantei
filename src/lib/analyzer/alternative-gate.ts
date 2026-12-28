@@ -10,6 +10,7 @@ import { findStandardEntry, productUseType, standardNote } from './jp-standards'
 import type { StandardEntry } from '../data/cosmetic-standards-jp';
 import { candidateSubKind, isMakeupName, KindSource, productCategory, SubKind, subKindFit, subKindFromKindText } from './product-category';
 import { FormProfile, formProfile, formSimilarity, hasFormProfile } from './product-form';
+import { japaneseKey } from './canonical-ingredient';
 import { findMatchingKnownIngredient, hasCredibleList, ingredientIdentity, labelIngredients } from './ingredient-match';
 import { mayContainAvoidedWord } from './avoided-word';
 import { fitsKindWord } from './kind-word';
@@ -59,6 +60,8 @@ interface NameFacts {
   known: KnownIngredient | undefined;
   /** 言語によらないキー（ingredientIdentity） */
   identity: string;
+  /** 化粧品基準を引く名前（分析カードと同じ japaneseKey） */
+  standardKey: string;
   standard: StandardEntry | undefined | 'unchecked';
 }
 
@@ -253,13 +256,13 @@ function gateReason(
   const factsOf = (raw: string): NameFacts => {
     let facts = factsByName.get(raw);
     if (!facts) {
-      facts = { norm: normalizeIngredientName(raw), known: findMatchingKnownIngredient(raw), identity: ingredientIdentity(raw), standard: 'unchecked' };
+      facts = { norm: normalizeIngredientName(raw), known: findMatchingKnownIngredient(raw), identity: ingredientIdentity(raw), standardKey: japaneseKey(raw), standard: 'unchecked' };
       factsByName.set(raw, facts);
     }
     return facts;
   };
   const standardOf = (facts: NameFacts): StandardEntry | undefined => {
-    if (facts.standard === 'unchecked') facts.standard = findStandardEntry(facts.norm, abbreviateIngredientName(facts.norm));
+    if (facts.standard === 'unchecked') facts.standard = findStandardEntry(facts.standardKey, abbreviateIngredientName(facts.standardKey));
     return facts.standard;
   };
   const words = avoidWords.map(normalizeIngredientName).filter(Boolean);

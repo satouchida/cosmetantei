@@ -48,13 +48,27 @@ const HANGUL_THEN_LATIN = /^([^a-z]*[가-힣])([a-z][^가-힣]*)$/;
 const LATIN_THEN_HANGUL = /^([^가-힣]*[a-z.])([가-힣][^a-z]*)$/;
 
 /** 名前の後ろの配合量（「Niacinamide 4%」「변성알코올(5%)」「20,000ppm」を正規化したもの） */
-const TRAILING_AMOUNT = /[\d.,]{1,10}(?:%|ppm|ppb)$/;
+const TRAILING_AMOUNT = /[\d.,]{1,10}(%|ppm|ppb)$/;
+
+/**
+ * 配合量を除いた名前で探す。正規化で空白が消え、名前の終わりの数字と配合量の境目が分からない（「Polysorbate 20 1%」は
+ * 「polysorbate201%」）ので、数字を多く残した名前から順に試す
+ */
+function withoutAmount(norm: string, byName: Map<string, CanonicalIngredient>): CanonicalIngredient | undefined {
+  const amount = TRAILING_AMOUNT.exec(norm);
+  if (!amount) return undefined;
+  for (let end = norm.length - amount[1].length - 1; end >= amount.index; end--) {
+    const found = byName.get(lookupKey(norm.slice(0, end)));
+    if (found) return found;
+  }
+  return undefined;
+}
 
 /** 正規化した名前から、言語によらない成分を探す。配合量は除く。2つの言語を並べた表記は、どちらも同じ成分のときだけ */
 export function canonicalIngredientByName(norm: string): CanonicalIngredient | undefined {
   if (!norm) return undefined;
   const byName = canonIndex();
-  const found = byName.get(lookupKey(norm)) ?? byName.get(lookupKey(norm.replace(TRAILING_AMOUNT, '')));
+  const found = byName.get(lookupKey(norm)) ?? withoutAmount(norm, byName);
   if (found || !hasHangul(norm)) return found;
   const pair = HANGUL_THEN_LATIN.exec(norm) ?? LATIN_THEN_HANGUL.exec(norm);
   if (!pair) return undefined;

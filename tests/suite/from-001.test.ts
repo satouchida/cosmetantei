@@ -2342,6 +2342,7 @@ test('350. Foreign labels: Korean headings are stripped, and shared ingredients 
   // 配合量・英語の併記があっても同じ成分。日本語にできない韓国語の名前があれば「含まない」と言わない
   for (const [name, key] of [
     ['변성알코올(5%)', '変性アルコール'], ['나이아신아마이드(20,000ppm)', 'ナイアシンアミド'], ['Niacinamide 4%', 'ナイアシンアミド'], ['정제수(Water)', '水'],
+    ['Polysorbate 20 1%', 'ポリソルベート20'], ['Polysorbate 20', 'ポリソルベート20'],
   ]) assert.strictEqual(japaneseKey(name), key);
   const flags = async (text: string) => {
     const { fragranceFree, alcoholFree, uvAbsorberFree } = await label('印', text);
@@ -2364,6 +2365,17 @@ test('350. Foreign labels: Korean headings are stripped, and shared ingredients 
   assert.ok(jaStandards[2], 'フェノキシエタノール has a cosmetics-standard limit');
   assert.deepStrictEqual(await standards('페녹시에탄올'), jaStandards);
   assert.deepStrictEqual(await standards('Phenoxyethanol'), jaStandards);
+
+  // 代わりの商品の確認も、同じ基準を韓国語の名前で見る
+  const { alternativeGateReason } = await import('../../src/lib/analyzer/alternative-gate');
+  const lotion = (extra: string) =>
+    alternativeGateReason([])(verifiedProduct({ brand: 'キュレル', name: '化粧水', category: 'toner', ingredients: ['水', 'グリセリン', 'BG', 'スクワラン', extra] }));
+  assert.strictEqual(lotion('メチルクロロイソチアゾリノン'), 'standard');
+  assert.strictEqual(lotion('메틸클로로아이소티아졸리논'), 'standard');
+
+  // 対訳にある長い英語の名前は1成分。知らない語が並ぶ項目は今までどおり断る
+  assert.strictEqual((await label('精油', 'Water, Glycerin, Citrus Aurantium Dulcis (Orange) Peel Oil')).ingredients.length, 3);
+  assert.deepStrictEqual(await productFromLabel({ text: 'Water Glycerin Squalane Tocopherol Carbomer Trehalose' }), { error: 'unsplit' });
 
   // 比較リストとの照合も、言語が違っても同じ成分を見つけ、使えている成分は候補にしない
   const routineCheck = checkAgainstRoutine(await label('테스터', `${labels.ko}${phenoxyethanol.ko}`), {

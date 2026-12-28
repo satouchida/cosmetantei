@@ -170,8 +170,9 @@ const MAX_HANGUL_NAME_WORDS = 8;
 function looksSpaceSeparated(item: string): boolean {
   const parts = item.split(/\s+/).filter(Boolean);
   const words = parts.length;
+  // 対訳にある1成分の名前は、語が多くても一覧ではない（「Citrus Aurantium Dulcis (Orange) Peel Oil」）
+  if (words < 2 || canonicalIngredientByName(normalizeIngredientName(item))) return false;
   if (hasHangul(item)) {
-    if (words < 2 || canonicalIngredientByName(normalizeIngredientName(item))) return false;
     const names = new Set(parts.map((p) => canonicalIngredientByName(normalizeIngredientName(p))?.id).filter(Boolean));
     // 対訳に無い成分でも、「〜추출물」「〜오일」で終わる語が2つ以上並べば一覧
     const endings = parts.filter((p) => /.(?:추출물|오일)$/.test(p)).length;
