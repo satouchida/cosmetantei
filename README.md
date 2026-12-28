@@ -333,7 +333,9 @@ and `docs/plans/ai-call-limits.md`.
   (`src/lib/server/api-route.ts`). `apiFetch` reads it and the chat shows one calm notice above the
   input until the limit resets (`src/lib/spend-limit.ts`, `src/lib/client/spend-limit-store.ts`).
   Background work, free shop APIs and the per-request cap don't trigger it.
-- **Shop and Open Beauty Facts quotas:** brand lineups are limited per IP and per session;
+- **Shop and Open Beauty Facts quotas:** brand lineups and the automatic search on cards without
+  alternatives are limited per IP and per session. The automatic search also stops at
+  `SPEND_BACKGROUND_SHARE` of the per-minute shop quota, and makes no AI or paid call.
   Rakuten and Yahoo! API calls and Open Beauty Facts searches are counted site-wide per minute.
 - **Prompt hardening and output checks:** system instructions treat page and user text as
   untrusted data, and outputs are checked before they are shown.

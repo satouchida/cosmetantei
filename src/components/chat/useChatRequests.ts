@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { ChatMessage, Product, UserRoutineState } from '@/lib/types';
 import { productLabel, shownLabels } from '@/lib/display-brand';
 import { ChatResponse, postChat } from '@/lib/client/chat-request';
@@ -18,6 +18,7 @@ import {
   WAIT_MESSAGE,
 } from './chat-helpers';
 import { dispatchQuickReply } from './quick-reply-dispatch';
+import { fetchAutoAlternatives } from '@/lib/client/auto-alternatives';
 import { withoutSizeVariants } from '@/lib/search/size-option';
 import type { AddResult, ShowToast } from './useRoutineLists';
 import { narrowedRoutine } from '@/lib/symptom-tags';
@@ -280,6 +281,12 @@ export function useChatRequests(deps: ChatRequestDeps) {
     );
   };
 
+  /**
+   * 代わりの商品の無いカードが自動で探す（useAutoAlternatives.ts）。会話の応答待ちにはしない（吹き出しも出さない）。
+   * 比較リストの原因候補も避けるため、そのときのリストを送る
+   */
+  const autoFindAlternatives = useCallback((product: Product) => fetchAutoAlternatives(product, routineRef.current), []);
+
   /** 分析した商品の販売価格を調べる（サーバーはブランド名と商品名だけで検索する） */
   const handlePriceLookup = async (label: string, product: Product) => {
     await runChatAction(
@@ -459,6 +466,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     handleLabelSubmit,
     handleSelectProductToAnalyze,
     handleFindAlternatives,
+    autoFindAlternatives,
     handleAlternativePriceLookup,
     handleQuickReply,
     handleRunDifferential,

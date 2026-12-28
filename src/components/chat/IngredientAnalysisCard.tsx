@@ -4,10 +4,13 @@ import React, { useRef } from 'react';
 import { Product, ProductAnalysisResult } from '@/lib/types';
 import { Search } from 'lucide-react';
 import { AmazonAlternativeCard } from './AmazonAlternativeCard';
+import { ProductSuggestionCard } from './ProductSuggestionCard';
 import { useUnregisteredProducts } from './RegisteredProducts';
 import { MedicalNotice } from './MedicalNotice';
 import { IngredientDetailPanel } from './IngredientDetailPanel';
 import { useAIAnalysis } from './useAIAnalysis';
+import type { AutoAlternatives } from '@/lib/client/auto-alternatives';
+import { useAutoAlternatives } from './useAutoAlternatives';
 import { useIngredientExplanation } from './useIngredientExplanation';
 import { AnalysisCardHeader } from './AnalysisCardHeader';
 import { AIStatusNotices } from './AIStatusNotices';
@@ -33,17 +36,29 @@ interface IngredientAnalysisCardProps {
   onAddToUsableRoutine?: () => void;
   /** 「同じ種類で原因成分を含まない商品を探す」（お店の商品検索で探す。docs/plans/alternative-recommendations.md の step 3） */
   onFindAlternatives?: () => void;
+  /** 代わりの商品が1つも無いとき、お店の無料の検索で自動で1回探す（useAutoAlternatives.ts。同じ関数を渡し続ける） */
+  onAutoFindAlternatives?: (product: Product) => Promise<AutoAlternatives>;
+  /** 自動で探したお店の商品のボタン（調べる・リストに追加） */
+  onSelectToAnalyze?: (product: Product) => void;
+  onAddAlternativeToBad?: (product: Product) => void;
+  onAddAlternativeToUsable?: (product: Product) => void;
   /** 代わりの商品の価格を調べる */
   onPriceLookup?: (product: Product) => void;
   /** 応答を待っている（押しても受け付けず、案内が出る） */
   busy?: boolean;
 }
 
+const noop = () => {};
+
 export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
   analysis: initialAnalysis,
   onAddToBadRoutine,
   onAddToUsableRoutine,
   onFindAlternatives,
+  onAutoFindAlternatives,
+  onSelectToAnalyze = noop,
+  onAddAlternativeToBad = noop,
+  onAddAlternativeToUsable = noop,
   onPriceLookup,
   busy = false,
 }) => {
@@ -56,6 +71,9 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
   const { analysis, aiStatus, aiError, aiRejected, aiEvaluation, retryAIAnalysis } = useAIAnalysis(initialAnalysis, cardRef);
   // 代わりの商品のうち、比較リストに登録していないもの（カードに出る数。RegisteredProducts.tsx）
   const shownAlternatives = useUnregisteredProducts(analysis.safeAlternatives ?? []);
+  // 代わりの商品が1つも無いときに、自動で探したお店の商品（登録した製品は除く）
+  const auto = useAutoAlternatives(analysis, aiStatus !== 'loading', onAutoFindAlternatives);
+  const shownAuto = useUnregisteredProducts(auto.products);
   // 開いている成分と「AIでさらに詳しく調べる」（useIngredientExplanation.ts）
   const { selectedIngredient, explainingName, explainError, explainStatus, selectIngredient, closeIngredient, handleExplainWithAI } =
     useIngredientExplanation(analysis, detailTitleRef, detailRef);
@@ -148,12 +166,34 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
       {safeAlternatives && safeAlternatives.length > 0 && (
         <AmazonAlternativeCard products={safeAlternatives} onPriceLookup={onPriceLookup} busy={busy} />
       )}
+      {/* 代わりの商品が無いカードは、お店の無料の検索で自動で探して出す（PR の表示・リンクはボタンで探したときと同じカード）。
+          見つからなければ何も出さず、下のボタンを残す */}
+      {auto.status !== 'idle' && (
+        <p role="status" className={auto.status === 'loading' ? 'text-sm text-ink-muted' : 'sr-only'}>
+          {auto.status === 'loading'
+            ? '同じ種類の商品をお店で探しています…'
+            : shownAuto.length > 0
+              ? `原因候補の成分を含まない商品が${shownAuto.length}件見つかりました`
+              : ''}
+        </p>
+      )}
+      {shownAuto.length > 0 && (
+        <ProductSuggestionCard
+          products={shownAuto}
+          onSelectToAnalyze={onSelectToAnalyze}
+          onAddToBad={onAddAlternativeToBad}
+          onAddToUsable={onAddAlternativeToUsable}
+          isAlternatives
+          credits={auto.credits}
+          busy={busy}
+        />
+      )}
       {/* 保存済みの製品だけでは3件に満たないとき、お店で同じ種類の商品を探す（種類が分かるときと、アプリの種類に無い
           メイク用品の語（化粧下地・コンシーラー等）が名前にあるとき。サーバーはその語で探す）。香料・精油・アルコールの
           注意を付けた製品は数えない（注意の無い商品をお店で探せるように） */}
       {onFindAlternatives &&
         safeAlternatives !== undefined &&
-        shownAlternatives.filter((p) => !p.cautionIngredients?.length).length < 3 &&
+        [...shownAlternatives, ...shownAuto].filter((p) => !p.cautionIngredients?.length).length < 3 &&
         (productCategory(product) || makeupWordIn(product.name)) && (
         <button
           type="button"

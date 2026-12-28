@@ -296,3 +296,113 @@ test('353. Alternatives for a product with any UV absorber have no UV absorbers 
   const alcohol = analyzeProduct(product(['水', 'エタノール', '酸化亜鉛', 'フェルラ酸']));
   assert.deepStrictEqual(alternativeAvoidItems(alcohol.ingredients).map((a) => a.nameJa), ['エタノール（エチルアルコール）']);
 });
+
+test('354. A card without alternatives searches the shops by itself: free shop APIs only (one call each, never AI or web), UV-absorber-free products with PR links, within a smaller share of the shop quota, and not for primers', async () => {
+  const { analyzeProduct } = await import('../../src/lib/analyzer/ingredient-analyzer');
+  const { fetchAutoAlternatives, wantsAutoAlternatives } = await import('../../src/lib/client/auto-alternatives');
+  const { POST } = await import('../../src/app/api/products/alternatives/route');
+  const { reserveSpend, resetSpendCap } = await import('../../src/lib/server/spend-cap');
+  const { NextRequest } = await import('next/server');
+
+  const asked = verifiedProduct({ id: 'obf_t354_asked', name: 'テスト ファンデーション', brand: 'テスト', category: 'foundation', ingredients: ['水', 'グリセリン', 'メトキシケイヒ酸エチルヘキシル'] });
+  const analysis = analyzeProduct(asked);
+  assert.deepStrictEqual(analysis.safeAlternatives, []);
+  assert.strictEqual(wantsAutoAlternatives(analysis), true);
+  // 代わりの商品があるカード・代わりの商品を出さない分析・種類の分からない製品（化粧下地）では探さない
+  assert.strictEqual(wantsAutoAlternatives({ ...analysis, safeAlternatives: [asked] }), false);
+  assert.strictEqual(wantsAutoAlternatives({ ...analysis, safeAlternatives: undefined }), false);
+  const primer = verifiedProduct({ id: 'obf_t354_primer', name: 'テスト 化粧下地', brand: 'テスト', category: 'other', ingredients: asked.ingredients });
+  assert.strictEqual(wantsAutoAlternatives(analyzeProduct(primer)), false);
+
+  const clean = '水、BG、グリセリン、酸化チタン、酸化亜鉛、スクワラン、ペンチレングリコール、セラミドNP、ヒアルロン酸Na';
+  const item = (code: string, name: string, list: string) => ({
+    itemName: name, itemCode: `r:${code}`, itemUrl: `https://item.rakuten.co.jp/r/${code}/`, availability: 1, itemPrice: 1980, taxFlag: 0,
+    itemCaption: `肌にやさしい商品です。<br>【全成分】<br>${list}<br>【使用方法】適量を手に取り…`,
+  });
+  const ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID', 'SPEND_BACKGROUND_SHARE', 'TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'SESSION_SECRET'];
+  const savedEnv = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
+  const originalFetch = globalThis.fetch;
+  let hosts: string[] = [];
+  let sentToShops = '';
+  let rakutenStatus = 200;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'openapi.rakuten.co.jp') {
+      sentToShops = url.searchParams.get('keyword') ?? '';
+      if (rakutenStatus !== 200) return new Response('{}', { status: rakutenStatus });
+      return Response.json({ items: [item('1', 'ハダヤサシ ファンデーション', clean), item('2', 'ヒザシ ファンデーション', `${clean}、オクトクリレン`)] });
+    }
+    // JAN コードだけの商品：押したときは楽天・有料の調べものに進むが、自動の検索では進まない
+    if (url.hostname === 'shopping.yahooapis.jp') {
+      return Response.json({ hits: [{ name: 'ベツノ ファンデーション', code: 'y_1', url: 'https://store.shopping.yahoo.co.jp/s/y1.html', inStock: true, condition: 'new', brand: { name: 'ベツノ' }, janCode: '4901301354354' }] });
+    }
+    return new Response('offline in tests', { status: 503 });
+  }) as typeof fetch;
+  const post = async (body: unknown) => {
+    hosts = [];
+    const res = await POST(new NextRequest('http://localhost/api/products/alternatives', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.54' }, body: JSON.stringify(body),
+    }));
+    return { status: res.status, data: (await res.json()) as { products: Product[]; credits: string[] } };
+  };
+  try {
+    for (const k of ENV) delete process.env[k];
+    process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
+    process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
+    process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
+    process.env.RAKUTEN_AFFILIATE_ID = '0a1b2c3d.4e5f6a7b.0a1b2c3e.8c9d0e1f';
+    resetSpendCap();
+    // AI・Web 検索が使える設定でも、呼ぶのはお店の API の1回ずつだけ
+    setGatewayEnv();
+    const found = await post({ product: asked });
+    assert.strictEqual(found.status, 200);
+    assert.deepStrictEqual([...hosts].sort(), ['openapi.rakuten.co.jp', 'shopping.yahooapis.jp']);
+    assert.ok(!sentToShops.includes('テスト'), sentToShops);
+    assert.deepStrictEqual(found.data.products.map((p) => p.id), ['shoptext_rakuten_r:1']);
+    assert.ok(found.data.products.every((p) => p.uvAbsorberFree && p.shopLink?.sponsored));
+    assert.deepStrictEqual(found.data.credits, ['rakuten']);
+    // ボタンで探したときと同じカード：「PR」の表示と、sponsored のリンク
+    const [html] = render([{ card: 'suggestion', props: { products: found.data.products, isAlternatives: true, credits: ['rakuten'] } }]);
+    assert.match(html, />PR</);
+    assert.ok(html.includes('紫外線吸収剤フリー') && html.includes('hb.afl.rakuten.co.jp'));
+    for (const [, rel] of html.matchAll(/<a [^>]*href="https:\/\/(?:hb\.afl|www\.amazon)[^"]*"[^>]*rel="([^"]*)"/g)) assert.ok(rel.includes('sponsored'), rel);
+
+    // 種類の分からない製品・形の違う本文では、お店を呼ばない
+    assert.deepStrictEqual((await post({ product: primer })).data.products, []);
+    assert.deepStrictEqual(hosts, []);
+    assert.strictEqual((await post({ product: { name: 'x' } })).status, 400);
+    assert.deepStrictEqual(hosts, []);
+
+    // 楽天に回数の上限で断られても、やり直さない
+    rakutenStatus = 429;
+    assert.deepStrictEqual((await post({ product: asked })).data.products, []);
+    assert.strictEqual(hosts.filter((h) => h === 'openapi.rakuten.co.jp').length, 1);
+    rakutenStatus = 200;
+
+    // 自動の検索は、1分の枠の半分まで。残りは押した利用者のために空いている
+    resetSpendCap();
+    for (let i = 0; i < 25; i++) for (const api of ['rakuten_api', 'yahoo_api'] as const) assert.ok(await reserveSpend(api, 0));
+    assert.deepStrictEqual((await post({ product: asked })).data.products, []);
+    assert.deepStrictEqual(hosts, []);
+    assert.ok(await reserveSpend('rakuten_api', 0), 'A visitor who presses the button can still search');
+
+    // 1人（IP）の上限を超えたら、お店を呼ばない
+    resetSpendCap();
+    const limited = await withCloudflareEnv({ SHOP_RATE_LIMITER: { async limit() { return { success: false }; } } }, () => post({ product: asked }));
+    assert.strictEqual(limited.status, 429);
+    assert.deepStrictEqual(hosts, []);
+
+    // ブラウザ側：同意の前は送らず、何も出さない
+    assert.deepStrictEqual(await fetchAutoAlternatives(asked, null), { products: [], credits: [] });
+    assert.deepStrictEqual(hosts, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetSpendCap();
+  }
+});

@@ -152,21 +152,23 @@ async function getJson(
   headers: Record<string, string>,
   label: string,
   api: ShopApi,
-  retried = false
+  { retried = false, background = false }: { retried?: boolean; background?: boolean } = {}
 ): Promise<unknown | null> {
   if ((regionBlockedUntil.get(api) ?? 0) > Date.now()) return null;
-  // 呼び出しの回数を全体で数える（1秒に1回までの規約。金額は 0）。上限なら呼ばない
-  if (!(await reserveSpend(api, 0))) {
+  // 呼び出しの回数を全体で数える（1秒に1回までの規約。金額は 0）。上限なら呼ばない。
+  // 利用者が押していない検索（background）は、小さい上限（SPEND_BACKGROUND_SHARE）まで。残りは押した利用者のために空けておく
+  if (!(await reserveSpend(api, 0, { background }))) {
     console.warn(`${label} skipped: rate limit reached`);
     return null;
   }
   try {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
     // 回数の上限に当たったら、1回だけ間をおいてやり直す（他の利用者と同じアプリ ID を使うため）
-    if (res.status === 429 && !retried) {
+    // （利用者が押していない検索は、やり直さずにあきらめる）
+    if (res.status === 429 && !retried && !background) {
       await res.body?.cancel().catch(() => {});
       await wait(API_INTERVAL_MS);
-      return getJson(url, headers, label, api, true);
+      return getJson(url, headers, label, api, { retried: true });
     }
     if (!res.ok) {
       // 404 は「該当なし」（楽天）
@@ -388,11 +390,11 @@ export function toRakutenKeyword(keyword: string): string {
 /**
  * 楽天市場の商品検索（https://webservice.rakuten.co.jp/documentation/ichiba-item-search）。
  * 検索語はブランド名（と、アプリが決めた種類の語）だけ（利用者が入力した文は送らない）。キー未設定なら undefined、失敗は null。
- * caption: 商品説明も取る（成分を読むときだけ）
+ * caption: 商品説明も取る（成分を読むときだけ）。background: 利用者が押していない検索（回数の上限を小さくし、やり直さない）
  */
 export async function rakutenItemSearch(
   keyword: string,
-  { caption = false, genreId }: { caption?: boolean; genreId?: number } = {}
+  { caption = false, genreId, background = false }: { caption?: boolean; genreId?: number; background?: boolean } = {}
 ): Promise<ShopItem[] | null | undefined> {
   if (!isRakutenApiConfigured()) return undefined;
   const rakutenKeyword = toRakutenKeyword(keyword);
@@ -413,7 +415,8 @@ export async function rakutenItemSearch(
     `${RAKUTEN_ENDPOINT}?${params}`,
     rakutenHeaders(),
     'Rakuten item search',
-    'rakuten_api'
+    'rakuten_api',
+    { background }
   );
   if (body === null) return null;
   const items: ShopItem[] = [];
@@ -448,7 +451,7 @@ export async function rakutenItemSearch(
  */
 export async function yahooItemSearch(
   query: string,
-  { genreCategoryId, caption = false }: { genreCategoryId?: number; caption?: boolean } = {}
+  { genreCategoryId, caption = false, background = false }: { genreCategoryId?: number; caption?: boolean; background?: boolean } = {}
 ): Promise<ShopItem[] | null | undefined> {
   if (!isYahooApiConfigured()) return undefined;
   const params = new URLSearchParams({
@@ -460,7 +463,7 @@ export async function yahooItemSearch(
     sort: '-score',
     ...(genreCategoryId && { genre_category_id: String(genreCategoryId) }),
   });
-  const body = await getJson(`${YAHOO_ENDPOINT}?${params}`, {}, 'Yahoo item search', 'yahoo_api');
+  const body = await getJson(`${YAHOO_ENDPOINT}?${params}`, {}, 'Yahoo item search', 'yahoo_api', { background });
   if (body === null) return null;
   const hits = (body as { hits?: unknown })?.hits;
   if (!Array.isArray(hits)) return [];

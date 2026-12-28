@@ -221,6 +221,11 @@ export interface ShopAlternativeInput {
    */
   allowPaidLookups?: boolean;
   /**
+   * 利用者が押していない検索（代わりの商品の無いカードで自動で探すとき）。楽天・Yahoo! を1回ずつだけ、押した利用者のために
+   * 枠を残した小さい上限で呼ぶ（JAN コードで楽天を探す手順・形のジャンルでもう一度探す手順・有料の調べものはしない）
+   */
+  background?: boolean;
+  /**
    * 候補を確かめる前に、確認に要るものを取ってくる（鉱物油・成分DBに無い語を避けるときの AI の判定。
    * services/mineral-oil-judge.ts・avoided-word-judge.ts）。いくつかの候補をまとめて渡す（判定をまとめて聞く）。無ければ何もしない
    */
@@ -779,7 +784,7 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   // 足りたかは、注意を書く成分（香料・精油・アルコール）の無い商品の数で見る（呼び出し側の「足りた」と同じ）
   const clean = first.products.filter((p) => !p.cautionIngredients?.length).length;
   const short = first.status === 'ok' && clean < input.limit;
-  if (!fillGenre || form || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
+  if (input.background || !fillGenre || form || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
   await wait(input.shopCallIntervalMs ?? API_INTERVAL_MS);
   // Yahoo! は探し直さず、1回目の商品を楽天の出品の Yahoo! のリンクにだけ使う。1回目に出す商品と同じ出品・同じ製品は、
   // 重複として外す（shown）。名前の系列では除かない（「ファンケル クレンジングジェル」はブランド名だけの系列になり、
@@ -825,10 +830,10 @@ async function searchShops(
   let rakutenCalledAt = Date.now();
   const [rakuten, yahoo] = await Promise.all([
     // 終わった時刻から数える（429 で一度やり直したときも、次の呼び出しを続けて送らない）
-    rakutenItemSearch(keyword, { caption: true, genreId: round.rakuten }).finally(() => {
+    rakutenItemSearch(keyword, { caption: true, genreId: round.rakuten, background: input.background }).finally(() => {
       rakutenCalledAt = Date.now();
     }),
-    round.yahooItems ? undefined : yahooItemSearch(keyword, { genreCategoryId: round.yahoo }),
+    round.yahooItems ? undefined : yahooItemSearch(keyword, { genreCategoryId: round.yahoo, background: input.background }),
   ]);
   counts.fetched = { rakuten: rakuten?.length ?? 0, yahoo: yahoo?.length ?? 0 };
   const yahooItems = round.yahooItems ?? yahoo ?? [];
@@ -1048,7 +1053,7 @@ async function searchShops(
   //     楽天に送るのは JAN コード（数字）だけ。読んだ説明はこの返答にだけ使う。楽天で見つけた商品は有料の調べものに回さない
   const viaRakuten = new Set<ShopItem>();
   // 最初の楽天の検索が失敗した（回数の上限・障害）なら、続けて呼ばない
-  if (isRakutenApiConfigured() && rakuten !== null) {
+  if (!input.background && isRakutenApiConfigured() && rakuten !== null) {
     const interval = input.shopCallIntervalMs ?? API_INTERVAL_MS;
     const startedAt = Date.now();
     for (const item of lookable) {
@@ -1079,7 +1084,7 @@ async function searchShops(
   // 3. まだ足りなければ、上位の JAN コードの商品を調べる（有料のことがある。必要な数だけ、並べて、時間の上限つき）。
   //    もとの関連順で上から。全員で共有してよい製品（信頼するサイト等）で、名前がお店の商品と合うものだけ
   const payable = lookable.filter((item) => !viaRakuten.has(item));
-  const toLookup = input.allowPaidLookups
+  const toLookup = input.allowPaidLookups && !input.background
     ? payable.slice(0, Math.max(0, Math.min(MAX_BARCODE_LOOKUPS, input.limit - cleanFound())))
     : [];
   counts.paidLookups = toLookup.length;
