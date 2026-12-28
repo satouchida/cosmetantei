@@ -3,7 +3,7 @@ import { splitCulprits } from '../culprit-groups';
 import { CulpritIngredient, KnownIngredient, PriceApiCredit, Product, UserRoutineState } from '../types';
 import { analyzeProduct } from '../analyzer/ingredient-analyzer';
 import { findMatchingKnownIngredient, labelIngredients } from '../analyzer/ingredient-match';
-import { alternativeAvoidItems, avoidedIngredients, findSafeAlternatives, fitsKind, hasVerifiedIngredients } from '../analyzer/alternative-gate';
+import { alternativeAvoidItems, avoidedIngredients, cautionReasonItems, findSafeAlternatives, fitsKind, hasVerifiedIngredients } from '../analyzer/alternative-gate';
 import { performDifferentialAnalysis, routineCulprits } from '../analyzer/differential-analysis';
 import {
   AlternativeCategory,
@@ -349,13 +349,15 @@ export function alternativeRequestFromProduct(product: Product, routine?: UserRo
   const analysis = analyzeProduct(product);
   const own = alternativeAvoidItems(analysis.ingredients);
   const ownNames = new Set(own.map((a) => a.nameJa));
+  const reasonNames = new Set(cautionReasonItems(analysis.ingredients).map((a) => a.nameJa));
   const avoid = [...own, ...routineCulprits(routine).filter((c) => !ownNames.has(c.nameJa))];
   const category = productCategory(product);
   const known: KnownIngredient[] = [];
   for (const a of avoid) {
     const k = findMatchingKnownIngredient(a.nameJa) ?? (a.nameEn ? findMatchingKnownIngredient(a.nameEn) : undefined);
-    // 比較リストだけにある紫外線吸収剤は、確認では避けるが検索語にしない（「化粧水 ノンケミカル」で探すと商品がほとんど無い）
-    if (k?.category === 'uv_filter' && category !== 'sunscreen' && !ownNames.has(a.nameJa)) continue;
+    // 日焼け止めでなければ、この製品の「注意」の理由ではない紫外線吸収剤（比較リストだけにある・まとめて避けるために足した）は、
+    // 確認では避けるが検索語にしない（「化粧水 ノンケミカル」で探すと商品がほとんど無い）
+    if (k?.category === 'uv_filter' && category !== 'sunscreen' && !reasonNames.has(a.nameJa)) continue;
     if (k && k.riskLevel !== 'safe' && !known.some((x) => x.id === k.id)) known.push(k);
   }
   const subKind = productSubKind(product);
@@ -724,7 +726,9 @@ function logAlternatives(line: AlternativesLog): void {
  * （「ノンケミカル」：10の紫外線吸収剤のうち3つを並べず「紫外線吸収剤」）
  */
 export function avoidedNames(req: AlternativeRequest, max = 3): string[] {
-  const groups = coveredIngredientGroups(req.known.map((k) => k.id));
+  // 検索語にしない（known に無い）紫外線吸収剤も、すべて避けるなら「紫外線吸収剤」と言う（製品に無い成分の名前を並べない）
+  const uvIds = coversUvAbsorbers(avoidedIngredients(req.avoid).ids) ? UV_ABSORBERS.map((k) => k.id) : [];
+  const groups = coveredIngredientGroups([...req.known.map((k) => k.id), ...uvIds]);
   const inGroup = new Set(groups.flatMap((g) => g.members));
   // 比較リストの候補成分は表示の書き方（「オキシベンゾン」）のことがあるので、成分DBの名前で比べる
   const memberOfGroup = (a: { nameJa: string; nameEn?: string }) =>

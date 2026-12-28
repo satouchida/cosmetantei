@@ -257,3 +257,42 @@ test('352. One UV absorber is enough for 「注意」 and the summary names 紫�
   // ほかの「やや注意」の成分は、これまで通り3つから
   assert.strictEqual(analyzeProduct(sun('水', 'グリセリン', 'BG', 'フェノキシエタノール', 'メチルパラベン')).overallRiskLevel, 'safe');
 });
+
+test('353. Alternatives for a product with any UV absorber have no UV absorbers at all (card and button), also when another ingredient is the main reason; products without one keep the old rule', async () => {
+  const { analyzeProduct } = await import('../../src/lib/analyzer/ingredient-analyzer');
+  const { alternativeAvoidItems, alternativeGate } = await import('../../src/lib/analyzer/alternative-gate');
+  const { alternativeRequestFromProduct, avoidedNames, shopTerms } = await import('../../src/lib/services/alternatives-service');
+  const { addProductToDynamicCache } = await import('../../src/lib/data/cosmetics-db');
+  const add = (id: string, name: string, ingredients: string[]) =>
+    addProductToDynamicCache(verifiedProduct({ id: `obf_t353_${id}`, name, brand: 'キュレル', category: 'sunscreen', ingredients })).id;
+  const mineral = add('mineral', 'テスト ノンケミカル UV ミルク', ['水', 'BG', '酸化亜鉛', '酸化チタン']);
+  // 実際のサイトで勧められていた形：避ける製品とは別の紫外線吸収剤だけが入っている（成分DBにあるもの・無いもの）
+  const other = [add('db', 'テスト UV セラム', ['水', 'BG', 'エチルヘキシルトリアゾン']), add('table', 'テスト UV エッセンス', ['水', 'BG', 'トリスビフェニルトリアジン'])];
+  const product = (ingredients: string[], category: Product['category'] = 'sunscreen') =>
+    verifiedProduct({ id: 'obf_t353_asked', name: category === 'toner' ? 'テスト 化粧水' : 'テスト UV ジェル', brand: 'テスト', category, ingredients });
+
+  // 1つの紫外線吸収剤だけ・ほかの成分（エタノール）が主な理由・名前のルールで見分けた紫外線吸収剤
+  for (const extra of [['ホモサレート'], ['エタノール', 'メトキシケイヒ酸エチルヘキシル'], ['オクチルトリアゾン']]) {
+    const asked = product(['水', 'グリセリン', ...extra]);
+    const analysis = analyzeProduct(asked);
+    const ids = (analysis.safeAlternatives ?? []).map((p) => p.id);
+    assert.ok(ids.includes(mineral), extra.join('、'));
+    assert.ok(!other.some((id) => ids.includes(id)), extra.join('、'));
+    const passes = alternativeGate(alternativeAvoidItems(analysis.ingredients));
+    for (const name of ['エチルヘキシルトリアゾン', 'トリスビフェニルトリアジン', 'ホモサレート']) assert.strictEqual(passes(product(['水', 'BG', name])), false, name);
+
+    const req = alternativeRequestFromProduct(asked);
+    assert.ok(avoidedNames(req).includes('紫外線吸収剤'), avoidedNames(req).join('、'));
+    assert.ok(!avoidedNames(req).some((n) => n.startsWith('オキシベンゾン')), 'Ingredients the product does not have are not listed');
+    assert.ok(shopTerms(req).includes('ノンケミカル'));
+  }
+
+  // 化粧水では、主な理由ではない紫外線吸収剤も避けるが、お店の検索語にはしない
+  const toner = alternativeRequestFromProduct(product(['水', 'エタノール', 'メトキシケイヒ酸エチルヘキシル'], 'toner'));
+  assert.deepStrictEqual(shopTerms(toner), ['アルコールフリー']);
+  assert.deepStrictEqual(avoidedNames(toner), ['紫外線吸収剤', 'エタノール']);
+
+  // 紫外線吸収剤が無ければ、これまで通り理由の成分だけ
+  const alcohol = analyzeProduct(product(['水', 'エタノール', '酸化亜鉛', 'フェルラ酸']));
+  assert.deepStrictEqual(alternativeAvoidItems(alcohol.ingredients).map((a) => a.nameJa), ['エタノール（エチルアルコール）']);
+});

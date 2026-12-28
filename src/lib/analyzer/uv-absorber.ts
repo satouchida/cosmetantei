@@ -1,5 +1,5 @@
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
-import { KnownIngredient } from '../types';
+import { AnalyzedIngredient, KnownIngredient } from '../types';
 import { abbreviateIngredientName, foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient } from './ingredient-match';
 import { findStandardEntry } from './jp-standards';
@@ -55,6 +55,14 @@ const FERULIC_ACID = /^(?:フェルラ酸|ferulicacid)$/;
  */
 export function isRatedAsUvAbsorber(name: string): boolean {
   return isUvAbsorberName(name) && !FERULIC_ACID.test(normalizeIngredientName(name));
+}
+
+/**
+ * 分析した成分に紫外線吸収剤があるか（総合判定・要約・代わりの商品で同じものを使う）。紫外線散乱剤（酸化チタン・酸化亜鉛）は同じ
+ * uv_filter だが「刺激の報告が少ない」なので入らない。表示指定成分で引き上げただけの成分も数えない
+ */
+export function hasUvAbsorber(ingredients: readonly AnalyzedIngredient[]): boolean {
+  return ingredients.some((i) => i.category === 'uv_filter' && !i.raisedForLabel && i.riskLevel !== 'safe' && i.riskLevel !== 'unknown');
 }
 
 /** 避ける成分の ID が、成分DBの紫外線吸収剤をすべて含むか（「ノンケミカル」「紫外線吸収剤フリー」の依頼） */
