@@ -1,6 +1,6 @@
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { KnownIngredient } from '../types';
-import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
+import { abbreviateIngredientName, foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient } from './ingredient-match';
 import { findStandardEntry } from './jp-standards';
 
@@ -26,12 +26,20 @@ const MAY_BE_UV_ABSORBER =
 const OTHER_UV_ABSORBER =
   /オキシベンゾン|ベンゾフェノン\d|benzophenone\d|メトキシケイ[皮ヒ]酸|methoxycinnamate|ベンジリデンカンフル|benzylidenecamphor|ジメチルpaba|dimethylpaba|ジスリゾール|disulizole|ブタミドトリアゾン|butamidotriazone|ジフェニルトリアジン|diphenyltriazine|ジベンズイミダゾール|dibenzimidazole|シクロヘキセニリデン|cyclohexenylidene|アントラニル酸メンチル|menthylanthranilate|meradimate|サリチル酸tea|(?:tea|trolamine|triethanolamine)salicylate/;
 
+/** 韓国語の紫外線吸収剤のうち、成分DBに無いもの（つづりをそろえた形。foldHangulSpelling） */
+const OTHER_UV_ABSORBER_KO =
+  /벤조페논|옥시벤존|호모살레이트|트롤아민살리실레이트|메톡시신나메이트|시녹세이트|파바$|캠퍼설포닉|벤질리덴캠퍼|벤조트리아졸릴|벤즈이미다졸|부타미도트리아존|바이페닐트리아진|디벤조일메탄/;
+
 /**
  * 成分表示の名前が紫外線吸収剤か。成分DBの項目だけでなく、化粧品基準の別表第4（紫外線吸収剤の一覧）の名前も見る
  * （成分DBに無い吸収剤の入った製品に「紫外線吸収剤フリー」と出さないため）。紫外線散乱剤は含めない
  */
 export function isUvAbsorberName(raw: string): boolean {
   const norm = normalizeIngredientName(raw);
+  if (hasHangul(norm)) {
+    const known = findMatchingKnownIngredient(raw);
+    return (!!known && isKnownAbsorber(known)) || OTHER_UV_ABSORBER_KO.test(foldHangulSpelling(norm));
+  }
   if (!MAY_BE_UV_ABSORBER.test(norm)) return false;
   const known = findMatchingKnownIngredient(raw);
   if (known && isKnownAbsorber(known)) return true;

@@ -13,6 +13,8 @@ const WHEAT_ORIGIN_NOTE_ALL = new RegExp(WHEAT_ORIGIN_NOTE.source, 'g');
 export function isWheatDerivedName(raw: string): boolean {
   if (WHEAT_ORIGIN_NOTE.test(raw)) return true;
   const n = raw.normalize('NFKC').toLowerCase();
+  // 韓国語の「밀」（小麦）は「밀랍」（ミツロウ）などにも入るので、小麦の部位・タンパク質を表す語の前だけ
+  if (/(?:^|가수분해|하이드롤라이즈드|통)밀(?:단백|배아|글루텐|전분|추출물|겨|씨)/.test(n.replace(/\s+/g, ''))) return true;
   return /コムギ|小麦|トリティカム|triticum/.test(n) || /(?<!buck)wheat/.test(n.replace(/\s+/g, ''));
 }
 
@@ -83,4 +85,38 @@ export function abbreviateIngredientName(norm: string): string {
   return s.replace(ELEMENT_PATTERN, (_, mult: string | undefined, name: string) => {
     return `${mult ? MULTIPLIERS[mult] : ''}${ELEMENT_SYMBOLS.get(name)}`;
   });
+}
+
+/** ハングルを含む名前か（韓国の成分表示） */
+export function hasHangul(name: string): boolean {
+  return /[가-힣]/.test(name);
+}
+
+/** 韓国の成分名の、新旧・表記ゆれのつづり（どちらの表記も成分表示に出てくる）。照合のときだけ使い、画面には出さない */
+const HANGUL_SPELLINGS: [RegExp, string][] = [
+  [/피이지/g, 'peg'],
+  [/피피지/g, 'ppg'],
+  [/다이/g, '디'],
+  [/트라이/g, '트리'],
+  [/글라이/g, '글리'],
+  [/아이소/g, '이소'],
+  [/하이드/g, '히드'],
+  [/하이알/g, '히알'],
+  [/나이아신/g, '니아신'],
+  [/메치/g, '메티'],
+  [/메칠/g, '메틸'],
+  [/치아졸/g, '티아졸'],
+  [/에칠/g, '에틸'],
+  [/알콜/g, '알코올'],
+  [/애시드|액시드|액씨드|에시드|에씨드/g, '애씨드'],
+  [/[쏠솔]베이트/g, '소르베이트'],
+  [/썰페이트/g, '설페이트'],
+  [/아마이드/g, '아미드'],
+];
+
+/** 正規化した韓国の成分名の、つづりの違いをそろえる（「부틸렌글라이콜」と「부틸렌글리콜」） */
+export function foldHangulSpelling(norm: string): string {
+  let s = norm;
+  for (const [pattern, spelling] of HANGUL_SPELLINGS) s = s.replace(pattern, spelling);
+  return s;
 }

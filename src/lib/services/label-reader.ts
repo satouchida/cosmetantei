@@ -1,8 +1,10 @@
 import 'server-only';
 import { Product } from '../types';
 import { LABEL_LIMITS, labelProductFields, parseIngredientLabel } from '../analyzer/label-parser';
+import { canonicalIngredientByName } from '../analyzer/canonical-ingredient';
 import type { AlternativeCategory } from '../analyzer/product-category';
 import { withFreeOfFlags } from '../analyzer/free-of';
+import { hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
 import { hashedCacheKey } from '../server/cache';
 import { GeminiImage, callGemini, isGeminiConfigured, parseJsonLoose } from './gemini-client';
 
@@ -57,7 +59,8 @@ export function parseLabelImage(value: unknown): GeminiImage | null {
 const READ_SYSTEM_INSTRUCTION = `あなたは化粧品のパッケージの成分表示を書き写す担当です。
 画像に印刷されている成分表示だけを、印刷どおりに書き写してください。
 
-- 成分表示とは「全成分」「成分」「有効成分」「その他の成分」などの見出しで始まる、成分名の一覧のことです
+- 成分表示とは「全成分」「成分」「有効成分」「その他の成分」「Ingredients」「전성분」などの見出しで始まる、成分名の一覧のことです
+- 日本語・英語・韓国語など、印刷されている言語のまま書き写してください。翻訳・言い換えをしないでください
 - 見出し（有効成分・その他の成分）、※印とその説明、「他n成分」も、書かれているとおりに含めてください
 - 成分の区切りは印刷どおり（「、」「・」「,」など）にしてください。行の折り返しでは改行を入れず、続けて書いてください
 - 「有効成分」「その他の成分」などの見出しの前では改行してください
@@ -118,13 +121,26 @@ export type LabelProductResult =
   /** empty: 成分が読み取れない / unsplit: 区切りが見つからず1つの長い名前になった */
   | { error: 'empty' | 'unsplit' | 'too_many' };
 
+/** これ以上の語が並ぶ韓国語の項目は、知らない成分の一覧とみなす（1成分の名前は長くても6語ほど） */
+const MAX_HANGUL_NAME_WORDS = 8;
+
 /**
  * 空白で区切った成分の一覧らしいか（一覧の一部だけが空白区切りの場合も含む）。
  * 日本語の成分名が空白を含むことは少なく（「PEG-60 水添ヒマシ油」で2語）、4語以上なら一覧とみなす。
- * 英語の INCI 名は1成分でも空白を含む（「Butyrospermum Parkii Seed Butter」）ため、6語以上のときだけ
+ * 英語の INCI 名は1成分でも空白を含む（「Butyrospermum Parkii Seed Butter」）ため、6語以上のときだけ。
+ * 韓国語の名前も1成分で空白を含む（「하이드록시에틸 아크릴레이트/소듐 아크릴로일다이메틸 타우레이트 코폴리머」）ので、語の数だけでは
+ * 決めず、単独で成分名になる語（「정제수 글리세린 향료」）が2つ以上あるときに一覧とみなす
  */
 function looksSpaceSeparated(item: string): boolean {
-  const words = item.split(/\s+/).filter(Boolean).length;
+  const parts = item.split(/\s+/).filter(Boolean);
+  const words = parts.length;
+  if (hasHangul(item)) {
+    if (words < 2 || canonicalIngredientByName(normalizeIngredientName(item))) return false;
+    const names = new Set(parts.map((p) => canonicalIngredientByName(normalizeIngredientName(p))?.id).filter(Boolean));
+    // 対訳に無い成分でも、「〜추출물」「〜오일」で終わる語が2つ以上並べば一覧
+    const endings = parts.filter((p) => /.(?:추출물|오일)$/.test(p)).length;
+    return names.size >= 2 || endings >= 2 || words >= MAX_HANGUL_NAME_WORDS;
+  }
   return /[ぁ-んァ-ヶ一-龠]/.test(item) ? words >= 4 : words >= 6;
 }
 

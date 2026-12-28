@@ -3744,11 +3744,11 @@ test('315. Saved products load in one indexed pass, and entries saved with the c
   const { COSMETIC_STANDARD } = await import('../../src/lib/data/cosmetic-standards-jp');
   const uvStandard = COSMETIC_STANDARD.filter((e) => e.table.startsWith('別表第4')).map((e) => [e.nameJa, e.names]);
   const uvSource = readFileSync('src/lib/analyzer/uv-absorber.ts', 'utf8');
-  const uvFilters = ['MAY_BE_UV_ABSORBER', 'OTHER_UV_ABSORBER'].map((name) => new RegExp(`const ${name} =\\s*(\\/.*\\/);`).exec(uvSource)?.[1]);
+  const uvFilters = ['MAY_BE_UV_ABSORBER', 'OTHER_UV_ABSORBER', 'OTHER_UV_ABSORBER_KO'].map((name) => new RegExp(`const ${name} =\\s*(\\/.*\\/);`).exec(uvSource)?.[1]);
   assert.ok(uvFilters.every(Boolean));
   assert.deepStrictEqual(
     [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter, uvStandard, uvFilters])).digest('hex')],
-    [2, '2372b15953307bb660caa7beebf76d943ce4c894ac6a2693a7cbcd1e42afe926'],
+    [3, '2eec3599de666395481118f182ddf8c1cb20a45d2138451705a9ce04c4b97527'],
     'The fragrance / drying-alcohol / UV-absorber entries or a name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
   );
 });
