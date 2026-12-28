@@ -4,8 +4,8 @@ import { lookupByBarcode, BARCODE_PATTERN } from '@/lib/services/search-barcode-
 import { analyzeProduct } from '@/lib/analyzer/ingredient-analyzer';
 import { isPlaceholderIngredient } from '@/lib/analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '@/lib/analyzer/alternative-gate';
-import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
-import { productCategory } from '@/lib/analyzer/product-category';
+import { checkAgainstRoutine, checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
+import { AlternativeCategory, productCategory } from '@/lib/analyzer/product-category';
 import { splitCulprits } from '@/lib/culprit-groups';
 import { Product } from '@/lib/types';
 import { explainCulprits, summarizeProductAnalysis, summarizeProductResults } from '@/lib/services/chat-replies';
@@ -77,13 +77,14 @@ export async function barcodeReply({ action, barcode, userText, registered }: Ch
   });
 }
 
-/** 1b. 入力された成分表示の分析。文章は Gemini・Clef・検索に送らず、パーサーと成分DBだけで分析する */
-export async function labelReply({ action, label, registered }: ChatContext) {
+/** 1b. 入力された成分表示の分析。文章は Gemini・Clef・検索に送らず、パーサーと成分DBだけで分析し、比較リストとも照合する */
+export async function labelReply({ action, label, routine, registered }: ChatContext) {
   if (!(action === 'analyze_label' && label)) return null;
   const built = await productFromLabel({
     text: label.text as string,
     name: label.name as string | undefined,
     brand: label.brand as string | undefined,
+    category: label.category as AlternativeCategory | undefined,
   });
   if ('error' in built) {
     return NextResponse.json({
@@ -96,13 +97,21 @@ export async function labelReply({ action, label, registered }: ChatContext) {
       quickReplies: ['📝 成分表示を入力する'],
     });
   }
-  const analysis = analyzeProduct(built.product, undefined, registered);
+  const routineCheck = checkAgainstRoutine(built.product, routine);
+  const analyzed = analyzeProduct(built.product, undefined, registered);
+  // 比較リストの原因候補を含む商品は、代わりに勧めない（カードの上で、その成分を原因候補と伝えている）
+  const safeAlternatives = analyzed.safeAlternatives?.filter((p) => !checkAgainstRoutine(p, routine)?.matchedCulprits.length);
+  const analysis = { ...analyzed, ...(safeAlternatives && { safeAlternatives }), ...(routineCheck && { routineCheck }) };
+  // 分析カードの「同じ種類で…探す」と同じ条件（刺激になりやすい成分があり、種類が分かり、注意の無い代わりの商品が3件に満たない）
+  const canFindAlternatives =
+    !!safeAlternatives && safeAlternatives.filter((p) => !p.cautionIngredients?.length).length < 3 && !!productCategory(built.product);
   return NextResponse.json({
-    reply: summarizeProductAnalysis(analysis),
+    reply: summarizeProductAnalysis(analysis) + '\n\n購入前のテスターの確認なら、リストに登録しなくても大丈夫です。',
     singleAnalysis: analysis,
     quickReplies: [
       '🚨 このアイテムで肌荒れした（原因をさがす）',
       '✅ 使えている（リストに追加）',
+      ...(canFindAlternatives ? ['💡 同じ種類で代わりの商品を探す'] : []),
       '📝 別の成分表示を入力する',
     ],
   });

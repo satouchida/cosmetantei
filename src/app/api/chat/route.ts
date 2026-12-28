@@ -5,6 +5,7 @@ import { isValidProduct, isValidRoutine, MAX_MESSAGE_LENGTH } from '@/lib/server
 import { resolveClientProduct, resolveClientRoutine } from '@/lib/server/client-products';
 import { hydrateVerifiedProducts } from '@/lib/data/cosmetics-db';
 import { MAX_LABEL_NAME_LENGTH, MAX_LABEL_TEXT_LENGTH } from '@/lib/services/label-reader';
+import { isAlternativeCategory } from '@/lib/analyzer/product-category';
 import { registeredProducts } from '@/lib/services/alternatives-service';
 import { apiRoute, readJsonBody, requirePaidSession, TOO_LARGE } from '@/lib/server/api-route';
 import { BARCODE_PATTERN } from '@/lib/services/search-barcode-service';
@@ -30,12 +31,15 @@ import {
   productSearchReply,
 } from './intent-handlers';
 
-/** 成分表示の入力（本文は必須、商品名・ブランドは任意） */
+/** 成分表示の入力（本文は必須、商品名・ブランド・種類は任意） */
 function isValidLabelInput(label: unknown): boolean {
   if (!label || typeof label !== 'object') return false;
-  const { text, name, brand } = label as Record<string, unknown>;
+  const { text, name, brand, category } = label as Record<string, unknown>;
   const optional = (v: unknown) => v === undefined || (typeof v === 'string' && v.length <= MAX_LABEL_NAME_LENGTH);
-  return typeof text === 'string' && text.trim().length > 0 && text.length <= MAX_LABEL_TEXT_LENGTH && optional(name) && optional(brand);
+  const validCategory = category === undefined || (typeof category === 'string' && isAlternativeCategory(category));
+  return (
+    typeof text === 'string' && text.trim().length > 0 && text.length <= MAX_LABEL_TEXT_LENGTH && optional(name) && optional(brand) && validCategory
+  );
 }
 
 /**

@@ -49,6 +49,8 @@ export interface GalleryResults {
   analysisSafe: ProductAnalysisResult;
   analysisLong: ProductAnalysisResult;
   analysisLatin: ProductAnalysisResult;
+  analysisLabel: ProductAnalysisResult;
+  analysisLabelNoOverlap: ProductAnalysisResult;
   analysisStandard: ProductAnalysisResult;
   analysisNoData: ProductAnalysisResult;
   analysisAI: ProductAnalysisResult;
@@ -288,6 +290,20 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
           <Bubble>
             <IngredientAnalysisCard analysis={r.analysisLatin} onAddToBadRoutine={noop} onAddToUsableRoutine={noop} />
           </Bubble>
+        </div>
+      ),
+    },
+    {
+      id: 'analysis-label',
+      title: '成分の分析（入力した成分表示と比較リストの照合）',
+      layout: 'chat',
+      render: () => (
+        <div className="space-y-4">
+          {[r.analysisLabel, r.analysisLabelNoOverlap].map((analysis, i) => (
+            <Bubble key={i}>
+              <IngredientAnalysisCard analysis={analysis} onAddToBadRoutine={noop} onAddToUsableRoutine={noop} onFindAlternatives={noop} />
+            </Bubble>
+          ))}
         </div>
       ),
     },

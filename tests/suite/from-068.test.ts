@@ -4313,6 +4313,7 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'chat/ChatDialogs': 'part of the chat screen (checked at /)',
     'chat/MessageCardBoundary': 'error boundary, no layout of its own',
     'chat/MedicalNotice': 'inside the result cards',
+    'chat/RoutineCheckPanel': 'inside IngredientAnalysisCard (analysis-label)',
     'chat/PairFindingList': 'inside DifferentialResultCard and CurrentUseResultCard',
     'chat/ProductSourceLink': 'inside the cards',
     'chat/CautionIngredientsNote': 'inside the alternative cards (checked in /dev/gallery)',
@@ -7038,6 +7039,7 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
     addToUsable: () => (calls.push('addToUsable'), 'added'),
     priceLookup: record('priceLookup'),
     researchProduct: record('researchProduct'),
+    findAlternatives: record('findAlternatives'),
     resetLists: record('resetLists'),
     runSample: record('runSample'),
     appendLocalExchange: (_label, reply) => void calls.push(`reply:${reply}`),
@@ -7262,6 +7264,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
       addToUsable: (p) => (calls.push(`addToUsable:${p.id}`), 'added'),
       priceLookup: (label, p) => void calls.push(`price:${label}:${p.id}`),
       researchProduct: (label, p) => void calls.push(`research:${label}:${p.id}`),
+      findAlternatives: (p) => void calls.push(`alternatives:${p.id}`),
       resetLists: record('resetLists'),
       runSample: (label) => void calls.push(`sample:${label}`),
       appendLocalExchange: (label, reply, quickReplies) =>

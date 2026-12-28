@@ -1,6 +1,7 @@
 import 'server-only';
 import { Product } from '../types';
 import { LABEL_LIMITS, labelProductFields, parseIngredientLabel } from '../analyzer/label-parser';
+import type { AlternativeCategory } from '../analyzer/product-category';
 import { withFreeOfFlags } from '../analyzer/free-of';
 import { hashedCacheKey } from '../server/cache';
 import { GeminiImage, callGemini, isGeminiConfigured, parseJsonLoose } from './gemini-client';
@@ -108,6 +109,8 @@ export interface LabelInput {
   text: string;
   name?: string;
   brand?: string;
+  /** 利用者が選んだ商品の種類（任意） */
+  category?: AlternativeCategory;
 }
 
 export type LabelProductResult =
@@ -154,7 +157,7 @@ export async function productFromLabel(input: LabelInput): Promise<LabelProductR
       name,
       brand,
       country: 'JP',
-      category: 'other',
+      category: input.category ?? 'other',
       ...label,
       ingredientSource: 'user_label',
       isEstimatedFromMarketplaces: false,

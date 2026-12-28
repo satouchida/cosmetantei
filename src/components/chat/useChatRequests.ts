@@ -357,6 +357,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
       addToUsable: handleAddToUsable,
       priceLookup: (label, product) => void handlePriceLookup(label, product),
       researchProduct: (label, product) => void handleResearchProduct(label, product),
+      findAlternatives: (product) => void handleFindAlternatives(product),
       resetLists,
       runSample,
       appendLocalExchange,

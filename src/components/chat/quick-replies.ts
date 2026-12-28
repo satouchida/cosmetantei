@@ -18,6 +18,8 @@ export type QuickReplyAction =
   | { kind: 'price_analyzed' }
   /** 直前に分析した、成分が分からなかった商品を Web で調べ直す */
   | { kind: 'research_analyzed' }
+  /** 直前に分析した商品と同じ種類で、原因候補の成分を含まない商品を探す */
+  | { kind: 'alternatives_analyzed' }
   /** 失敗した頼みごとを、同じ内容でもう一度送る */
   | { kind: 'retry' }
   /** 返答の後も全成分を調べている商品の検索を、もう一度送る（吹き出しの searchAgain） */
@@ -59,6 +61,7 @@ const ACTIONS: Readonly<Record<string, QuickReplyAction>> = {
   '✅ 使えている（リストに追加）': { kind: 'add_analyzed', list: 'safe' },
   '💴 楽天・Yahoo!の価格一覧を見る': { kind: 'price_analyzed' },
   '🔎 Webで成分を調べ直す': { kind: 'research_analyzed' },
+  '💡 同じ種類で代わりの商品を探す': { kind: 'alternatives_analyzed' },
   '🔁 もう一度送る': { kind: 'retry' },
   [SEARCH_AGAIN_LABEL]: { kind: 'search_again' },
 

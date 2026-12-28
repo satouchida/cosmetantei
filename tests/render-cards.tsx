@@ -23,7 +23,7 @@ function element(r: CardRequest): React.ReactElement {
     case 'differential':
       return <DifferentialResultCard {...r.props} onExportImage={noop} />;
     case 'analysis':
-      return <IngredientAnalysisCard {...r.props} onAddToBadRoutine={noop} onAddToUsableRoutine={noop} />;
+      return <IngredientAnalysisCard {...r.props} onAddToBadRoutine={noop} onAddToUsableRoutine={noop} onFindAlternatives={noop} />;
     case 'suggestion':
       return <ProductSuggestionCard {...r.props} {...adds} onSelectToAnalyze={noop} />;
   }

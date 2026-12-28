@@ -124,6 +124,8 @@ export const isAlternativeCategory = (c: string): c is AlternativeCategory => Ob
  * リップクリーム・クリームファンデーションが「クリーム」になることがある）
  */
 export function productCategory(product: KindSource): AlternativeCategory | undefined {
+  // 成分表示の入力で利用者が選んだ種類は、名前より優先する（選ばなければ「その他」なので、名前から推し量る）
+  if (product.ingredientSource === 'user_label' && isAlternativeCategory(product.category)) return product.category;
   const fromName = kindFromText(product.name);
   if (fromName === 'makeup') return undefined;
   if (fromName === 'lip' || fromName === 'foundation') return fromName;
@@ -152,7 +154,7 @@ export function subKindFromKindText(kind: AlternativeCategory | undefined, kindT
 }
 
 /** 種類を読む製品の項目（kindText はページに書かれた種類の語。無い製品もある） */
-export type KindSource = Pick<Product, 'category' | 'name'> & Partial<Pick<Product, 'kindText'>>;
+export type KindSource = Pick<Product, 'category' | 'name'> & Partial<Pick<Product, 'kindText' | 'ingredientSource'>>;
 
 /** 保存する種類の語の長さの上限 */
 export const MAX_KIND_TEXT_LENGTH = 40;
