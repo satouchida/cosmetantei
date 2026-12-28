@@ -21,6 +21,7 @@ export interface QuickReplyHandlers {
   addToUsable: (product: Product) => AddResult;
   priceLookup: (label: string, product: Product) => void;
   researchProduct: (label: string, product: Product) => void;
+  findAlternatives: (product: Product) => void;
   /** 肌荒れしたコスメのリストを空にし、使えるコスメからサンプルを消す（利用者の使えるコスメは残す） */
   resetLists: () => void;
   /** サンプル（例）の比較の結果を見せる（ブラウザだけ） */
@@ -124,6 +125,12 @@ export function dispatchQuickReply(label: string, sourceMessage: ChatMessage, h:
         markUsed();
         h.researchProduct(label, product);
       } else h.appendLocalExchange(label, PICK_FROM_CARDS_HINT);
+      return;
+    }
+    case 'alternatives_analyzed': {
+      const product = sourceMessage.singleAnalysis?.product;
+      if (product) h.findAlternatives(product);
+      else h.appendLocalExchange(label, PICK_FROM_CARDS_HINT);
       return;
     }
     case 'pick_from_cards':
