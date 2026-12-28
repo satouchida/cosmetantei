@@ -2763,7 +2763,8 @@ test('93. Ingredients common on shop labels are rated: UV filters (DB) and rule 
     ['ローズマリー葉油', 'moderate_irritant', 'essential_oil'],
     ['ユズ果皮油', 'high_irritant', 'essential_oil'],
     ['ライム油', 'high_irritant', 'essential_oil'],
-    ['トリエトキシカプリリルシラン', 'safe', 'barrier_support'],
+    // 粉の表面処理の成分。肌を保護する油ではない（2026-12-28）
+    ['トリエトキシカプリリルシラン', 'safe', 'other'],
     ['トレハロース', 'safe', 'moisturizer'],
     ['シロキクラゲ多糖体', 'safe', 'moisturizer'],
     ['加水分解コラーゲン', 'low_caution', 'moisturizer'],

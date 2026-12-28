@@ -1567,7 +1567,10 @@ test('48. Ingredient matching: substring rules do not catch different ingredient
     ['PG（プロピレングリコール）', 'propylene_glycol'],
     ['植物性グリセリン', 'glycerin'],
     ['Glycerin (Vegetable)', 'glycerin'],
-    ['ヘキサデシロキシPGヒドロキシエチルパルミタミド', 'ceramides'],
+    // 疑似セラミド。PG でも「ヒト型セラミド」でもない（ルールの説明にする）
+    ['ヘキサデシロキシPGヒドロキシエチルパルミタミド', undefined],
+    ['グルコシルセラミド', undefined],
+    ['セラミドNP', 'ceramides'],
     ['濃グリセリン', 'glycerin'],
     ['エチルヘキシルグリセリン', undefined],
     ['ポリグリセリン-10', undefined],
