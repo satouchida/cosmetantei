@@ -16,6 +16,9 @@ const REVIEWED_2026_12_03 = '2026-12-03';
 /** 2026-12-07：お店の成分表示で評価の無かった名前（防腐剤・陽イオン界面活性剤・メントール等。docs/plans/moisturising-gel-drop.md） */
 const REVIEWED_2026_12_07 = '2026-12-07';
 
+/** 2026-12-28：亜硫酸塩（名前の「硫酸」から、洗浄成分と説明していた） */
+const REVIEWED_2026_12_28 = '2026-12-28';
+
 const UV_ABSORBER_ADVICE =
   '肌が敏感な時期は刺激を感じることがあります。日焼け止めで赤みやかゆみが出たことがある場合は、紫外線吸収剤を使わない「ノンケミカル」の製品と比べてみてください。';
 const UV_SCATTERER_ADVICE =
@@ -65,6 +68,22 @@ const REF = {
   jciaQuasiDrugNames: {
     title: '日本化粧品工業連合会「医薬部外品の成分表示名称リスト」(平成20年3月25日版)',
     url: 'https://www.jcia.org/user/common/download/business/ingredients/qdlnl.pdf',
+  },
+  sccnfpSulfites: {
+    title: 'SCCNFP Opinion on inorganic sulfites and bisulfites (SCCNFP/0648/03, final, 18 March 2003)',
+    url: 'https://ec.europa.eu/health/archive/ph_risk/committees/sccp/documents/out_200.pdf',
+  },
+  cirSulfites2023: {
+    title: 'Johnson W et al. (CIR Expert Panel). Sulfites. Int J Toxicol 2023;42(3_suppl):110S-114S',
+    url: 'https://pure.psu.edu/en/publications/sulfites/',
+  },
+  dermnetSulfites: {
+    title: 'DermNet. Contact allergy to sodium metabisulphite',
+    url: 'https://dermnetnz.org/topics/contact-allergy-to-sodium-metabisulphite',
+  },
+  cosmileMetabisulfite: {
+    title: 'COSMILE Europe. Sodium Metabisulfite (functions: antioxidant, preservative, reducing)',
+    url: 'https://cosmileeurope.eu/inci/detail/14925/sodium-metabisulfite/',
   },
   acdsAllergenOfTheYear: {
     title: 'American Contact Dermatitis Society, Allergen of the Year (list)',
@@ -563,6 +582,23 @@ export const KNOWN_INGREDIENTS: AuditedIngredient[] = [
     sensitiveSkinAdviceJa: '日本・EUとも配合上限は1%です。',
     sources: [REF.sccsPhenoxyethanol, REF.jpCosmeticStandard],
     reviewedAt: REVIEWED,
+  },
+  {
+    // 名前の一部では照合しない（「次亜硫酸Na」は別の成分。ingredient-match.ts の EXACT_MATCH_ONLY）
+    id: 'sulfites',
+    nameJa: '亜硫酸塩（ピロ亜硫酸Na・亜硫酸Na等）',
+    nameEn: 'Sulfites (Sodium Metabisulfite, Sodium Sulfite)',
+    aliases: [
+      'ピロ亜硫酸Na', '亜硫酸Na', '亜硫酸水素Na', 'ピロ亜硫酸K', '亜硫酸K', '亜硫酸水素K', '亜硫酸アンモニウム', '亜硫酸水素アンモニウム',
+      '無水亜硫酸Na', '乾燥亜硫酸Na', '重亜硫酸Na', 'メタ重亜硫酸Na',
+      'sodium metabisulfite', 'sodium sulfite', 'sodium bisulfite', 'potassium metabisulfite', 'potassium sulfite', 'ammonium sulfite', 'ammonium bisulfite',
+    ],
+    category: 'preservative',
+    riskLevel: 'low_caution',
+    reasonJa: '製品の酸化や変質を防ぐために使われる成分です。名前に「硫酸」とありますが、洗浄成分ではありません。かぶれ（接触アレルギー）の報告があり、米国接触皮膚炎学会の2024年「今年のアレルゲン」に選ばれました。EUの科学委員会は、アレルギーはまれとしています。',
+    sensitiveSkinAdviceJa: '化粧品やヘアカラーでかぶれたことがある場合に、全成分表示で確認したい成分の一つです。',
+    sources: [REF.sccnfpSulfites, REF.cirSulfites2023, REF.dermnetSulfites, REF.acdsAllergenOfTheYear, REF.cosmileMetabisulfite],
+    reviewedAt: REVIEWED_2026_12_28,
   },
   {
     id: 'benzyl_alcohol',

@@ -498,3 +498,63 @@ test('358. In a shop description, 「リモネン(+/-)マイカ」 is two ingred
   assert.deepStrictEqual(await read('リモネン、(+/-)マイカ、酸化チタン'), ['リモネン', '(+/-)マイカ', '酸化チタン']);
   assert.deepStrictEqual(await read('(+/-)-リモネン、酢酸(±)-α-トコフェロール'), ['(+/-)-リモネン', '酢酸(±)-α-トコフェロール']);
 });
+
+test('359. Sulfites and thiosulfates are not explained as sulfate cleansers, and fatty acid esters are not explained as soap; real sulfate cleansers, fatty acids and soaps keep their ratings and texts', async () => {
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { findMatchingKnownIngredient } = await import('../../src/lib/analyzer/ingredient-match');
+  const { analyzeProduct } = await import('../../src/lib/analyzer/ingredient-analyzer');
+  const rated = (name: string) => findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+  const CLEANSER = /陰イオン界面活性剤/;
+  const SOAP = /石けんの主原料/;
+
+  // 亜硫酸塩（還元剤）。略した書き方・全角・英語名も同じ成分
+  for (const name of ['ピロ亜硫酸Na', 'ピロ亜硫酸Ｎａ', 'ピロ亜硫酸ナトリウム', '亜硫酸Na', '亜硫酸水素Na', 'ピロ亜硫酸K', '無水亜硫酸Na', 'Sodium Metabisulfite', 'Sodium Sulfite']) {
+    const k = rated(name);
+    assert.deepStrictEqual([k.id, k.category, k.riskLevel], ['sulfites', 'preservative', 'low_caution'], name);
+    assert.ok(!CLEANSER.test(k.reasonJa) && /接触アレルギー/.test(k.reasonJa), name);
+    assert.ok((k.sources?.length ?? 0) > 0, name);
+  }
+  // チオ硫酸塩は、かぶれの注意を書かず、評価もしない。別の物（次亜硫酸Na・チオ硫酸金Na・無水硫酸Na）は、どちらの説明にもしない
+  for (const name of ['チオ硫酸Na', 'チオ硫酸ナトリウム']) {
+    const k = rated(name);
+    assert.deepStrictEqual([k.category, k.riskLevel], ['other', 'unknown'], name);
+    assert.match(k.reasonJa, /還元剤/);
+    assert.ok(!CLEANSER.test(k.reasonJa) && !/接触アレルギー/.test(k.reasonJa), name);
+  }
+  for (const name of ['次亜硫酸Na', 'チオ硫酸金Na', '無水硫酸Na', '硫酸Na']) {
+    assert.notStrictEqual(rated(name).id, 'sulfites', name);
+    assert.strictEqual(rated(name).riskLevel, 'unknown', name);
+  }
+  // 本物の硫酸系・スルホン酸系の洗浄成分は、今までどおり
+  for (const [name, risk] of [
+    ['ラウリル硫酸Na', 'high_irritant'], ['ラウリル硫酸アンモニウム', 'high_irritant'], ['ラウレス硫酸Na', 'moderate_irritant'],
+    ['ココ硫酸Na', 'moderate_irritant'], ['セチル硫酸Na', 'moderate_irritant'], ['ミレス硫酸Na', 'moderate_irritant'],
+    ['オレフィン(C14-16)スルホン酸Na', 'moderate_irritant'], ['ドデシルベンゼンスルホン酸Na', 'moderate_irritant'],
+  ] as const) {
+    assert.deepStrictEqual([rated(name).category, rated(name).riskLevel], ['sulfate', risk], name);
+  }
+
+  // 脂肪酸のエステルは、説明だけ変わる（評価は今までどおり）
+  for (const name of ['ミリスチン酸イソプロピル', 'パルミチン酸イソプロピル', 'パルミチン酸エチルヘキシル', 'パルミチン酸2-エチルヘキシル', 'イソステアリン酸イソステアリル', 'オレイン酸デシル', 'Isopropyl Myristate']) {
+    assert.deepStrictEqual([rated(name).category, rated(name).riskLevel], ['other', 'safe'], name);
+    assert.ok(!SOAP.test(rated(name).reasonJa) && /エステル油/.test(rated(name).reasonJa), name);
+  }
+  for (const name of ['パルミチン酸デキストリン', 'ミリスチン酸デキストリン', 'ステアリン酸イヌリン', '(パルミチン酸/エチルヘキサン酸)デキストリン']) {
+    assert.deepStrictEqual([rated(name).category, rated(name).riskLevel], ['other', 'safe'], name);
+    assert.ok(!SOAP.test(rated(name).reasonJa) && /ゲル状/.test(rated(name).reasonJa), name);
+  }
+  // 脂肪酸・石けんは、今までどおり
+  for (const name of ['ミリスチン酸', 'ステアリン酸', 'パルミチン酸', 'ミリスチン酸K', 'ステアリン酸K', 'ステアリン酸Na']) {
+    assert.ok(SOAP.test(rated(name).reasonJa), name);
+    assert.strictEqual(rated(name).riskLevel, 'safe', name);
+  }
+  assert.deepStrictEqual([rated('ラウリン酸').riskLevel, rated('ラウリン酸K').riskLevel, rated('石ケン素地').riskLevel], ['low_caution', 'low_caution', 'low_caution']);
+  // エステルでも確かめていないもの（PEG・ラウリン酸・ビタミンA）は、エステル油と説明しない
+  for (const name of ['ステアリン酸PEG-100', 'ジステアリン酸グリコール', 'ラウリン酸ヘキシル', 'パルミチン酸レチニル']) {
+    assert.ok(!/エステル油/.test(rated(name).reasonJa), name);
+  }
+
+  // カードの判定：香料・エタノールなどの無い製品は、ピロ亜硫酸Na だけで「刺激」にならない
+  const card = analyzeProduct(verifiedProduct({ id: 'obf_t359', ingredients: ['水', 'グリセリン', 'ステアリン酸', 'ピロ亜硫酸Na'] }));
+  assert.ok(!JSON.stringify(card).includes('陰イオン界面活性剤'));
+});
