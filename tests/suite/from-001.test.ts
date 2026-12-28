@@ -1089,10 +1089,12 @@ test('35. Gateway errors are logged by kind without the response body in product
   assert.ok(logged[1].includes('ユーザーの相談内容'), 'Dev gateway logs include the body');
 });
 
-test('36. Gemini thinking level: low by default, overridable, Gemini 3 only, never a thinking budget', async () => {
-  const { callGemini, getDefaultThinkingLevel } = await import('../../src/lib/services/gemini-client');
+test('36. Gemini thinking level: low by default, overridable, Gemini 3 and later (gemini-helium too), never a thinking budget', async () => {
+  const { callGemini, getDefaultThinkingLevel, getGeminiModel } = await import('../../src/lib/services/gemini-client');
   const originalFetch = globalThis.fetch;
   const sentConfigs: any[] = [];
+  delete process.env.GEMINI_MODEL;
+  assert.strictEqual(getGeminiModel(), 'gemini-helium');
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
     sentConfigs.push(JSON.parse(String(init.body)).generationConfig);
     return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'ok' }] } }] }), {
@@ -1126,7 +1128,7 @@ test('36. Gemini thinking level: low by default, overridable, Gemini 3 only, nev
   for (const config of sentConfigs.slice(0, 2)) {
     assert.strictEqual(config.thinkingConfig.thinkingBudget, undefined, 'Gemini 3 must not receive thinkingBudget');
   }
-  assert.strictEqual(sentConfigs[2].thinkingConfig, undefined, 'Non-Gemini-3 models get no thinkingLevel');
+  assert.strictEqual(sentConfigs[2].thinkingConfig, undefined, 'Gemini 1.x and 2.x models get no thinkingLevel');
 });
 
 test('37. Chat gate: quick-reply labels match every button label in the app', async () => {

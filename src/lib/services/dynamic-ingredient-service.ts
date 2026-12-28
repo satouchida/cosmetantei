@@ -91,7 +91,7 @@ export const ruleTemplateCacheSizeForTests = () => RULE_TEMPLATE_CACHE.size;
 export const clearRuleTemplateCacheForTests = () => RULE_TEMPLATE_CACHE.clear();
 
 /**
- * Layer 3: Gemini 3.8 Flash による AI の成分評価・解説
+ * Layer 3: Gemini による AI の成分評価・解説
  * - evaluateUnknownIngredients: 成分DBとルールで評価できない成分を評価する（分析に使う）。
  *   1回の呼び出しで1成分だけ（ほかの成分名に紛れ込んだ指示で、別の成分の共有の評価が変わらないように）
  * - explainIngredientWithAI: 1成分の解説（「AIでさらに詳しく調べる」）
@@ -390,7 +390,7 @@ async function callForExplanation(rawName: string, kvKey: string, appEvaluation:
     // 思考の量を固定する（既定の思考レベルを変えても、出力の上限が足りなくならないように）
     thinkingLevel: 'low',
     generationConfig: {
-      // 全員に30日共有する評価なので、同じ成分でいつも同じ答えになるようにする
+      // 全員に30日共有する評価なので揺れを抑えたいが、gemini-helium は temperature を無視する（前のモデルに戻したときだけ効く）
       temperature: 0,
       // 日本語の解説 3 つ（各 300 字まで）と名前・根拠で約 1,000 トークン。思考トークンも上限に含まれるので余裕を持たせる
       maxOutputTokens: 2048,

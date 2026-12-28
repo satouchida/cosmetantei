@@ -18,10 +18,10 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const PLACEHOLDER_PATTERN = /^YOUR_/;
 
 export function getGeminiModel(): string {
-  return process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+  return process.env.GEMINI_MODEL || 'gemini-helium';
 }
 
-/** Gemini 3.x の思考レベル（gemini-3.8-flash は low / medium / high に対応。既定は medium） */
+/** Gemini 3 以降の思考レベル。gemini-helium は minimal と xhigh にも対応するが使わない（API の既定は high なので、必ず指定する） */
 export type ThinkingLevel = 'low' | 'medium' | 'high';
 const THINKING_LEVELS: ThinkingLevel[] = ['low', 'medium', 'high'];
 
@@ -221,8 +221,9 @@ export function extractResponseText(data: unknown): string {
 /** generateContent に送る本文（生成の設定・会話・安全フィルター・システム指示・URL context） */
 function buildRequestBody(req: GeminiRequest, model: string): Record<string, unknown> {
   const generationConfig: Record<string, unknown> = { ...req.generationConfig };
-  // thinkingLevel は Gemini 3 系のみ対応（2.5 系は thinkingBudget を使い、thinkingLevel を拒否する）
-  if (/^gemini-3/.test(model)) {
+  // thinkingLevel は Gemini 3 以降が対応（2.5 系以前は thinkingBudget を使い、thinkingLevel を拒否する）。
+  // gemini-helium のように名前に番号の無いモデルもあるので、古い系列だけを除く
+  if (!/^gemini-[12]\./.test(model)) {
     generationConfig.thinkingConfig = { thinkingLevel: req.thinkingLevel ?? getDefaultThinkingLevel() };
   }
   if (req.responseSchema) {
