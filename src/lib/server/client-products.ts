@@ -16,7 +16,8 @@ import { COSMETICS_DATABASE, hydrateVerifiedProducts, isShareable, isStoredSourc
  * - サーバーのキャッシュから外れた製品（メモリ 500件・KV 300件を超えた古いもの）も、送られたものを使う
  */
 
-function serverCopy(id: string): Product | undefined {
+/** サーバーが持っている、共有してよい製品（ブラウザの内容は使わない）。無ければ undefined */
+export function serverCopy(id: string): Product | undefined {
   const found = COSMETICS_DATABASE.find((p) => p.id === id);
   return found && isStoredSource(found) && isShareable(found) && found.ingredients.length > 0 ? found : undefined;
 }

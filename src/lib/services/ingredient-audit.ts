@@ -6,9 +6,10 @@
  * - **評価は変えない。** 指摘は人が確かめるための一覧で、画面の評価・説明・総合判定には使わない（Gemini も間違えるため）
  * - Gemini には名前と説明の文だけを渡し、アプリの評価（刺激の度合い）は渡さない。先に「何の成分か」「一般にどのくらい注意が要るか」を
  *   答えさせ、比べるのはコードがする（アプリの評価に引きずられないように。説明の文から察することはある）
- * - 使うところは2つ：
+ * - 使うところは3つ：
  *   1. 評価を変える PR（scripts/review-ingredients.mts。変わった名前だけを聞く）
  *   2. 公開中のサイトの、保存した製品の成分（services/ingredient-audit-daily.ts。1日の数を決めて少しずつ）
+ *   3. 製品を調べたとき、名前から推し量って評価した成分（services/ingredient-lookup-check.ts）
  */
 import { findMatchingKnownIngredient } from '../analyzer/ingredient-match';
 import { generateIngredientExplanation, normalizeName } from '../analyzer/ingredient-rules';
@@ -215,9 +216,9 @@ export function auditRequest(labels: readonly IngredientLabel[]) {
  * まとめて1回聞く。戻り値は labels と同じ順で、答えが無い・形が違う名前は null（「問題なし」とは数えない）。
  * 呼び出し全体が失敗したら null
  */
-export async function askGemini(labels: readonly IngredientLabel[]): Promise<(AuditAnswer | null)[] | null> {
+export async function askGemini(labels: readonly IngredientLabel[], { timeoutMs }: { timeoutMs?: number } = {}): Promise<(AuditAnswer | null)[] | null> {
   if (labels.length === 0) return [];
-  const response = await callGemini(auditRequest(labels));
+  const response = await callGemini({ ...auditRequest(labels), ...(timeoutMs && { timeoutMs }) });
   if (!response || response.truncated || !response.text) return null;
   const rows = parseJsonLoose<unknown>(response.text);
   if (!Array.isArray(rows)) return null;

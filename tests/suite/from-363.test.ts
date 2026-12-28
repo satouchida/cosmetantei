@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { clearGatewayEnv, fakeGeminiText, indexEntries, setGatewayEnv, verifiedProduct, VERIFIED_INDEX_KEY } from './helpers';
 import type { AuditAnswer, IngredientLabel } from '../../src/lib/services/ingredient-audit';
+import type { Product } from '../../src/lib/types';
 
 const label = (over: Partial<IngredientLabel> = {}): IngredientLabel => ({ name: '成分A', risk: 'safe', category: 'other', text: '説明', source: 'rule', ...over });
 const answer = (over: Partial<AuditAnswer> = {}): AuditAnswer => ({ inci: 'Ingredient A', whatJa: '保湿剤', risk: 'safe', textFits: 'yes', whyJa: '', ...over });
@@ -126,7 +127,8 @@ test('365. Ingredient review: the comparison can find every known mistake of 202
 });
 
 test('366. Daily ingredient review: off unless INGREDIENT_AUDIT_PER_DAY is set; asks once a day, only about stored products and never about exact database names; each name once until its label changes; ratings stay as they are; only the owner sees the findings', async () => {
-  const { auditPerDay, auditStoredIngredients, currentFindings } = await import('../../src/lib/services/ingredient-audit-daily');
+  const { auditStoredIngredients, currentFindings } = await import('../../src/lib/services/ingredient-audit-daily');
+  const { auditPerDay } = await import('../../src/lib/services/ingredient-audit-state');
   const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
   const { cachePutJSON } = await import('../../src/lib/server/cache');
   const { runIngredientAudit } = await import('../../src/worker/seed-schedule');
@@ -222,4 +224,107 @@ test('367. Ingredient review, switches and costs: both parts are off as committe
   assert.strictEqual(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /114 of 114 names to review with \S+: 12 calls, about \$0\.\d\d/);
   for (const args of [['known', '--dryrun'], ['known', '--max-usd=lots'], ['everything']]) assert.strictEqual(review(...args).status, 2, args.join(' '));
+});
+
+/** 調べたときの見直しのテスト：設定・KV の代わりのメモリ・サーバーの製品の一覧を用意し、終わったら戻す */
+async function withLookupChecks(perDay: string | undefined, products: Product[], answerFor: (item: AskedItem) => Partial<AuditAnswer>, body: (asked: AskedItem[], setFetch: (fn: typeof fetch) => void) => Promise<void>) {
+  const { COSMETICS_DATABASE, addProductToDynamicCache } = await import('../../src/lib/data/cosmetics-db');
+  const { clearMemoryCacheForTests } = await import('../../src/lib/server/cache');
+  const originalFetch = globalThis.fetch;
+  const saved = process.env.INGREDIENT_LOOKUP_CHECKS_PER_DAY;
+  const { fetchFn, asked } = fakeReviewer(answerFor);
+  clearMemoryCacheForTests();
+  products.forEach(addProductToDynamicCache);
+  assert.ok(products.every((p) => COSMETICS_DATABASE.some((c) => c.id === p.id)));
+  setGatewayEnv();
+  globalThis.fetch = fetchFn;
+  if (perDay === undefined) delete process.env.INGREDIENT_LOOKUP_CHECKS_PER_DAY;
+  else process.env.INGREDIENT_LOOKUP_CHECKS_PER_DAY = perDay;
+  try {
+    await body(asked, (fn) => (globalThis.fetch = fn));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    clearMemoryCacheForTests();
+    if (saved === undefined) delete process.env.INGREDIENT_LOOKUP_CHECKS_PER_DAY;
+    else process.env.INGREDIENT_LOOKUP_CHECKS_PER_DAY = saved;
+  }
+}
+
+test('368. Ingredient check on a lookup: only ingredients rated from part of their name are asked about, each once; exact database names, unrated names and typed labels are not; the day limit holds, a failed call is asked again, and ratings stay as they are', async () => {
+  const { checkLookedUpIngredients, guessedLabels } = await import('../../src/lib/services/ingredient-lookup-check');
+  const { currentFindings } = await import('../../src/lib/services/ingredient-audit-daily');
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { serverCopy } = await import('../../src/lib/server/client-products');
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  // グリセリン・香料：成分DBの名前そのもの。T368未知成分：未評価。ほかは名前から推し量った評価
+  const product = verifiedProduct({ id: 'obf_t368', name: 'T368の製品', ingredients: ['グリセリン', '香料', 'T368未知成分', 'コンニャク根粉T368', 'ステアレス-2'] });
+  const second = verifiedProduct({ id: 'obf_t368b', name: 'T368の別の製品', ingredients: ['グリセリン', 'ステアレス-2', 'コンニャク根粉T368B', 'コンニャク根粉T368C'] });
+  const wrong = (item: AskedItem): Partial<AuditAnswer> => (item.name === 'コンニャク根粉T368' ? { textFits: 'no', whatJa: '増粘剤' } : {});
+  await withLookupChecks('3', [product, second], wrong, async (asked, setFetch) => {
+    const reviewer = globalThis.fetch;
+    assert.deepStrictEqual(guessedLabels(product).map((l) => l.name), ['コンニャク根粉T368', 'ステアレス-2']);
+    const before = getOrGenerateIngredientExplanation('コンニャク根粉T368');
+    // 同時に2回調べても、1つの名前は1回だけ
+    const both = await Promise.all([checkLookedUpIngredients('obf_t368', now), checkLookedUpIngredients('obf_t368', now)]);
+    assert.deepStrictEqual(both.map((r) => r.result).sort(), ['nothing_new', 'ok']);
+    assert.deepStrictEqual(both.find((r) => r.result === 'ok'), { result: 'ok', asked: 2, answered: 2, found: 1 });
+    assert.deepStrictEqual(asked.map((a) => a.name), ['コンニャク根粉T368', 'ステアレス-2']);
+    assert.deepStrictEqual(await checkLookedUpIngredients('obf_t368', now), { result: 'nothing_new' });
+    // 評価は変わらず、指摘は運営者の一覧に出る
+    assert.deepStrictEqual(getOrGenerateIngredientExplanation('コンニャク根粉T368'), before);
+    const seen = await currentFindings();
+    assert.deepStrictEqual([seen.on, seen.checked, seen.findings.map((f) => [f.kind, f.name])], [true, 2, [['wrong_text', 'コンニャク根粉T368']]]);
+
+    // 1日の数（3）まで。残りは次の日。前の製品の指摘は残る
+    assert.deepStrictEqual(await checkLookedUpIngredients('obf_t368b', now), { result: 'ok', asked: 1, answered: 1, found: 0 });
+    assert.deepStrictEqual(await checkLookedUpIngredients('obf_t368b', now), { result: 'daily_limit' });
+    assert.strictEqual(asked.length, 3);
+    // 失敗した呼び出しは確かめた印を付けず、次に調べたときに聞き直す
+    setFetch((async () => new Response('', { status: 500 })) as typeof fetch);
+    assert.deepStrictEqual(await checkLookedUpIngredients('obf_t368b', now + DAY), { result: 'ok', asked: 1, answered: 0, found: 0 });
+    setFetch(reviewer);
+    assert.deepStrictEqual(await checkLookedUpIngredients('obf_t368b', now + DAY), { result: 'ok', asked: 1, answered: 1, found: 0 });
+    assert.deepStrictEqual(asked.map((a) => a.name).slice(2), ['コンニャク根粉T368B', 'コンニャク根粉T368C']);
+    assert.strictEqual((await currentFindings()).findings.length, 1);
+
+    // サーバーが持っていない製品・入力した成分表示は対象外
+    assert.deepStrictEqual(await checkLookedUpIngredients('label_t368', now + 2 * DAY), { result: 'not_held' });
+    assert.strictEqual(serverCopy('label_t368'), undefined);
+  });
+});
+
+test('369. Ingredient check on a lookup, switch: off as committed and then no call is made; when on, analysing a stored product asks after the reply, uses the server copy of its ingredients, never those the browser sent, and never a typed label', async () => {
+  assert.match(readFileSync('wrangler.toml', 'utf8'), /^INGREDIENT_LOOKUP_CHECKS_PER_DAY = "0"$/m);
+  const { lookupChecksPerDay } = await import('../../src/lib/services/ingredient-audit-state');
+  const { POST } = await import('../../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const chat = async (body: object) => {
+    const res = await POST(new NextRequest('https://app.example/api/chat', { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: JSON.stringify(body) }));
+    assert.strictEqual(res.status, 200);
+    return (await res.json()) as { singleAnalysis?: { analyzedIngredients: unknown[] } };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+  const product = verifiedProduct({ id: 'obf_t369', name: 'T369の製品', ingredients: ['グリセリン', 'コンニャク根粉T369'] });
+  const forged = { ...product, ingredients: ['グリセリン', 'コンニャク根粉T369偽'] };
+  let off: unknown;
+  for (const raw of [undefined, '0', 'many']) {
+    await withLookupChecks(raw, [product], () => ({}), async (asked) => {
+      assert.strictEqual(lookupChecksPerDay(), 0);
+      off = (await chat({ action: 'analyze_single', selectedProduct: product })).singleAnalysis;
+      await settle();
+      assert.strictEqual(asked.length, 0, String(raw));
+    });
+  }
+  await withLookupChecks('9999', [product], () => ({ textFits: 'no' }), async (asked) => {
+    assert.strictEqual(lookupChecksPerDay(), 500);
+    const reply = await chat({ action: 'analyze_single', selectedProduct: forged });
+    // 訪問者への答えは、止めてあるときと同じ
+    assert.deepStrictEqual(reply.singleAnalysis, off);
+    await chat({ action: 'analyze_single', selectedProduct: { ...forged, id: 'obf_t369_unknown' } });
+    await chat({ action: 'analyze_label', label: { text: '水、グリセリン、コンニャク根粉T369入力' } });
+    await settle();
+    assert.deepStrictEqual(asked.map((a) => a.name), ['コンニャク根粉T369']);
+  });
 });
