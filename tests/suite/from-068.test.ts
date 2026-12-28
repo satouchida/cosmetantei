@@ -355,7 +355,8 @@ test('72. Ingredient explanations: rules classify look-alike names correctly; th
     ['サリチル酸ベンジル', 'moderate_irritant', 'fragrance'],
     // サリチル酸エチルヘキシルは角質ケアのサリチル酸ではなく、紫外線吸収剤（成分DB）
     ['サリチル酸エチルヘキシル', 'low_caution', 'uv_filter'],
-    ['magnesium sulfate', 'unknown', 'other'],
+    // 洗浄成分の「硫酸〜」ではなく、無機の塩（硫酸Mg と同じ評価）
+    ['magnesium sulfate', 'safe', 'other'],
     ['フェニルベンズイミダゾールスルホン酸', 'unknown', 'other'],
     ['ラウリル硫酸アンモニウム', 'high_irritant', 'sulfate'],
     ['ココ硫酸Na', 'moderate_irritant', 'sulfate'],
@@ -2048,13 +2049,15 @@ test('87. Unrated ingredients are evaluated by AI one per call, shared, capped a
   const originalFetch = globalThis.fetch;
   setGatewayEnv();
   try {
-    // 入力した成分表示は Gemini に送らず、AI の回数制限も使わない
+    // 入力した成分表示は、未評価の成分だけを頼み、AI の回数制限を使う。失敗しても、失敗の印を共有の KV に書かない（詳しくはテスト 342）
     let outbound = 0;
     globalThis.fetch = (async () => { outbound++; return new Response('{}', { status: 503 }); }) as typeof fetch;
     const typed = await analyze(verifiedProduct({ id: 'label_typed', ingredients: ['テスト油エー', '香料'] }));
     assert.strictEqual(typed.aiEvaluation, undefined);
-    assert.strictEqual(outbound, 0);
-    assert.strictEqual(aiLimits, 0);
+    assert.strictEqual(outbound, 1);
+    assert.strictEqual(aiLimits, 1);
+    assert.strictEqual(kv.size, 0);
+    outbound = 0;
     // 別のアイソレートで見つけたばかりの製品（このメモリに無く KV の確認済み一覧にある）は、KV を読み直して評価する
     const fresh = {
       ...verifiedProduct({ name: '新着の化粧水', ingredients: ['テスト新着成分'] }),

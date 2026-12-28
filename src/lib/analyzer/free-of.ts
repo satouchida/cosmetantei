@@ -10,8 +10,9 @@ export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree'>;
  * 付けた印とこの版を持ち、版が同じ項目は読み込むときに付け直さない（src/lib/data/cosmetics-db.ts。テスト 315 が、
  * 成分DBの項目を変えたのに版を上げていないと知らせる）。label-parser.ts の LABEL_FORMAT と同じ考え方
  * 1: 2026-12-19 一覧に印の版を持たせ始めた
+ * 2: 2026-12-28 韓国語の名前（「향료」「에탄올」）も香料・アルコールとして照合する（それまでは「無香料」の印が付いた）
  */
-export const FREE_OF_FORMAT = 1;
+export const FREE_OF_FORMAT = 2;
 
 /** 全成分が分からない製品には印を付けない（成分の無い製品・AI の推定に「無香料」と出さない） */
 const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined };
@@ -47,11 +48,11 @@ export function freeOfFlags(product: Product): FreeOfFlags {
 
 /**
  * 成分DBの「香料」と揮発性アルコール（drying_alcohol）の項目に一致しうる名前（正規化した名前。項目の名前・別名はどれもこの語を
- * 含む。src/lib/data/ingredients-db.ts。テスト 274 で、どの名前・別名も印を外すことを確かめる）。これを含まない名前は照合しない（照合は1成分ずつ重く、保存した製品 300 件を
+ * 含む。韓国語の名前は数が少ないので、すべて照合する。src/lib/data/ingredients-db.ts。テスト 274 で、どの名前・別名も印を外すことを確かめる）。これを含まない名前は照合しない（照合は1成分ずつ重く、保存した製品 300 件を
  * 読み込むたびにすべての成分を照合すると 1 秒近くかかる）
  */
 const MAY_BE_FRAGRANCE_OR_ALCOHOL =
-  /香料|fragrance|parfum|flavor|フレグランス|パルファム|エタノール|アルコール|alcohol|ethanol|イソプロパノール/;
+  /香料|fragrance|parfum|flavor|フレグランス|パルファム|エタノール|アルコール|alcohol|ethanol|イソプロパノール|perfume|isopropanol|[가-힣]/;
 
 /** 製品に印を付け直す */
 export function withFreeOfFlags(product: Product): Product {

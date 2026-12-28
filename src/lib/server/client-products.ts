@@ -11,7 +11,8 @@ import { COSMETICS_DATABASE, hydrateVerifiedProducts, isShareable, isStoredSourc
  *   ブラウザで書き換えた成分・商品名は使わない
  * - 持っていない製品（ユーザーが入力した成分表示、キャッシュが切れた製品など）は、送られたものを使う。
  *   その結果は送った本人への応答にだけ使い、共有のキャッシュ・ほかの人の検索結果・Gemini のプロンプトには入れない
- *   （テスト 71 で確かめる）
+ *   （テスト 71 で確かめる）。例外は、利用者が AI の評価を頼んだ入力・撮影した成分表示の成分名だけ：少ない件数を Gemini に送り、
+ *   結果は保存しない（dynamic-ingredient-service.ts の evaluateLabelIngredients。テスト 342）
  * - サーバーのキャッシュから外れた製品（メモリ 500件・KV 300件を超えた古いもの）も、送られたものを使う
  */
 

@@ -2507,3 +2507,227 @@ test('66. Chat route: price and alternative requests reach their services with a
     clearGatewayEnv();
   }
 });
+
+/** 同じ12成分の、韓国語・英語・日本語の成分表示 */
+const LABEL_KO = '[전성분] 정제수, 글리세린, 부틸렌글라이콜, 1,2-헥산다이올, 나이아신아마이드, 다이메티콘, 녹차추출물, 카보머, 올리브오일, 에탄올, 리모넨, 향료';
+const LABEL_EN =
+  'Ingredients: Water, Glycerin, Butylene Glycol, 1,2-Hexanediol, Niacinamide, Dimethicone, Camellia Sinensis Leaf Extract, Carbomer, Olea Europaea (Olive) Fruit Oil, Alcohol, Limonene, Fragrance';
+const LABEL_JA = '全成分：水、グリセリン、BG、1,2-ヘキサンジオール、ナイアシンアミド、ジメチコン、チャ葉エキス、カルボマー、オリーブ果実油、エタノール、リモネン、香料';
+
+async function labelProduct(text: string, name = 'テスト'): Promise<Product> {
+  const { productFromLabel } = await import('../../src/lib/services/label-reader');
+  const built = await productFromLabel({ text, name });
+  assert.ok('product' in built, `Not split: ${text}`);
+  return built.product;
+}
+
+test('340. Canonical names: every Japanese, INCI and Korean name of an ingredient gives the same identity and rating, and no name is listed twice', async () => {
+  const { parseCanon } = await import('../../src/lib/analyzer/canonical-ingredient');
+  const { INGREDIENT_CANON } = await import('../../src/lib/data/ingredient-canon');
+  const { ingredientIdentity } = await import('../../src/lib/analyzer/ingredient-match');
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { foldHangulSpelling, normalizeIngredientName } = await import('../../src/lib/utils/ingredient-name');
+  const rate = (name: string) => {
+    const { riskLevel, category } = findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+    return `${riskLevel}/${category}`;
+  };
+
+  const items = parseCanon(INGREDIENT_CANON);
+  assert.ok(items.length > 150);
+  const owner = new Map<string, string>();
+  for (const item of items) {
+    for (const name of item.names) {
+      assert.strictEqual(ingredientIdentity(name), ingredientIdentity(item.nameJa), `Identity of ${name}`);
+      assert.strictEqual(rate(name), rate(item.nameJa), `Rating of ${name}`);
+      const key = foldHangulSpelling(normalizeIngredientName(name));
+      assert.ok(!owner.has(key) || owner.get(key) === item.id, `${name} is listed under ${owner.get(key)} and ${item.id}`);
+      owner.set(key, item.id);
+    }
+  }
+  assert.throws(() => parseCanon('水 ; Water'), /Bad canon line/);
+
+  // 似た名前の別の成分は、まとめない
+  assert.notStrictEqual(ingredientIdentity('다이프로필렌글라이콜'), ingredientIdentity('프로필렌글라이콜'));
+  assert.notStrictEqual(ingredientIdentity('폴리솔베이트60'), ingredientIdentity('폴리솔베이트80'));
+  assert.notStrictEqual(ingredientIdentity('페녹시에탄올'), ingredientIdentity('에탄올'));
+  // 2つの言語を並べた表記は、同じ成分のときだけ
+  assert.strictEqual(ingredientIdentity('카보머 (Carbomer)'), ingredientIdentity('カルボマー'));
+  assert.notStrictEqual(ingredientIdentity('카보머 (Dimethicone)'), ingredientIdentity('カルボマー'));
+});
+
+test('341. Korean labels: headings, names with spaces, Hangul rules, and shared ingredients across languages', async () => {
+  const { parseIngredientLabel } = await import('../../src/lib/analyzer/label-parser');
+  const { productFromLabel } = await import('../../src/lib/services/label-reader');
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { splitCulprits } = await import('../../src/lib/culprit-groups');
+
+  // 見出しの書き方の違い
+  for (const heading of ['전성분:', '전성분 :', '[전성분]', '【전성분】', '전성분 ', '전성분\n', '전 성분: ', '전성분표시: ', '성분: ', '전성분 (Ingredients): ', '전성분/Ingredients: ', 'Ingredients/전성분: ', '전성분표: ', 'Ingredients: ', 'INGREDIENTS\n', '[Ingredients] ']) {
+    assert.deepStrictEqual(parseIngredientLabel(`${heading}정제수, 1,2-헥산다이올, 향료`).ingredients, ['정제수', '1,2-헥산다이올', '향료'], JSON.stringify(heading));
+  }
+  // 見出しではない語は残す
+  assert.deepStrictEqual(parseIngredientLabel('성분추출물, 정제수').ingredients, ['성분추출물', '정제수']);
+
+  // 空白を含む1成分の名前は分けずに残し、空白で区切った一覧だけを断る
+  const spaced = '하이드록시에틸 아크릴레이트/소듐 아크릴로일다이메틸 타우레이트 코폴리머';
+  assert.deepStrictEqual((await labelProduct(`정제수, ${spaced}, 피이지-60 하이드로제네이티드 캐스터 오일`)).ingredients, ['정제수', spaced, '피이지-60 하이드로제네이티드 캐스터 오일']);
+  assert.deepStrictEqual(await productFromLabel({ text: '전성분: 정제수 글리세린 부틸렌글라이콜 향료' }), { error: 'unsplit' });
+  assert.deepStrictEqual(await productFromLabel({ text: '정제수 어성초추출물 편백수 쑥추출물' }), { error: 'unsplit' });
+
+  // 12成分の韓国語の表示：AI なしで、日本語の表示と同じ評価になる
+  const [ko, en, ja] = await Promise.all([labelProduct(LABEL_KO, 'KO'), labelProduct(LABEL_EN, 'EN'), labelProduct(LABEL_JA, 'JA')]);
+  const expected = analyzeProduct(ja);
+  assert.strictEqual(expected.riskCounts.unknown, 0);
+  for (const product of [ko, en]) {
+    const analysis = analyzeProduct(product);
+    assert.strictEqual(product.ingredients.length, 12);
+    assert.deepStrictEqual(analysis.riskCounts, expected.riskCounts, product.name);
+    assert.strictEqual(analysis.overallRiskLevel, 'warning');
+    assert.deepStrictEqual(analysis.warningsJa, expected.warningsJa);
+    // 香料・エタノール入りの韓国語の表示に「無香料」「アルコールフリー」と出さない
+    assert.deepStrictEqual([product.fragranceFree, product.alcoholFree], [false, false]);
+  }
+
+  // 対訳に無い名前は、名前の形のルールで
+  const level = (name: string) => (findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name)).riskLevel;
+  const byForm: [string, string][] = [
+    ['제주온천수', 'safe'],
+    ['어성초추출물', 'low_caution'],
+    ['참깨씨오일', 'safe'],
+    ['감귤껍질오일', 'high_irritant'],
+    ['시나몬나무껍질오일', 'moderate_irritant'],
+    ['암모늄라우릴설페이트', 'high_irritant'],
+    ['아이소부틸파라벤', 'low_caution'],
+    ['천연향료', 'high_irritant'],
+    // 古いつづり
+    ['메칠이소치아졸리논', 'high_irritant'],
+    ['메칠클로로이소치아졸리논', 'high_irritant'],
+    ['에칠알코올', 'moderate_irritant'],
+    ['SD알코올40-B', 'moderate_irritant'],
+    // 安全とは言えない・別の成分は「未評価」のまま
+    ['다이에틸렌글라이콜', 'unknown'],
+    ['2-브로모-2-나이트로프로판-1,3-다이올', 'unknown'],
+    ['에탄올아민', 'unknown'],
+    ['당근씨오일', 'unknown'],
+  ];
+  for (const [name, risk] of byForm) assert.strictEqual(level(name), risk, name);
+  assert.strictEqual((await labelProduct('정제수, 글리세린, 에칠알코올')).alcoholFree, false);
+  // 代わりの商品の確認：韓国語の原因候補を、日本語の名前で含む製品は通さない
+  const { alternativeGateReason } = await import('../../src/lib/analyzer/alternative-gate');
+  const gate = alternativeGateReason([{ nameJa: '클로페네신', nameEn: '클로페네신' }]);
+  assert.strictEqual(gate(verifiedProduct({ ingredients: ['水', 'グリセリン', 'クロルフェネシン'] })), 'suspect');
+  assert.strictEqual(gate(verifiedProduct({ ingredients: ['水', 'グリセリン', 'スクワラン'] })), 'ok');
+  const { isWheatDerivedName } = await import('../../src/lib/utils/ingredient-name');
+  assert.deepStrictEqual(['하이드롤라이즈드밀단백질', '밀배아오일', '밀랍'].map(isWheatDerivedName), [true, true, false]);
+
+  // 言語の違う製品の比較：共通の12成分は候補にならず、肌荒れした製品だけの成分が残る
+  for (const label of [LABEL_KO, LABEL_EN]) {
+    const same = performDifferentialAnalysis([await labelProduct(label, '肌荒れ')], [ja]);
+    assert.deepStrictEqual(splitCulprits(same.culprits).candidates, []);
+    assert.deepStrictEqual(same.culprits, []);
+    const extra = performDifferentialAnalysis([await labelProduct(`${label}, 페녹시에탄올`, '肌荒れ')], [ja]);
+    assert.deepStrictEqual(extra.culprits.map((c) => c.nameJa), ['フェノキシエタノール']);
+  }
+  // 肌荒れした製品どうしでも、言語の違う同じ成分は1つの候補にまとめる
+  const merged = performDifferentialAnalysis([await labelProduct('정제수, 카보머', 'A'), await labelProduct('Water, Carbomer', 'B')], [await labelProduct('水、グリセリン', 'C')]);
+  assert.deepStrictEqual(merged.culprits.map((c) => c.foundInProducts), [['A', 'B']]);
+});
+
+test('342. AI fallback for typed labels: session, rate limit, spend cap and item cap apply, and nothing is written to the shared caches', async () => {
+  const { POST } = await import('../../src/app/api/analyze/route');
+  const { NextRequest } = await import('next/server');
+  const { MAX_LABEL_EVALUATIONS_PER_REQUEST: CAP, evaluateUnknownIngredients } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { reserveSpend, resetSpendCap } = await import('../../src/lib/server/spend-cap');
+  const envNames = ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'SESSION_SECRET', 'SPEND_PER_MINUTE_GEMINI'];
+  const saved = envNames.map((n) => [n, process.env[n]] as const);
+  const originalFetch = globalThis.fetch;
+
+  const puts: string[] = [];
+  const kv = new Map<string, unknown>();
+  const APP_CACHE = {
+    async get(key: string) { return kv.get(key) ?? null; },
+    async put(key: string, value: string) { puts.push(key); kv.set(key, JSON.parse(value)); },
+  };
+  let allowed = true;
+  let limitChecks = 0;
+  const AI_RATE_LIMITER = { async limit() { limitChecks++; return { success: allowed }; } };
+  const names: string[] = [];
+  let answer: (name: string) => Record<string, unknown> = () => ({});
+  const item = { isCosmeticIngredient: true, nameJa: 'テスト', nameEn: 'Test', category: 'other', riskLevel: 'moderate_irritant', reasonJa: '刺激の報告があります。', sensitiveSkinAdviceJa: '様子を見て使ってください。', evidenceJa: 'パッチテストの報告' };
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const { ingredientName } = JSON.parse(JSON.parse(String(init?.body)).contents.at(-1).parts.at(-1).text);
+    names.push(ingredientName);
+    const text = JSON.stringify({ ...item, ...answer(ingredientName) });
+    return Response.json({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] });
+  }) as typeof fetch;
+  let ip = 0;
+  const post = async (ingredients: string[], over: Partial<Product> = {}) => {
+    const product = verifiedProduct({ id: 'label_t342', ingredientSource: 'user_label', ingredients, ...over });
+    const res = await withCloudflareEnv({ APP_CACHE, AI_RATE_LIMITER }, () =>
+      POST(
+        new NextRequest('http://localhost/api/analyze', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${++ip}` },
+          body: JSON.stringify({ product, aiEvaluate: true }),
+        })
+      )
+    );
+    return { status: res.status, body: await res.json() };
+  };
+  const unknownNames = (tag: string, count: number) => Array.from({ length: count }, (_, i) => `시험${tag}성분${i}`);
+
+  setGatewayEnv();
+  resetSpendCap();
+  try {
+    // 1回に頼むのは上限の件数まで。評価の分かる成分は送らない
+    const many = await post(['정제수', '향료', ...unknownNames('가', CAP + 5)]);
+    assert.strictEqual(many.status, 200);
+    assert.deepStrictEqual([...names].sort(), unknownNames('가', CAP).sort());
+    assert.deepStrictEqual(many.body.result.aiEvaluation, { evaluatedCount: CAP });
+    assert.strictEqual(many.body.result.riskCounts.unknown, 5);
+    assert.strictEqual(limitChecks, 1);
+
+    // 評価・「成分名ではない」・使えない応答のどれも、共有の KV・メモリに残らない
+    answer = (name) => (name.endsWith('0') ? { isCosmeticIngredient: false } : { reasonJa: 'https://example.com' });
+    await post(unknownNames('나', 3));
+    assert.deepStrictEqual(puts, [], 'No shared KV writes');
+    answer = () => ({ riskLevel: 'safe' });
+    names.length = 0;
+    const shared = await withCloudflareEnv({ APP_CACHE }, () => evaluateUnknownIngredients(['시험가성분0', '시험나성분0', '시험나성분1']));
+    assert.deepStrictEqual([...names].sort(), ['시험가성분0', '시험나성분0', '시험나성분1'], 'Neither the label verdicts nor its failures are reused for other products');
+    assert.strictEqual(shared.evaluations.get('시험가성분0')?.riskLevel, 'safe');
+
+    // 共有の評価がすでにあれば、読んで使う（Gemini を呼ばない）
+    names.length = 0;
+    puts.length = 0;
+    assert.deepStrictEqual((await post(['시험가성분0'])).body.result.aiEvaluation, { evaluatedCount: 1 });
+    assert.deepStrictEqual([names, puts], [[], []]);
+
+    // サーバーに無い Web の製品は、これまでどおり送らない
+    assert.strictEqual((await post(unknownNames('다', 1), { id: 'web_t342', ingredientSource: 'web_page' })).body.result.aiEvaluation, undefined);
+    assert.deepStrictEqual(names, []);
+
+    // 回数の制限・予算の上限・セッションの確かめ
+    allowed = false;
+    assert.strictEqual((await post(unknownNames('라', 1))).status, 429);
+    allowed = true;
+    process.env.SPEND_PER_MINUTE_GEMINI = '1';
+    resetSpendCap();
+    assert.ok(await reserveSpend('gemini', 1));
+    const capped = await post(unknownNames('라', 1));
+    assert.strictEqual(capped.status, 429);
+    assert.ok(capped.body.error);
+    delete process.env.SPEND_PER_MINUTE_GEMINI;
+    resetSpendCap();
+    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAA-t342';
+    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAA-secret';
+    process.env.SESSION_SECRET = 'k'.repeat(40);
+    assert.strictEqual((await post(unknownNames('라', 1))).status, 401);
+    assert.deepStrictEqual([names, puts], [[], []], 'Refused requests reach neither Gemini nor KV');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v;
+    resetSpendCap();
+  }
+});

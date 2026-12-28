@@ -63,9 +63,9 @@ export const AIStatusNotices: React.FC<AIStatusNoticesProps> = ({
       {explainStatus}
     </div>
     {/* 変わらない案内は、読み上げの枠の外に置く（描き直すたびに読み上げない） */}
-    {isUserLabelProduct(analysis.product) && analysis.riskCounts.unknown > 0 && (
+    {isUserLabelProduct(analysis.product) && analysis.aiEvaluation && analysis.riskCounts.unknown > 0 && (
       <p className={panel('neutral', 'small')}>
-        入力した成分表示は、まとめてAIに送りません。未評価の成分は、タップすると1つずつAIで調べられます。
+        入力した成分表示は、一部の成分だけをまとめてAIで調べ、その結果は保存しません。未評価の成分は、タップすると1つずつAIで調べられます。
       </p>
     )}
   </>

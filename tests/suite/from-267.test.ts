@@ -3691,7 +3691,7 @@ test('315. Saved products load in one indexed pass, and entries saved with the c
   assert.ok(nameFilter);
   assert.deepStrictEqual(
     [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter])).digest('hex')],
-    [1, 'ceade2adc3bcdc9e767d9ba4d72e7e71b10c87c98b8ca67efb580cac5dcbd108'],
+    [2, '885d9a1b425b89e7eeff01c213954ad3f38ebe9954cf053f787db5c0ef499987'],
     'The fragrance / drying-alcohol entries or the name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
   );
 });

@@ -7,7 +7,7 @@ import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findPairFindings, PairContext } from './pair-rules';
 import { mostCommonCategory, mostCommonSubKind } from './product-category';
 import { mostCommonForm } from './product-form';
-import { findMatchingKnownIngredient, labelIngredients } from './ingredient-match';
+import { findMatchingKnownIngredient, ingredientIdentity, labelIngredients } from './ingredient-match';
 import { findSafeAlternatives } from './alternative-gate';
 import {
   CulpritIngredient,
@@ -58,8 +58,8 @@ export function performDifferentialAnalysis(
     };
   }
 
-  const { safeIngredientIds, safeNormalizedNames } = safeIngredientSets(safeProducts);
-  const candidateMap = candidatesAbsentFromSafe(badProducts, safeIngredientIds, safeNormalizedNames);
+  const { safeIdentities, safeNormalizedNames } = safeIngredientSets(safeProducts);
+  const candidateMap = candidatesAbsentFromSafe(badProducts, safeIdentities, safeNormalizedNames);
   // 容疑成分（Culprits）をリスク度と出現回数でランキング
   const culprits = culpritsOf(candidateMap, safeProducts);
   sortByRisk(culprits);
@@ -103,28 +103,24 @@ function comparedNames(product: Product): string[] {
     .filter((raw) => !isPlaceholderIngredient(raw));
 }
 
-/** 安全なコスメに含まれる全成分ID・正規化名のセット */
-function safeIngredientSets(safeProducts: Product[]): { safeIngredientIds: Set<string>; safeNormalizedNames: Set<string> } {
-  const safeIngredientIds = new Set<string>();
+/** 安全なコスメに含まれる全成分の、言語によらないキー（ingredientIdentity）・正規化名のセット */
+function safeIngredientSets(safeProducts: Product[]): { safeIdentities: Set<string>; safeNormalizedNames: Set<string> } {
+  const safeIdentities = new Set<string>();
   const safeNormalizedNames = new Set<string>();
 
   safeProducts.forEach((p) => {
     comparedNames(p).forEach((ing) => {
-      const norm = normalizeIngredientName(ing);
-      safeNormalizedNames.add(norm);
-      const matched = findMatchingKnownIngredient(ing);
-      if (matched) {
-        safeIngredientIds.add(matched.id);
-      }
+      safeNormalizedNames.add(normalizeIngredientName(ing));
+      safeIdentities.add(ingredientIdentity(ing));
     });
   });
-  return { safeIngredientIds, safeNormalizedNames };
+  return { safeIdentities, safeNormalizedNames };
 }
 
 /** 肌荒れコスメに含まれる成分の出現頻度と安全コスメ不在判定 */
 function candidatesAbsentFromSafe(
   badProducts: Product[],
-  safeIngredientIds: Set<string>,
+  safeIdentities: Set<string>,
   safeNormalizedNames: Set<string>
 ): Map<string, CulpritCandidate> {
   const candidateMap = new Map<string, CulpritCandidate>();
@@ -133,12 +129,11 @@ function candidatesAbsentFromSafe(
     comparedNames(p).forEach((ing) => {
       const norm = normalizeIngredientName(ing);
       const matched = findMatchingKnownIngredient(ing);
-      const key = matched ? matched.id : norm;
+      // 同じ成分は、ラベルの言語が違っても1つの候補にまとめる
+      const key = ingredientIdentity(ing);
 
       // 安全コスメに含まれているか厳密に判定
-      const isPresentInSafe =
-        (matched && safeIngredientIds.has(matched.id)) ||
-        safeNormalizedNames.has(norm);
+      const isPresentInSafe = safeIdentities.has(key) || safeNormalizedNames.has(norm);
 
       if (!isPresentInSafe) {
         if (!candidateMap.has(key)) {

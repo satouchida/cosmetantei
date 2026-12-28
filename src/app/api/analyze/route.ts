@@ -8,6 +8,8 @@ import { getClientIp, isRateLimited, RATE_LIMIT_MESSAGE_JA } from '@/lib/server/
 import { apiRoute, readJsonBody, requirePaidSession, TOO_LARGE } from '@/lib/server/api-route';
 import { analyzeProductWithAI } from '@/lib/services/ai-analysis';
 import { isUserLabelProduct } from '@/lib/product-source';
+import { currentSpendLimit } from '@/lib/server/usage';
+import { spendLimitMessage } from '@/lib/spend-limit';
 
 /** 本文の上限（チャットと同じ考え方。src/app/api/chat/route.ts の MAX_CHAT_BODY_BYTES） */
 const MAX_ANALYZE_BODY_BYTES = 512 * 1024;
@@ -54,11 +56,15 @@ async function handlePost(request: NextRequest) {
         resolved = await resolveClientProduct(product);
       }
       const fromServer = resolved !== product;
-      // Gemini を呼ぶのはサーバーが持っている製品だけなので、AI の回数制限もそのときだけ使う
-      if (fromServer && (await isRateLimited('ai', getClientIp(request.headers)))) {
+      const fromLabel = !fromServer && isUserLabelProduct(product);
+      // Gemini を呼ぶのはサーバーが持っている製品と入力した成分表示だけなので、AI の回数制限もそのときだけ使う
+      if ((fromServer || fromLabel) && (await isRateLimited('ai', getClientIp(request.headers)))) {
         return NextResponse.json({ error: RATE_LIMIT_MESSAGE_JA }, { status: 429 });
       }
       const result = await analyzeProductWithAI(resolved, { fromServer });
+      // 入力した成分表示を1つも評価できず、上限で断られていたら、その理由を返す（頼み直しても同じ）
+      const limit = fromLabel && !result.aiEvaluation ? currentSpendLimit() : null;
+      if (limit) return NextResponse.json({ error: spendLimitMessage(limit) }, { status: 429 });
       return NextResponse.json({ type: 'single', result });
     }
 
