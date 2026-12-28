@@ -89,7 +89,6 @@ export interface Product {
   labelFormat?: number;
   /** 英語（INCI 名）の全成分表示を日本語の名前に訳したときの元の一覧（ingredient-translate） */
   ingredientsEn?: string[];
-  fullIngredientsRaw?: string;
   descriptionJa?: string;
   fragranceFree?: boolean;
   alcoholFree?: boolean; // エタノールフリー
@@ -301,7 +300,6 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  timestamp: number;
   productSuggestions?: Product[];
   /** productSuggestions が、原因成分を含まない代わりの商品 */
   suggestionKind?: 'alternatives';
