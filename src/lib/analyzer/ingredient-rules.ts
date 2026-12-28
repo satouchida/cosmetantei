@@ -1,5 +1,5 @@
 import { KnownIngredient } from '../types';
-import { normalizeIngredientName } from '../utils/ingredient-name';
+import { ingredientMatchKey } from '../utils/ingredient-name';
 
 /**
  * 成分名の書き方（接尾辞・骨格・命名規則）から、成分の分類・注意の度合い・解説を決めるルール。
@@ -7,7 +7,7 @@ import { normalizeIngredientName } from '../utils/ingredient-name';
  */
 
 /** 成分名の正規化（成分DBとの照合と同じもの） */
-export const normalizeName = normalizeIngredientName;
+export const normalizeName = ingredientMatchKey;
 
 /** EU で表示が義務付けられている香料アレルゲン（2003年からの26種のうち、成分DBに無いもの） */
 const FRAGRANCE_ALLERGENS = [

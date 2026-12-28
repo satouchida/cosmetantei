@@ -1,7 +1,7 @@
 import { QUASI_DRUG_LABEL_REFERENCES, WHEAT_LABEL_REFERENCES } from '../data/ingredients-db';
 import { ProductIdentity } from '../search/product-identity';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
-import { abbreviateIngredientName, isWheatDerivedName, normalizeIngredientName } from '../utils/ingredient-name';
+import { abbreviateIngredientName, isWheatDerivedName, ingredientMatchKey } from '../utils/ingredient-name';
 import { findStandardEntry, productUseType, standardLabelNotes, standardNote } from './jp-standards';
 import { designatedNote, findDesignatedEntry } from './jp-designated';
 import { COSMETIC_STANDARD_REFERENCE, StandardEntry } from '../data/cosmetic-standards-jp';
@@ -54,7 +54,7 @@ function ratingOf(raw: string, aiEvaluations?: Map<string, KnownIngredient>): { 
   const known = findMatchingKnownIngredient(raw);
   let matched = known || getOrGenerateIngredientExplanation(raw);
   // 成分DBとルールで評価できない成分だけ、AI の評価を使う（AI も判断できなければ「未評価」のまま、解説だけ使う）
-  const ai = !known && matched.riskLevel === 'unknown' ? aiEvaluations?.get(normalizeIngredientName(raw)) : undefined;
+  const ai = !known && matched.riskLevel === 'unknown' ? aiEvaluations?.get(ingredientMatchKey(raw)) : undefined;
   if (ai) {
     // 名前は成分表示のまま（AI の書いた名前は推測を含む）
     matched = { ...ai, nameJa: raw, aliases: [raw] };
@@ -106,7 +106,7 @@ function rateIngredients(product: Product, aiEvaluations?: Map<string, KnownIngr
       matched.riskLevel === 'moderate_irritant' ||
       matched.riskLevel === 'active_caution';
 
-    const norm = normalizeIngredientName(raw);
+    const norm = ingredientMatchKey(raw);
     const standardEntry = product.isQuasiDrug ? undefined : findStandardEntry(norm, abbreviateIngredientName(norm));
     const jpStandard = standardEntry ? standardNote(standardEntry, useType) : undefined;
     if (standardEntry && jpStandard) standardFound.push({ rawName: raw, entry: standardEntry, note: jpStandard });

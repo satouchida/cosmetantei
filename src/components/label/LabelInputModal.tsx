@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { Camera, FileText, ImagePlus, Loader2, X, AlertCircle } from 'lucide-react';
+import { Camera, ChevronDown, FileText, ImagePlus, Loader2, X, AlertCircle } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
 import { LiveRegion } from '../ui/LiveRegion';
 import { useFormField } from '../ui/FormField';
@@ -39,7 +39,7 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
-  const { isReading, notice, canRetryPhoto, clearError, close, handlePhoto, retryPhoto, submit } = useLabelReader({
+  const { isReading, notice, canRetryPhoto, originalText, clearOriginalText, clearError, close, handlePhoto, retryPhoto, submit } = useLabelReader({
     text,
     name,
     brand,
@@ -165,6 +165,8 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
             onChange={(e) => {
               setText(e.target.value);
               if (isError) clearError();
+              // 空にしたら、次に入れるのは別の成分表示なので、前の写真の元の表記は残さない
+              if (!e.target.value.trim()) clearOriginalText();
             }}
             maxLength={MAX_TEXT_LENGTH}
             rows={7}
@@ -172,6 +174,21 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
             className="w-full px-3 py-2.5 text-sm bg-white border-[1.5px] border-outline rounded-xl focus:outline-hidden focus:border-primary focus:ring-1 focus:ring-primary text-ink placeholder:text-gray-500 read-only:bg-surface-container-low"
           />
         </label>
+
+        {/* 日本語にした成分表示の元の表記（読むだけ） */}
+        {originalText && (
+          <details className={`group ${panel('neutral')}`}>
+            {/* flex の summary は Chrome・Firefox で三角が消えるので、開閉の印を自前で出す（Safari の印は二重になるので消す） */}
+            <summary className="min-h-12 -my-3 flex items-center gap-1.5 cursor-pointer font-semibold [&::-webkit-details-marker]:hidden">
+              <span>日本語に訳す前の表記を見る</span>
+              <ChevronDown
+                className="w-4 h-4 shrink-0 ml-auto transition-transform motion-reduce:transition-none group-open:rotate-180"
+                aria-hidden
+              />
+            </summary>
+            <p lang={/[가-힣]/.test(originalText) ? 'ko' : 'en'} className="mt-2 leading-relaxed whitespace-pre-wrap wrap-anywhere">{originalText}</p>
+          </details>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label className="block space-y-1">

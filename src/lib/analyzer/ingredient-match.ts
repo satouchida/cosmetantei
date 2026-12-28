@@ -2,7 +2,7 @@ import 'server-only';
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { isSyntheticOrganicCiNumber, tarDyeOf, tarDyeOfCi } from '../data/tar-dyes';
 import { BoundedCache } from '../utils/bounded-cache';
-import { abbreviateIngredientName, normalizeIngredientName } from '../utils/ingredient-name';
+import { abbreviateIngredientName, ingredientMatchKey, normalizeIngredientName } from '../utils/ingredient-name';
 import { isPlaceholderIngredient } from '../listed-ingredients';
 import { ordinaryIngredients, quasiDrugActives } from '../quasi-drug';
 import { KnownIngredient, Product } from '../types';
@@ -160,7 +160,8 @@ export function findMatchingKnownIngredient(rawName: string): KnownIngredient | 
 }
 
 function matchKnownIngredient(rawName: string): KnownIngredient | undefined {
-  const norm = normalizeIngredientName(rawName);
+  // 英語・韓国語の名前は、日本語の表示名にそろえてから照合する（「향료」も「香料」として）
+  const norm = ingredientMatchKey(rawName);
   if (!norm) return undefined;
   const { entries } = knownNameIndex();
 
@@ -253,7 +254,7 @@ export { isPlaceholderIngredient };
 /** これより少ない成分の一覧は、どれも成分DBで分かる成分か水のときだけ全成分とみなす */
 const MIN_CREDIBLE_ITEMS = 3;
 /** 水（成分DBには無いが、いちばん多い基剤。「水、グリセリン」の2成分の製品もある） */
-const WATER = /^(?:水|精製水|純水|water|aqua)$/i;
+const WATER = /^(?:水|精製水|純水)$/;
 
 /**
  * 何が入っていて何が入っていないかを示せる成分の一覧か（docs/plans/ingredient-list-trust.md「Step 1」）。
@@ -266,7 +267,7 @@ export function hasCredibleList(product: Pick<Product, 'ingredients' | 'activeIn
   if (items.length === 0 || items.some((i) => typeof i !== 'string' || isPlaceholderIngredient(i))) return false;
   return (
     items.length >= MIN_CREDIBLE_ITEMS ||
-    (items as string[]).every((i) => WATER.test(i.trim()) || findMatchingKnownIngredient(i) !== undefined)
+    (items as string[]).every((i) => WATER.test(ingredientMatchKey(i)) || findMatchingKnownIngredient(i) !== undefined)
   );
 }
 

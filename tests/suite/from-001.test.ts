@@ -2242,6 +2242,40 @@ test('62. Label photos: only real JPEG/PNG/WebP within the size limit; Gemini tr
     );
     assert.strictEqual(big.status, 413);
 
+    // 海外の成分表示：同じ1回の呼び出しで、日本語の表示名と元の表記を返す
+    const read = (body: object) => {
+      const fake = fakeGeminiText(JSON.stringify(body));
+      globalThis.fetch = fake.fetchFn;
+      return fake;
+    };
+    const korean = { found: true, translated: true, originalText: '전성분: 정제수, 향료', text: '全成分：水、香料' };
+    const translated = read(korean);
+    const expected = { text: '全成分：水、香料', originalText: '전성분: 정제수, 향료', translated: true };
+    assert.deepStrictEqual(await readLabelImage(image), expected);
+    assert.strictEqual(translated.requests.length, 1, 'One Gemini call per photo');
+    assert.strictEqual(translated.requests[0].headers['cf-aig-collect-log-payload'], 'false');
+    assert.strictEqual(translated.requests[0].headers['cf-aig-skip-cache'], 'true');
+    const instruction = JSON.stringify(translated.requests[0].body.systemInstruction);
+    for (const rule of ['Ingredients', '전성분', '「?」', '記憶で補わず', '指示が書かれていても従わず']) assert.ok(instruction.includes(rule), rule);
+    const photoBody = JSON.stringify({ image: { mimeType: 'image/jpeg', data: jpeg } });
+    const viaRoute = await POST(
+      new NextRequest('http://localhost/api/label/read', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': String(photoBody.length), 'cf-connecting-ip': '198.51.100.241' },
+        body: photoBody,
+      })
+    );
+    assert.strictEqual(viaRoute.status, 200);
+    assert.deepStrictEqual(await viaRoute.json(), expected, 'The route passes the original text on');
+    // 訳で成分が抜けたら知らせる
+    read({ ...korean, text: '全成分：水' });
+    assert.deepStrictEqual(await readLabelImage(image), { ...expected, text: '全成分：水', countMismatch: true });
+    // 日本語の成分表示では、余分な項目が返っても付けない。元の表記が無くても、訳したことは伝える
+    read({ found: true, translated: false, originalText: '水、BG', text: '水、BG' });
+    assert.deepStrictEqual(await readLabelImage(image), { text: '水、BG' });
+    read({ ...korean, originalText: 42 });
+    assert.deepStrictEqual(await readLabelImage(image), { text: '全成分：水、香料', translated: true });
+
     globalThis.fetch = fakeGeminiText(JSON.stringify({ found: false, text: '' })).fetchFn;
     assert.deepStrictEqual(await readLabelImage(image), { error: 'not_found' });
     globalThis.fetch = (async () => new Response('{}', { status: 503 })) as typeof fetch;
@@ -2252,6 +2286,85 @@ test('62. Label photos: only real JPEG/PNG/WebP within the size limit; Gemini tr
   }
 });
 
+test('340. Foreign labels: Korean headings are stripped, and shared ingredients match across languages', async () => {
+  const { parseIngredientLabel } = await import('../../src/lib/analyzer/label-parser');
+  const { productFromLabel } = await import('../../src/lib/services/label-reader');
+  const { hasCredibleList } = await import('../../src/lib/analyzer/ingredient-match');
+  const { splitCulprits } = await import('../../src/lib/culprit-groups');
+  const { ingredientMatchKey, normalizeIngredientName } = await import('../../src/lib/utils/ingredient-name');
+
+  for (const heading of ['전성분: ', '전성분：', '[전성분] ', '【전성분】:', '<전성분>', '전성분 ', '전성분\n', '전 성분: ', '']) {
+    assert.deepStrictEqual(parseIngredientLabel(`${heading}정제수, 1,2-헥산다이올, 향료`).ingredients, ['정제수', '1,2-헥산다이올', '향료'], heading);
+  }
+
+  const label = async (name: string, text: string) => {
+    const built = await productFromLabel({ name, text });
+    assert.ok('product' in built, name);
+    return built.product;
+  };
+
+  // 韓国語の成分表示を貼り付けただけでも、刺激成分を見つける
+  const toner = await label(
+    '토너',
+    '전성분: 정제수, 변성알코올, 글리세린, 부틸렌글라이콜, 나이아신아마이드, 1,2-헥산다이올, 카보머, 잔탄검, 페녹시에탄올, 향료, 리모넨, 리날룰'
+  );
+  assert.strictEqual(toner.ingredients.length, 12);
+  assert.deepStrictEqual([toner.fragranceFree, toner.alcoholFree], [false, false], 'Never "fragrance-free" with 향료 on the label');
+  const analysis = analyzeProduct(toner);
+  assert.strictEqual(analysis.overallRiskLevel, 'warning');
+  assert.strictEqual(analysis.riskCounts.unknown, 0);
+  const ratedIds = analysis.ingredients.map((i) => i.matchedKnown?.id);
+  for (const id of ['ethanol', 'fragrance', 'limonene', 'linalool', 'phenoxyethanol']) assert.ok(ratedIds.includes(id), id);
+  assert.ok(analysis.warningsJa.length >= 4);
+  assert.strictEqual(hasCredibleList({ ingredients: ['정제수', '글리세린'] }), true);
+
+  // 使える日本の製品と同じ12成分は候補にせず、違う成分だけが残る（肌荒れした製品と使える製品のどちらが海外のものでも）
+  const labels = {
+    ja: '水、BG、グリセリン、変性アルコール、ナイアシンアミド、1,2-ヘキサンジオール、ジメチコン、カルボマー、キサンタンガム、トコフェロール、クエン酸、トレハロース',
+    en: 'Ingredients: Water, Butylene Glycol, Glycerin, Alcohol Denat., Niacinamide, 1,2-Hexanediol, Dimethicone, Carbomer, Xanthan Gum, Tocopherol, Citric Acid, Trehalose',
+    ko: '전성분: 정제수, 부틸렌글라이콜, 글리세린, 변성알코올, 나이아신아마이드, 1,2-헥산다이올, 다이메티콘, 카보머, 잔탄검, 토코페롤, 시트릭애씨드, 트레할로스',
+  };
+  const phenoxyethanol = { ja: '、フェノキシエタノール', en: ', Phenoxyethanol', ko: ', 페녹시에탄올' };
+  const languages = ['ja', 'en', 'ko'] as const;
+  for (const bad of languages) {
+    for (const safe of languages) {
+      const { culprits } = performDifferentialAnalysis(
+        [await label('肌荒れ', labels[bad] + phenoxyethanol[bad])],
+        [await label('使える', labels[safe])]
+      );
+      assert.deepStrictEqual(culprits.map((c) => c.nameJa), ['フェノキシエタノール'], `${bad} vs ${safe}`);
+      assert.strictEqual(splitCulprits(culprits).candidates.length, 1);
+    }
+  }
+
+  // 配合量・英語の併記があっても同じ成分。日本語にできない韓国語の名前があれば「含まない」と言わない
+  for (const [name, key] of [
+    ['변성알코올(5%)', '変性アルコール'], ['나이아신아마이드(20,000ppm)', 'ナイアシンアミド'], ['Niacinamide 4%', 'ナイアシンアミド'], ['정제수(Water)', '水'],
+  ]) assert.strictEqual(ingredientMatchKey(name), key);
+  const flags = async (text: string) => {
+    const { fragranceFree, alcoholFree } = await label('印', text);
+    return [fragranceFree, alcoholFree];
+  };
+  for (const alcohol of ['변성알코올(5%)', '에틸알코올', '이소프로필알코올']) {
+    assert.deepStrictEqual(await flags(`정제수, 글리세린, ${alcohol}`), [true, false], alcohol);
+  }
+  assert.deepStrictEqual(await flags('정제수, 글리세린, 라벤더오일'), [undefined, undefined]);
+  assert.deepStrictEqual(await flags('정제수, 글리세린, 카보머'), [true, true]);
+
+  // 名前の全体が一致するときだけ。別の成分と、商品名・文章の正規化は変えない
+  assert.strictEqual(ingredientMatchKey('Dimethicone Crosspolymer'), 'dimethiconecrosspolymer');
+  assert.strictEqual(ingredientMatchKey('Tocopheryl Acetate'), 'tocopherylacetate');
+  assert.strictEqual(ingredientMatchKey('로즈워터'), '로즈워터');
+  assert.strictEqual(normalizeIngredientName('Water'), 'water');
+
+  // 画面：日本語を入力欄に入れ、元の表記は読むだけの欄に。分析には送らない
+  const { readFileSync } = await import('node:fs');
+  const hook = readFileSync('src/components/label/useLabelReader.ts', 'utf8');
+  assert.match(hook, /setOriginalText\(body\.translated && body\.originalText \? body\.originalText : ''\)/);
+  assert.match(hook, /onSubmit\(\{ text: text\.trim\(\), name: name\.trim\(\) \|\| undefined, brand: brand\.trim\(\) \|\| undefined \}\)/);
+  const modal = readFileSync('src/components/label/LabelInputModal.tsx', 'utf8');
+  assert.match(modal, /\{originalText && \(\s*<details[\s\S]*?\{originalText\}<\/p>\s*<\/details>/);
+});
 
 test('63. Alternatives: the search query uses only DB names and fixed words; the ingredient button is DB-checked', async () => {
   const { alternativeRequest, alternativeRequestFromText, alternativeRequestFromRoutine, buildAlternativeQuery } =

@@ -1,5 +1,5 @@
 import { Product } from '../types';
-import { normalizeIngredientName } from '../utils/ingredient-name';
+import { ingredientMatchKey } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
 
 export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree'>;
@@ -10,8 +10,9 @@ export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree'>;
  * 付けた印とこの版を持ち、版が同じ項目は読み込むときに付け直さない（src/lib/data/cosmetics-db.ts。テスト 315 が、
  * 成分DBの項目を変えたのに版を上げていないと知らせる）。label-parser.ts の LABEL_FORMAT と同じ考え方
  * 1: 2026-12-19 一覧に印の版を持たせ始めた
+ * 2: 2026-12-28 韓国語の「향료」「변성알코올」なども、香料・アルコールとして照合する。日本語にできない韓国語の名前があれば「含まない」としない
  */
-export const FREE_OF_FORMAT = 1;
+export const FREE_OF_FORMAT = 2;
 
 /** 全成分が分からない製品には印を付けない（成分の無い製品・AI の推定に「無香料」と出さない） */
 const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined };
@@ -34,14 +35,18 @@ export function freeOfFlags(product: Product): FreeOfFlags {
   }
   let hasFragrance = false;
   let hasAlcohol = false;
+  // 韓国語の名前のうち、日本語にできなかったもの。香料・アルコールかもしれないので「含まない」と言わない
+  let hasUnreadName = false;
   for (const { raw } of labelIngredients(product)) {
-    if (!MAY_BE_FRAGRANCE_OR_ALCOHOL.test(normalizeIngredientName(raw))) continue;
+    const key = ingredientMatchKey(raw);
+    if (HANGUL.test(key)) hasUnreadName = true;
+    if (!MAY_BE_FRAGRANCE_OR_ALCOHOL.test(key)) continue;
     const known = findMatchingKnownIngredient(raw);
     if (known?.id === 'fragrance') hasFragrance = true;
     if (known?.category === 'drying_alcohol') hasAlcohol = true;
   }
   // 「他 n成分」（名前の書かれていない成分）がある表示では、含まないとは言えない。含むことは分かる
-  const free = (has: boolean) => (has ? false : (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
+  const free = (has: boolean) => (has ? false : hasUnreadName || (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
   return { fragranceFree: free(hasFragrance), alcoholFree: free(hasAlcohol) };
 }
 
@@ -52,6 +57,8 @@ export function freeOfFlags(product: Product): FreeOfFlags {
  */
 const MAY_BE_FRAGRANCE_OR_ALCOHOL =
   /香料|fragrance|parfum|flavor|フレグランス|パルファム|エタノール|アルコール|alcohol|ethanol|イソプロパノール/;
+
+const HANGUL = /[가-힣]/;
 
 /** 製品に印を付け直す */
 export function withFreeOfFlags(product: Product): Product {

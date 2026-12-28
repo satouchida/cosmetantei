@@ -3,7 +3,7 @@ import { shownLabels } from '../display-brand';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
 import { splitCulprits } from '../culprit-groups';
 import { hasKnownIngredients, isPlaceholderIngredient } from '../listed-ingredients';
-import { normalizeIngredientName } from '../utils/ingredient-name';
+import { ingredientMatchKey } from '../utils/ingredient-name';
 import { findPairFindings, PairContext } from './pair-rules';
 import { mostCommonCategory, mostCommonSubKind } from './product-category';
 import { mostCommonForm } from './product-form';
@@ -103,14 +103,14 @@ function comparedNames(product: Product): string[] {
     .filter((raw) => !isPlaceholderIngredient(raw));
 }
 
-/** 安全なコスメに含まれる全成分ID・正規化名のセット */
+/** 安全なコスメに含まれる全成分ID・正規化名（英語・韓国語の名前は日本語にそろえる）のセット */
 function safeIngredientSets(safeProducts: Product[]): { safeIngredientIds: Set<string>; safeNormalizedNames: Set<string> } {
   const safeIngredientIds = new Set<string>();
   const safeNormalizedNames = new Set<string>();
 
   safeProducts.forEach((p) => {
     comparedNames(p).forEach((ing) => {
-      const norm = normalizeIngredientName(ing);
+      const norm = ingredientMatchKey(ing);
       safeNormalizedNames.add(norm);
       const matched = findMatchingKnownIngredient(ing);
       if (matched) {
@@ -131,7 +131,7 @@ function candidatesAbsentFromSafe(
 
   badProducts.forEach((p) => {
     comparedNames(p).forEach((ing) => {
-      const norm = normalizeIngredientName(ing);
+      const norm = ingredientMatchKey(ing);
       const matched = findMatchingKnownIngredient(ing);
       const key = matched ? matched.id : norm;
 
