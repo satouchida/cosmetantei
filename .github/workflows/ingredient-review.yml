@@ -1,0 +1,66 @@
+name: Ingredient review
+
+# 成分の評価・説明を変える PR で、変わった名前だけを Gemini に見せ、合わないところを挙げる（scripts/review-ingredients.ts）。
+# 評価は変えない。指摘は人が確かめる。有料の呼び出しなので、次の2つを設定するまで動かない（job は skipped と出る）：
+#   リポジトリの変数   INGREDIENT_REVIEW = on
+#   リポジトリの秘密情報 CF_AIG_TOKEN     AI Gateway（cosmetantei-dev）の認証トークン
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'src/lib/analyzer/**'
+      - 'src/lib/data/**'
+      - 'src/lib/utils/ingredient-name.ts'
+      - 'src/lib/services/ingredient-audit.ts'
+      - 'scripts/ingredient-labels.ts'
+      - 'scripts/review-ingredients.ts'
+      - 'tests/evals/ingredient-*'
+
+concurrency:
+  group: ingredient-review-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gemini:
+    # ほかの人のフォークからの PR では動かさない（トークンが渡らない）
+    if: vars.INGREDIENT_REVIEW == 'on' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 変更の前の評価を、main との分かれ目のソースから作る
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # 前の実行の答え。同じ評価・説明の名前は聞き直さない
+      - uses: actions/cache@v4
+        with:
+          path: .ingredient-review/answers.json
+          key: ingredient-review-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          restore-keys: ingredient-review-${{ github.event.pull_request.number }}-
+      # 終了コード 1：確かめる指摘がある / 2：確かめられなかった名前がある。どちらも job は失敗（赤）になる
+      - name: Ask Gemini about the changed names
+        env:
+          CF_AIG_TOKEN: ${{ secrets.CF_AIG_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: abd3843a83776fc9f73f65bb4bc2265e
+          AI_GATEWAY_ID: cosmetantei-dev
+        run: pnpm review:ingredients changed --base=origin/${{ github.base_ref }} --max-usd=1.5
+      - if: always()
+        run: if [ -f .ingredient-review/report.md ]; then cat .ingredient-review/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ingredient-review
+          path: |
+            .ingredient-review/report.md
+            .ingredient-review/report.json
+          include-hidden-files: true
+          if-no-files-found: ignore

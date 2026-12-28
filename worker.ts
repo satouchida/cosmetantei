@@ -6,7 +6,7 @@
 // @ts-ignore 生成されるファイル
 import handler from './.open-next/worker.js';
 import { redirectHttpToHttps } from './src/worker/https-redirect';
-import { REFRESH_CRON, runRefreshSchedule, runSeedSchedule, SeedEnv } from './src/worker/seed-schedule';
+import { REFRESH_CRON, runIngredientAudit, runRefreshSchedule, runSeedSchedule, SeedEnv } from './src/worker/seed-schedule';
 
 /**
  * 本番ホストへの http は https へ 308 で転送し、それ以外は OpenNext のまま（静的なファイルは Worker を通らないので、ここでは
@@ -23,6 +23,8 @@ export default {
   async scheduled(controller: { cron?: string }, env: SeedEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }) {
     // 03:30 JST は保存した製品の調べ直し、それ以外（03:00 JST）は自動の保存
     ctx.waitUntil(controller.cron === REFRESH_CRON ? runRefreshSchedule(env) : runSeedSchedule(env));
+    // 03:30 JST：保存した製品の成分の評価を、Gemini に少しずつ確かめさせる（INGREDIENT_AUDIT_PER_DAY が 0 なら何もしない）
+    if (controller.cron === REFRESH_CRON) ctx.waitUntil(runIngredientAudit(env));
   },
 };
 
