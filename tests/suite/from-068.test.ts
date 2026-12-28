@@ -357,7 +357,8 @@ test('72. Ingredient explanations: rules classify look-alike names correctly; th
     ['サリチル酸エチルヘキシル', 'low_caution', 'uv_filter'],
     // 洗浄成分の「硫酸〜」ではなく、無機の塩（硫酸Mg と同じ評価）
     ['magnesium sulfate', 'safe', 'other'],
-    ['フェニルベンズイミダゾールスルホン酸', 'unknown', 'other'],
+    // 「〜スルホン酸」でも洗浄成分ではなく、紫外線吸収剤（成分DBに無い、化粧品基準の別表第4の成分）
+    ['フェニルベンズイミダゾールスルホン酸', 'low_caution', 'uv_filter'],
     ['ラウリル硫酸アンモニウム', 'high_irritant', 'sulfate'],
     ['ココ硫酸Na', 'moderate_irritant', 'sulfate'],
     ['ベタイン', 'safe', 'moisturizer'],
