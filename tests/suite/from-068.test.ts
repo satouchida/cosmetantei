@@ -952,7 +952,7 @@ test('78. Cost tracking: usage records per route with token counts and no text; 
 
     // ルートと種類ごとに1件。Gemini はトークン数（URL context のページ分を入力に含める）
     assert.deepStrictEqual(points.map((p) => p.blobs?.slice(0, 5)), [
-      ['chat', 'gemini', 'page_read', 'gemini-3.8-flash', 'ok'],
+      ['chat', 'gemini', 'page_read', 'gemini-helium', 'ok'],
       ['chat', 'workers_ai', 'chat_gate', '@cf/cloudflare/clef', 'ok'],
       ['chat', 'web_search', 'web_search', 'exa', 'ok'],
     ]);
@@ -980,7 +980,7 @@ test('78. Cost tracking: usage records per route with token counts and no text; 
     points.length = 0;
     console.error = () => {};
     await withCloudflareEnv({ USAGE }, () => callGemini({ task: 'chat_reply', prompt: 'x' }));
-    assert.deepStrictEqual(points[0].blobs?.slice(0, 5), ['other', 'gemini', 'chat_reply', 'gemini-3.8-flash', 'error']);
+    assert.deepStrictEqual(points[0].blobs?.slice(0, 5), ['other', 'gemini', 'chat_reply', 'gemini-helium', 'error']);
 
     // 上限：Durable Object が断れば呼ばない（記録は capped）。数える単位は呼び出しの種類ごと
     points.length = 0;
@@ -1056,7 +1056,7 @@ test('78. Cost tracking: usage records per route with token counts and no text; 
       await withCloudflareEnv({ USAGE, SPEND_CAP: OPEN_CAP }, () => callGemini({ task: 'chat_reply', prompt: 'x', generationConfig: { maxOutputTokens: 100 } }));
       if (settled) {
         assert.deepStrictEqual(paths, ['/consume', '/settle']);
-        const estimate = estimateGeminiCostMicros({ task: 't', prompt: 'x', generationConfig: { maxOutputTokens: 100 } }, geminiPrice('gemini-3.8-flash', Date.now()));
+        const estimate = estimateGeminiCostMicros({ task: 't', prompt: 'x', generationConfig: { maxOutputTokens: 100 } }, geminiPrice('gemini-helium', Date.now()));
         assert.strictEqual(settles[0].deltaMicros, -estimate, 'The whole estimate is returned');
       } else {
         assert.deepStrictEqual(paths, ['/consume']);
@@ -1280,6 +1280,9 @@ test('79. Strict spend cap: a dollar budget per UTC day and month in one Durable
   // 単価：gemini-3.8-flash は 2027-01-01 に倍。表に無いモデルは高めに見積もる
   assert.deepStrictEqual(geminiPrice('gemini-3.8-flash', Date.UTC(2026, 11, 31, 23)), { input: 0.75, cachedInput: 0.075, output: 3.75 });
   assert.deepStrictEqual(geminiPrice('gemini-3.8-flash', Date.UTC(2027, 0, 1)), { input: 1.5, cachedInput: 0.15, output: 7.5 });
+  assert.deepStrictEqual(geminiPrice('gemini-helium', Date.UTC(2026, 11, 28)), { input: 1.5, cachedInput: 0.075, output: 7.5 });
+  // 2027-01-12 からのキャッシュの書き込み（1.25 倍）を、入力すべてに見込む
+  assert.deepStrictEqual(geminiPrice('gemini-helium', Date.UTC(2027, 0, 12)), { input: 1.875, cachedInput: 0.075, output: 7.5 });
   assert.strictEqual(geminiPrice('gemini-9-pro', t0), UNKNOWN_GEMINI_PRICE);
   // 見積もり：文字数 + 出力の上限いっぱい + URL 1件につき 50,000 トークン
   const price = { input: 1, cachedInput: 0.1, output: 10 };
@@ -2110,7 +2113,15 @@ test('87. Unrated ingredients are evaluated by AI one per call, shared, capped a
     // 新しく頼むのは1回の分析で 20 成分まで
     const many = perName(() => aiItem());
     globalThis.fetch = many.fetchFn;
-    const manyResult = await analyze(onServer(Array.from({ length: 25 }, (_, i) => `テスト多成分${i}`)));
+    // 1回の要求の費用の上限は本番の値にする（無いときの $0.30 には 20 成分の見積もりが入らない）
+    const perRequest = (await import('node:fs')).readFileSync('wrangler.toml', 'utf8').match(/^SPEND_PER_REQUEST_USD = "([0-9.]+)"$/m);
+    assert.ok(perRequest);
+    const savedPerRequest = process.env.SPEND_PER_REQUEST_USD;
+    process.env.SPEND_PER_REQUEST_USD = perRequest[1];
+    const manyResult = await analyze(onServer(Array.from({ length: 25 }, (_, i) => `テスト多成分${i}`))).finally(() => {
+      if (savedPerRequest === undefined) delete process.env.SPEND_PER_REQUEST_USD;
+      else process.env.SPEND_PER_REQUEST_USD = savedPerRequest;
+    });
     assert.strictEqual(many.names.length, 20);
     assert.deepStrictEqual(manyResult.aiEvaluation, { evaluatedCount: 20 });
 

@@ -116,7 +116,7 @@ binding = "APP_CACHE"
 id = "2afbe688816d43f998dc380861d4b9f7"
 
 [vars]
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-helium"
 NEXT_PUBLIC_AMAZON_AFFILIATE_TAG = "cosmetantei22-22"
 # Gemini と Clef は Cloudflare AI Gateway 経由で呼び出す（ローカルは .dev.vars で cosmetantei-dev に上書き）
 CLOUDFLARE_ACCOUNT_ID = "abd3843a83776fc9f73f65bb4bc2265e"
@@ -132,8 +132,8 @@ SPEND_BUDGET_USD = "10/100"
 # "0" は「上限なし」ではなく、利用者からの有料の呼び出しをすべて断る
 SPEND_PER_CLIENT_USD = "1.0"
 # 発行してからこの分数までの Turnstile のセッションは、上限をこの額（USD/日）にする。Turnstile を解く業者で
-# 新しいセッションを次々に作られても、1つあたりの額を小さくする。2027-01-01 の Gemini の値上げの後も、製品を Web で
-# 調べられる額（1回 $0.30 前後、ページを1つずつ読み直すと $0.43 前後。テスト 273）は残す
+# 新しいセッションを次々に作られても、1つあたりの額を小さくする。2027-01-12 からの Gemini の単価でも、製品を Web で
+# 調べられる額（1回 $0.35 前後、ページを1つずつ読み直すと $0.47 前後。テスト 273）は残す
 SPEND_PER_NEW_SESSION_USD = "0.6"
 SPEND_NEW_SESSION_MINUTES = "30"
 # IP を並べて予算を使い切られないよう、まとめて数える上限（USD/日）。IPv4 の /24（隣り合う 256 個）ごとと、
@@ -162,8 +162,8 @@ SPEND_BACKGROUND_SHARE = "0.5"
 SPEND_PER_MINUTE_RAKUTEN_API = "50"
 SPEND_PER_MINUTE_YAHOO_API = "50"
 # 1回の要求で確保してよい有料の呼び出しの見積もりの合計（ドル）。60 秒を過ぎたら新しい有料の呼び出しはしない。
-# 2027-01-01 から Gemini の単価が倍になる（src/lib/server/prices.ts）。3ページの読み取りが著作物の引用で止められ、
-# 1ページずつ読み直すと見積もりで約 $0.43 になるので、それが入る額にする（テスト 273）
+# Gemini の単価は src/lib/server/prices.ts（2027-01-12 に入力を 1.25 倍で見積もる）。3ページの読み取りが著作物の引用で止められ、
+# 1ページずつ読み直すと見積もりで約 $0.47 になるので、それが入る額にする（テスト 273）
 SPEND_PER_REQUEST_USD = "0.6"
 # 楽天の API に送る Origin。楽天のアプリに登録したサイトでないと 403 になる
 RAKUTEN_API_ORIGIN = "https://cosmetantei.app"

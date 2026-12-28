@@ -15,6 +15,13 @@ export interface TokenPrice {
 
 /** Gemini（ai.google.dev/gemini-api/docs/pricing の Standard、有料枠）。from は UTC の日付 */
 const GEMINI_PRICES: Record<string, { from: string; price: TokenPrice }[]> = {
+  // aistudio.google.com/docs/pricing で 2026-12-28 に確認。2027-01-12 から、暗黙のキャッシュへの書き込みは入力の 1.25 倍。
+  // 書き込んだ量は記録していないので、入力をすべて書き込みとみなす（高めに見積もり、予算を超えないように）
+  'gemini-helium': [
+    { from: '2000-01-01', price: { input: 1.5, cachedInput: 0.075, output: 7.5 } },
+    { from: '2027-01-12', price: { input: 1.875, cachedInput: 0.075, output: 7.5 } },
+  ],
+  // 今は既定ではないが、前の使用量の記録を集計できるよう残す（GEMINI_MODEL で戻すこともできる）
   'gemini-3.8-flash': [
     { from: '2000-01-01', price: { input: 0.75, cachedInput: 0.075, output: 3.75 } },
     { from: '2027-01-01', price: { input: 1.5, cachedInput: 0.15, output: 7.5 } },
