@@ -5968,15 +5968,17 @@ test('345. Overlapping web research for the same product, alternative query or b
     assert.strictEqual(codes[1].value?.id, codes[0].value?.id);
     assert.strictEqual(codes.filter((r) => r.spent > 0).length, 1);
 
-    // --- 信頼しないサイトの製品は、始めた本人だけ ---
+    // --- 信頼しないサイトの製品は、始めた本人だけ（キーのハッシュは並行に計算するので、どちらが先に始めるかは決まらない） ---
     process.env.TRUSTED_SITES_MODE = 'enforce';
     const bad = setup([page('https://unknown-shop.example.com/t345', 'テスト345 他店', { barcode: '4900000003384' })], '4900000003384');
     await withCloudflareEnv({ AI: bad.AI }, async () => {
-      const [mine, theirs] = await Promise.all([researchProducts('キュレル テスト345 他店'), researchProducts('キュレル テスト345 他店')]);
+      const both = await Promise.all([researchProducts('キュレル テスト345 他店'), researchProducts('キュレル テスト345 他店')]);
+      const [mine, theirs] = both[0].length > 0 ? both : [both[1], both[0]];
       assert.deepStrictEqual(mine.map((p) => p.sharedSource), [false]);
       assert.deepStrictEqual(theirs, []);
       assert.strictEqual(bad.searches.length, 1);
-      const [myCode, theirCode] = await Promise.all([researchBarcode('4900000003384'), researchBarcode('4900000003384')]);
+      const codePair = await Promise.all([researchBarcode('4900000003384'), researchBarcode('4900000003384')]);
+      const [myCode, theirCode] = codePair[0] ? codePair : [codePair[1], codePair[0]];
       assert.strictEqual(myCode?.sharedSource, false);
       assert.strictEqual(theirCode, undefined, 'Not null: null would be saved as "not found" for everyone');
       assert.strictEqual(bad.searches.length, 2);
