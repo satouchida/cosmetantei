@@ -1,7 +1,7 @@
 'use client';
 
 import React, { type RefObject } from 'react';
-import { ClipboardList, FileText, ScanBarcode } from 'lucide-react';
+import { Camera, ClipboardList, FileText, ScanBarcode } from 'lucide-react';
 import { STALE_AFTER_MONTHS } from '@/lib/usable-products';
 import { touchTarget, wrapBar, wrapBarLead, wrapBarText } from '../ui/design';
 
@@ -63,11 +63,15 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           ref={labelButtonRef}
           type="button"
           onClick={onOpenLabelInput}
-          aria-label="成分表示を入力"
+          // 画面に見える文字（スマホは「成分撮影」）を名前に含める（音声操作で呼べるように）
+          aria-label="成分表示を入力（成分撮影）"
           title="パッケージの成分表示を入力・撮影"
-          className={`${touchTarget} flex items-center justify-center gap-2 sm:px-4 rounded-full text-ink hover:bg-surface-container active:bg-surface-container-high sm:border sm:border-sand-300 text-sm font-semibold transition-colors`}
+          className={`${touchTarget} flex items-center justify-center gap-[6px] sm:gap-2 px-[12px] sm:px-4 max-[374px]:flex-col max-[374px]:gap-0 max-[374px]:px-0 max-[374px]:border-0 rounded-full text-ink hover:bg-surface-container active:bg-surface-container-high border border-sand-300 text-sm font-semibold transition-colors`}
         >
-          <FileText className="w-[24px] h-[24px] sm:w-[20px] sm:h-[20px] shrink-0" aria-hidden />
+          <Camera className="w-[20px] h-[20px] shrink-0 sm:hidden" aria-hidden />
+          <FileText className="w-[20px] h-[20px] shrink-0 hidden sm:block" aria-hidden />
+          {/* 375px より狭い画面では、サイト名が切れないよう文字をアイコンの下に置く */}
+          <span className="sm:hidden whitespace-nowrap max-[374px]:text-[0.6875rem] max-[374px]:leading-tight">成分撮影</span>
           <span className="hidden sm:inline">成分表示を入力</span>
         </button>
 
