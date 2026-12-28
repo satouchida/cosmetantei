@@ -3092,6 +3092,56 @@ test('323. Open Beauty Facts fields are checked before they are saved or shown, 
   }
 });
 
+test('340. Open Beauty Facts requests ask only for the fields the code reads (fields=): name search and barcode lookup each send their full list, and every product field they read is in it, so a newly read field cannot be silently missing from the response', async () => {
+  const { searchOpenBeautyFacts } = await import('../../src/lib/services/open-beauty-facts');
+  const { fetchObfProduct } = await import('../../src/lib/services/search-barcode-service');
+  const common = ['product_name_ja', 'product_name', 'product_name_en', 'generic_name_ja', 'generic_name', 'brands', 'brand', 'ingredients_text_ja', 'ingredients_text'];
+  const searchFields = [...common, 'code'].sort();
+  const productFields = [...common, 'ingredients', 'image_front_url', 'image_url'].sort();
+
+  // コードが読んだ項目の名前を集める製品（JSON にすると集められないので、json() でそのまま渡す）
+  const recordReads = (product: Record<string, unknown>, reads: Set<string>) =>
+    new Proxy(product, {
+      get(target, key, receiver) {
+        if (typeof key === 'string') reads.add(key);
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const searchReads = new Set<string>();
+  const productReads = new Set<string>();
+  // 名前とブランドのほかは空：「||」の後ろの項目も読まれる
+  const product = { product_name_en: 'T340 Lotion', brand: 'T340' };
+  const requests: URL[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.hostname !== 'world.openbeautyfacts.org') return new Response('unexpected', { status: 500 });
+    requests.push(url);
+    const body = url.pathname === '/cgi/search.pl'
+      ? { products: [recordReads(product, searchReads)] }
+      : { status: 1, product: recordReads(product, productReads) };
+    return { ok: true, status: 200, json: async () => body } as unknown as Response;
+  }) as typeof fetch;
+  try {
+    assert.strictEqual((await searchOpenBeautyFacts('T340 化粧水', 3))[0]?.name, 'T340 Lotion');
+    assert.strictEqual((await fetchObfProduct('4900000003401'))?.name, 'T340 Lotion');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepStrictEqual(requests.map((u) => u.pathname), ['/cgi/search.pl', '/api/v2/product/4900000003401.json']);
+  const [search, barcode] = requests;
+  assert.deepStrictEqual(search.searchParams.get('fields')?.split(',').sort(), searchFields);
+  assert.deepStrictEqual(barcode.searchParams.get('fields')?.split(',').sort(), productFields);
+  // ほかの検索の条件はそのまま
+  assert.strictEqual(search.searchParams.get('search_terms'), 'T340 化粧水');
+  assert.strictEqual(search.searchParams.get('page_size'), '3');
+  assert.strictEqual(search.searchParams.get('json'), '1');
+  // 読む項目と、頼む項目が同じ
+  assert.deepStrictEqual([...searchReads].sort(), searchFields);
+  assert.deepStrictEqual([...productReads].sort(), productFields);
+});
+
 test('321. Trusted sites fail closed: production sets TRUSTED_SITES_MODE = "enforce", and with the variable unset a page from a site outside the list stays with the requester (sharedSource: false). It is never written to the shared research cache (webfacts:v2) or the verified-product index (verified-products:v2), and it is read in its own Gemini batch, apart from an official page (owner 2026-12-21)', async () => {
   const fs = await import('node:fs');
   // 本番の設定（[vars]）は enforce。shadow・off に戻すときは、ここを直す（緊急の切り戻し）

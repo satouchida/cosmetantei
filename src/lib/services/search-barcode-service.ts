@@ -103,6 +103,25 @@ export async function linkBarcode(barcode: string, product: Product): Promise<bo
 }
 
 /**
+ * バーコードでの取得で受け取る製品の項目（fetchObfProduct が読む項目だけ。status は指定しなくても返る）。
+ * 読む項目を増やすときは、ここにも足す（足さないと undefined になる）
+ */
+const OBF_PRODUCT_FIELDS = [
+  'product_name_ja',
+  'product_name',
+  'product_name_en',
+  'generic_name_ja',
+  'generic_name',
+  'brands',
+  'brand',
+  'ingredients_text_ja',
+  'ingredients_text',
+  'ingredients',
+  'image_front_url',
+  'image_url',
+].join(',');
+
+/**
  * Open Beauty Facts でバーコードの製品を取る（KV・メモリのキャッシュは見ない・書かない）。
  * 見つからなければ null、通信の失敗は undefined。lookupByBarcode と、毎日の調べ直し（seeding.ts）が使う
  */
@@ -111,7 +130,7 @@ export async function fetchObfProduct(cleanCode: string): Promise<Product | null
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4000);
 
-    const res = await fetch(`https://world.openbeautyfacts.org/api/v2/product/${cleanCode}.json`, {
+    const res = await fetch(`https://world.openbeautyfacts.org/api/v2/product/${cleanCode}.json?fields=${OBF_PRODUCT_FIELDS}`, {
       headers: {
         'User-Agent': `CosmeTantei/1.0 (${SITE_URL}; ${contactEmail()})`,
         Accept: 'application/json',
