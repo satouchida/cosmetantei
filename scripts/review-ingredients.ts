@@ -43,6 +43,9 @@ import { currentRequestSpendMicros, withUsageRoute } from '../src/lib/server/usa
 const ROOT = resolve(__dirname, '..');
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx');
 const CONCURRENCY = 3;
+/** For the cost estimate only, measured in the trial of 2026-12-28 */
+const TOKENS_PER_CHARACTER = 0.45;
+const ANSWER_TOKENS_PER_NAME = 75;
 
 interface KnownCase extends Pick<IngredientLabel, 'name' | 'risk' | 'category' | 'text'> {
   expect: 'flag' | 'ok';
@@ -136,13 +139,13 @@ const answerKey = (l: IngredientLabel) => [AUDIT_VERSION, getGeminiModel(), l.na
 const chunks = <T>(list: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
-/** What the calls would cost at most, and about (measured prompt size; answers of about 150 tokens and 100 of thinking per name) */
+/** What the calls would cost at most, and about (from the trial of 2026-12-28: 114 names in 12 calls cost $0.085) */
 function estimateUsd(labels: readonly IngredientLabel[]): { calls: number; most: number; about: number } {
   const price = geminiPrice(getGeminiModel(), Date.now());
   const batches = chunks(labels, AUDIT_BATCH_SIZE).map(auditRequest);
   const most = batches.reduce((sum, r) => sum + estimateGeminiCostMicros(r, price), 0) / 1_000_000;
   const input = batches.reduce((n, r) => n + r.systemInstruction.length + r.prompt.length + JSON.stringify(r.responseSchema).length, 0);
-  return { calls: batches.length, most, about: (input * price.input + labels.length * 250 * price.output) / 1_000_000 };
+  return { calls: batches.length, most, about: (input * TOKENS_PER_CHARACTER * price.input + labels.length * ANSWER_TOKENS_PER_NAME * price.output) / 1_000_000 };
 }
 
 /** Asks about the names without a saved answer, within the budget. Every answer is saved as it arrives */

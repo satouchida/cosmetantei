@@ -249,6 +249,7 @@ pnpm review:ingredients all --max-usd=10  # PAID: the whole review list
 These read `CF_AIG_TOKEN` from `.dev.vars` and write `.ingredient-review/report.md`. Exit code 1 means there are
 disagreements to review, 2 means some names were not checked.
 
+- **Trial of 2026-12-28:** it found 43 of the 44 known mistakes and flagged 2 of 70 labels recorded as correct, for $0.085.
 - **When Gemini is right,** fix the rule or entry. **When the site is right,** add the finding to
   `src/lib/data/ingredient-decisions.json` (`name`, `kind`, `label`, `reason`, `on`; the first three are in the
   report). It stays hidden until that label changes. A change to that file needs the `gate-reviewed` label.
