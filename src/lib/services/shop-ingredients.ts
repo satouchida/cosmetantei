@@ -70,10 +70,11 @@ const STOP_HEADING = new RegExp(
 /**
  * 全成分の見出し。「全成分」、表の項目の「成分・素材」（区切りなしで並べた説明でも：「…内容量50ml成分・素材水、…」）、
  * 行頭・括弧のあとの「成分：」、または文の終わり・空白のすぐあとの「成分」に、空白1つまでをはさんで区切り（、）の付いた名前が
- * 続くもの（「…ませます。成分アラントイン*、精製水、…」「… 成分 水、ステアリン酸、…」）
+ * 続くもの（「…ませます。成分アラントイン*、精製水、…」「… 成分 水、ステアリン酸、…」）。すぐあとが助詞なら文の途中なので
+ * 見出しではない（「…のシリーズ。成分表示に敏感な方、お子様にも…」。「はちみつ」は成分名）
  */
 const INGREDIENT_HEADING =
-  /全成分(?:・素材)?|成分・素材|(?:^|\n|【|■|◆|●|◇|□|▼|≪|《|\[)\s*成分\s*(?:[:：】\]》≫]|\n)|(?<=[。\s])成分(?=\s?[^\s、。:：(（「」]{1,30}[、,])/g;
+  /全成分(?:・素材)?|成分・素材|(?:^|\n|【|■|◆|●|◇|□|▼|≪|《|\[)\s*成分\s*(?:[:：】\]》≫]|\n)|(?<=[。\s])成分(?!(?:表示)?(?:[にがをのもでやと]|は(?!ち)))(?=\s?[^\s、。:：(（「」]{1,30}[、,])/g;
 /**
  * 全成分の見出しが無いときだけ使う見出し。「原材料・成分」（区切りなしでも：「…ボディにも原材料・成分水、…」）、
  * 「配合成分」のあとに区切り（：）か、カタカナか「水」で始まり区切り（、）の付いた名前が続くもの（「医薬部外品配合成分アミノカプロン酸、…」。
@@ -83,6 +84,11 @@ const INGREDIENT_HEADING =
  */
 const FALLBACK_INGREDIENT_HEADING =
   /原材料・成分|配合成分(?=\s?[:：]|\s?[ァ-ヶ水][^\s、。:：(（「」]{0,29}[、,])|成分内容(?=\s*[/／:：])/g;
+/**
+ * 使っていない成分の宣伝の終わり（「合成香料、パラベン、エタノール 無添加」の最後）。その前の項目も使っていない成分なので、
+ * この項目だけを除いても正しい一覧にならない
+ */
+const FREE_FROM_CLAIM = /\S\s*(?:無添加|不使用|不配合|無配合)$/;
 /** 成分ではない語（症状・注意の文に出る） */
 const SYMPTOM_WORD = /^(?:はれ|かゆみ|刺激|赤み|傷|湿しん|しっしん|かぶれ|ただれ|色素沈着|白斑)(?:等|など)?$/;
 const SENTENCE = /[。！？!?]|ます|です|ください|ません|ること|場合/;
@@ -139,6 +145,8 @@ export function cutIngredientBlock(caption: string): string | null {
   if (headings.length === 0) return null;
   const blocks = headings.map((heading) => blockAfterHeading(text.slice(heading.index + heading[0].length), fullLength));
   const [first] = blocks;
+  // 一覧の途中に「原材料・成分」の見出しがあれば、一覧ではない所から読み始めている
+  if (first?.includes('原材料・成分')) return null;
   if (!first || !blocks.every((block) => block === first)) return null;
   // 「配合成分」だけの一覧は、主な成分を並べただけのこともある。水が最初の3項目に無ければ全成分とみなさない
   if (headings.every((heading) => heading[0] === '配合成分') && !startsWithWater(first)) return null;
@@ -295,6 +303,8 @@ export async function ingredientsFromCaption(caption: string): Promise<ReturnTyp
   // 「*」の注の続きに成分名があれば、外すと見落とすので使わない
   if (parsed.ingredients.some(footnoteHidesName) || parsed.activeIngredients.some(footnoteHidesName)) return null;
   const label = { ...parsed, ingredients: parsed.ingredients.map(withoutFootnote), activeIngredients: parsed.activeIngredients.map(withoutFootnote) };
+  // 使っていない成分の宣伝が混ざった一覧は使わない（どの項目が本当の成分か分からない。項目を選んで除くと、本物の成分を落とすことがある）
+  if ([...label.ingredients, ...label.activeIngredients].some((item) => FREE_FROM_CLAIM.test(item))) return null;
   const cleaned = dropObviousNonIngredients(label.ingredients);
   // 除く項目に成分名がくっついていたら使わない（有効成分も同じ）。多すぎる一覧も使わない（labelProductFields が空にするので、
   // ここで外さないと成分の無い「お店の成分表示」の製品ができる）

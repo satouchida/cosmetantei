@@ -376,11 +376,14 @@ export function alternativeRequestFromProduct(product: Product, routine?: UserRo
   return excludingRegistered(req, registeredProducts(routine));
 }
 
+/** お店の商品名に「ノンケミカル」とほとんど書かれない種類 */
+const RARELY_NON_CHEMICAL: ReadonlySet<AlternativeCategory | undefined> = new Set<AlternativeCategory>(['lip', 'mask']);
+
 /**
  * お店の検索語に足す決まった語（お店の商品名によく書かれる語だけ。多すぎると結果が減る）。
  * scripts/eval-alternatives.mts も、本番と同じ語で測るためにこれを使う
  */
-export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'>): string[] {
+export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid' | 'category'>): string[] {
   const terms = new Set<string>();
   // 成分DBに無い語（「シリコン」）は、書かれた語に「フリー」（お店の商品名に多い言い方）。書かれた語を先に
   for (const word of req.unknownAvoid ?? []) terms.add(`${word}フリー`);
@@ -389,7 +392,11 @@ export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'
     else if (k.id === 'ethanol' || k.category === 'drying_alcohol') terms.add('アルコールフリー');
     // 酸化亜鉛・酸化チタンを避けるときも「ノンケミカル」。外すとエタノールの多いスプレーばかりになり、確かめられる商品が減った
     // （docs/plans/mineral-filter-terms-and-list-dedupe.md「Step 3」）
-    else if (k.category === 'uv_filter') terms.add('ノンケミカル');
+    // リップとパックは、商品名に「ノンケミカル」と書く商品がほとんど無く、足すと候補が無くなる（2026-12-28 に本番で確認）。
+    // 語を足さないだけで、紫外線吸収剤を含む商品は今までどおり成分の確認で外す
+    else if (k.category === 'uv_filter') {
+      if (!RARELY_NON_CHEMICAL.has(req.category)) terms.add('ノンケミカル');
+    }
     // お店の商品名に多い言い方（docs/plans/mineral-oil-avoid-request.md「Step 2」）
     else if (k.id === 'mineral_oil') terms.add('鉱物油フリー');
   }
