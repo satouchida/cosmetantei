@@ -277,7 +277,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       latestResultRef.current.scrollIntoView({ behavior, block: 'start' });
       return;
     }
-    messagesEndRef.current?.scrollIntoView({ behavior });
+    // 会話の欄だけをいちばん下へ（scrollIntoView は main も動かし、文字 200% で返事が画面の外へ出る）
+    const list = messagesEndRef.current?.parentElement;
+    list?.scrollTo({ top: list.scrollHeight, behavior });
   };
 
   useEffect(() => {
@@ -381,7 +383,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden">
         {/* Chat Stream Section */}
-        <main ref={mainRef} tabIndex={-1} inert={isDrawerModal} className="flex-1 flex flex-col min-w-0 bg-surface focus:outline-hidden">
+        {/* 帯・お知らせ・入力欄だけで画面の高さを超えるとき（文字 200% など）は、切らずに全体をスクロールする。
+            relative：sr-only の文字（position: absolute）でページ自体が縦に伸びないように */}
+        <main ref={mainRef} tabIndex={-1} inert={isDrawerModal} className="relative flex-1 flex flex-col min-w-0 overflow-y-auto bg-surface focus:outline-hidden">
           <RoutineSummaryBar
             badCount={badProducts.length}
             usableCount={usable.length}

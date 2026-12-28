@@ -2220,7 +2220,7 @@ test('306. the search box is read aloud with the words it shows, and the header 
   // ヘッダーのボタン：比較リストの帯・引き出しと同じアイコン。☰（Menu）は使わない
   const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
   assert.ok(header.includes("import { ClipboardList, FileText, ScanBarcode } from 'lucide-react';"));
-  assert.ok(header.includes('<ClipboardList className="w-6 h-6" aria-hidden />'));
+  assert.ok(header.includes('<ClipboardList className="w-[24px] h-[24px]" aria-hidden />'));
   assert.ok(!/\bMenu\b/.test(header.replace(/\/\*[\s\S]*?\*\//g, '')));
   for (const f of ['src/components/chat/RoutineSummaryBar.tsx', 'src/components/routine/RoutineSidebar.tsx']) {
     assert.ok(readFileSync(f, 'utf8').includes('<ClipboardList'), f);
@@ -5812,7 +5812,7 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   assert.match(chat, /const reduceMotion = window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches;/);
   assert.match(chat, /const behavior: ScrollBehavior = reduceMotion \? 'auto' : 'smooth';/);
   assert.match(chat, /if \(!isLoading && last\?\.role === 'assistant' && hasResultCard\(last\) && latestResultRef\.current\) \{\s*latestResultRef\.current\.scrollIntoView\(\{ behavior, block: 'start' \}\);/);
-  assert.match(chat, /messagesEndRef\.current\?\.scrollIntoView\(\{ behavior \}\);/, 'clamped to the very bottom (block: end stops above the padding)');
+  assert.match(chat, /const list = messagesEndRef\.current\?\.parentElement;\s*list\?\.scrollTo\(\{ top: list\.scrollHeight, behavior \}\);/, 'clamped to the very bottom (block: end stops above the padding)');
 
   const messageList = read('src/components/chat/MessageList.tsx');
   assert.match(messageList, /const isLatestResult = index === messages\.length - 1 && msg\.role === 'assistant' && hasResultCard\(msg\);/);
@@ -5841,4 +5841,38 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   // Unconsented visitors still trigger zero typeahead network calls
   const typeahead = read('src/components/chat/useTypeahead.ts');
   assert.match(typeahead, /if \(!trimmed \|\| consented !== true\) return;/);
+});
+
+test('340. the header and the summary bar wrap instead of clipping at 200% text size, with tap targets fixed in px (WCAG 1.4.4)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { wrapBar, wrapBarText, touchTarget } = await import('../../src/components/ui/design');
+  assert.match(wrapBar, /\bflex-wrap\b/);
+  assert.match(wrapBarText, /\[overflow-wrap:anywhere\]/);
+  assert.doesNotMatch(wrapBarText, /truncate|whitespace-nowrap/);
+  // rem で決めると、文字 200% でアイコンだけのボタンが 96px になり、文字の場所がなくなる
+  assert.equal(touchTarget, 'min-h-[48px] min-w-[48px]');
+  for (const f of ['src/components/chat/ChatHeader.tsx', 'src/components/chat/RoutineSummaryBar.tsx']) {
+    const source = readFileSync(f, 'utf8');
+    assert.doesNotMatch(source, /\btruncate\b/, f);
+    for (const token of ['${wrapBar} ', '${wrapBarLead} basis-', '${wrapBarText}', '${touchTarget} ']) assert.ok(source.includes(token), `${f}: ${token}`);
+  }
+  const headerSource = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
+  // ヘッダーの3つのボタンすべて
+  assert.equal(headerSource.split('${touchTarget}').length - 1, 3);
+  assert.doesNotMatch(headerSource, /\bmin-[hw]-12\b/);
+  assert.ok(headerSource.includes('w-[36px] h-[36px]'));
+  assert.ok(readFileSync('src/components/chat/RoutineSummaryBar.tsx', 'utf8').includes('w-[32px] h-[32px]'));
+  // 高さは固定しない（折り返した行が切れる）
+  assert.match(headerSource, /<header [^>]*\bmin-h-\[56px\]/);
+});
+
+test('341. the chat area scrolls instead of cutting off its content when the notice or the candidates do not fit', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync('src/components/chat/ChatContainer.tsx', 'utf8'), /<main [^>]*\brelative\b[^>]*\boverflow-y-auto\b/);
+  assert.match(readFileSync('src/components/chat/MessageList.tsx', 'utf8'), /aria-label="会話の履歴" className="[^"]*\bmin-h-19\b/);
+  // 候補が開いて入力欄が押し出されたら、入力中のときだけ見える位置へ戻す
+  assert.match(
+    readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8'),
+    /isTrayVisible && field && document\.activeElement === field\) field\.closest\('form'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/,
+  );
 });
