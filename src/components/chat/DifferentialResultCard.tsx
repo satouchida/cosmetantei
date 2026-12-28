@@ -209,7 +209,6 @@ export const DifferentialResultCard: React.FC<DifferentialResultCardProps> = ({
       {safeAlternatives && safeAlternatives.length > 0 && (
         <AmazonAlternativeCard
           products={safeAlternatives}
-          avoidedIngredients={candidates.map((c) => c.nameJa)}
           onPriceLookup={onPriceLookup}
           busy={busy}
         />

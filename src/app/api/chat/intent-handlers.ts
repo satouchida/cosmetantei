@@ -3,13 +3,14 @@ import { searchCosmeticsLive, searchCosmeticsLiveWithCloseMatches } from '@/lib/
 import { getServicePurposeExplanation } from '@/lib/services/query-check';
 import {
   answerIngredientQuestion,
+  askedUvGroups,
   findIngredientsInText,
   RESEARCH_PENDING_NOTE,
   SEARCH_AGAIN_LABEL,
   summarizeCloseMatches,
   summarizeProductResults,
 } from '@/lib/services/chat-replies';
-import { alternativeButtonLabel, classifyChatMessage, GATE_REPLIES } from '@/lib/services/chat-gate';
+import { alternativeButtonLabel, classifyChatMessage, GATE_REPLIES, UV_ABSORBER_FREE_BUTTON_LABEL } from '@/lib/services/chat-gate';
 import {
   AlternativeRequest,
   alternativeQuickReplies,
@@ -75,11 +76,13 @@ export async function ingredientQuestionReply({ gate, userText }: IntentContext)
     answerIngredientQuestion(userText),
   ]);
   // 成分DBの成分なら、その成分を含まない商品を探すボタンを出す
+  // 紫外線吸収剤・散乱剤のまとまりの質問なら、最初の1成分ではなく、紫外線吸収剤のまとまりを避けるボタン
   const [mentioned] = findIngredientsInText(userText);
+  const button = askedUvGroups(userText) ? UV_ABSORBER_FREE_BUTTON_LABEL : mentioned && alternativeButtonLabel(mentioned);
   return NextResponse.json({
     reply,
     productSuggestions: matchedProducts,
-    quickReplies: [...(mentioned ? [alternativeButtonLabel(mentioned)] : []), '📸 バーコードをスキャンする'],
+    quickReplies: [...(button ? [button] : []), '📸 バーコードをスキャンする'],
   });
 }
 

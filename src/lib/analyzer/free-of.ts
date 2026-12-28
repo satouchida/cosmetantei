@@ -1,25 +1,28 @@
 import { Product } from '../types';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
+import { isUvAbsorberName } from './uv-absorber';
 
-export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree'>;
+export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree' | 'uvAbsorberFree'>;
 
 /**
  * 印の付け方の版。どの名前を香料・揮発性アルコールとみなすか（下の MAY_BE_FRAGRANCE_OR_ALCOHOL、成分DBの「香料」と
- * drying_alcohol の項目、成分の照合の仕方、「他 n成分」の扱い）を変えたら上げる。保存した製品の一覧（KV）の項目は、書くときに
+ * drying_alcohol の項目、紫外線吸収剤の見分け方（uv-absorber.ts）、成分の照合の仕方、「他 n成分」の扱い）を変えたら上げる。保存した製品の一覧（KV）の項目は、書くときに
  * 付けた印とこの版を持ち、版が同じ項目は読み込むときに付け直さない（src/lib/data/cosmetics-db.ts。テスト 315 が、
  * 成分DBの項目を変えたのに版を上げていないと知らせる）。label-parser.ts の LABEL_FORMAT と同じ考え方
  * 1: 2026-12-19 一覧に印の版を持たせ始めた
+ * 2: 2026-12-28 「紫外線吸収剤フリー」の印（uvAbsorberFree）を足した
  */
-export const FREE_OF_FORMAT = 1;
+export const FREE_OF_FORMAT = 2;
 
 /** 全成分が分からない製品には印を付けない（成分の無い製品・AI の推定に「無香料」と出さない） */
-const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined };
+const NO_FLAGS: FreeOfFlags = { fragranceFree: undefined, alcoholFree: undefined, uvAbsorberFree: undefined };
 
 /**
- * カードの「無香料」「アルコールフリー」の印。全成分の表示を成分DBで照合して決める（代わりの商品の確認と同じ照合）。
+ * カードの「無香料」「アルコールフリー」「紫外線吸収剤フリー」の印。全成分の表示を成分DBで照合して決める（代わりの商品の確認と同じ照合）。
  * 香料は「香料」「Parfum」「Fragrance」等、アルコールは成分DBの揮発性アルコール（drying_alcohol：「エタノール」「変性アルコール」
  * 「Alcohol Denat.」「イソプロパノール」等。フェノキシエタノール・エタノールアミン類・セテアリルアルコールなどの高級アルコールは含めない）。医薬部外品の有効成分も見る。
+ * 紫外線吸収剤は成分DBと化粧品基準の別表第4の名前（紫外線散乱剤の酸化チタン・酸化亜鉛は含めない）。
  * 製品を作るとき（Open Beauty Facts・Web のページ・お店の説明・入力した成分表示）と、保存した製品を読み込むときに付ける
  * （Web のページ・お店の製品は、印を持たずに保存されていた）
  */
@@ -34,7 +37,9 @@ export function freeOfFlags(product: Product): FreeOfFlags {
   }
   let hasFragrance = false;
   let hasAlcohol = false;
+  let hasUvAbsorber = false;
   for (const { raw } of labelIngredients(product)) {
+    hasUvAbsorber ||= isUvAbsorberName(raw);
     if (!MAY_BE_FRAGRANCE_OR_ALCOHOL.test(normalizeIngredientName(raw))) continue;
     const known = findMatchingKnownIngredient(raw);
     if (known?.id === 'fragrance') hasFragrance = true;
@@ -42,7 +47,7 @@ export function freeOfFlags(product: Product): FreeOfFlags {
   }
   // 「他 n成分」（名前の書かれていない成分）がある表示では、含まないとは言えない。含むことは分かる
   const free = (has: boolean) => (has ? false : (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
-  return { fragranceFree: free(hasFragrance), alcoholFree: free(hasAlcohol) };
+  return { fragranceFree: free(hasFragrance), alcoholFree: free(hasAlcohol), uvAbsorberFree: free(hasUvAbsorber) };
 }
 
 /**

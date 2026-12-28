@@ -45,7 +45,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       // 2つの使い方を先に。医療の注意は1文だけ（同意の確認画面は、サーバーに頼む操作を初めて押したときに出す）。
       // 「登録」は同意の画面の「登録不要」と紛れるので「追加」
       content: `🔍 化粧品の全成分から、肌荒れの原因になりうる成分の候補を調べるツールです。\n\n・1品ずつ調べる：商品名・ブランド名を入力、またはバーコードを読み取る\n・比べて絞り込む：「肌荒れしたコスメ」と「使えるコスメ」のリストに追加して、原因候補とそれを含まない商品（PR）を探す\n\n※化粧品選びの参考情報であり、医療上の診断ではありません。肌に異常があるときは皮膚科専門医にご相談ください。`,
-      timestamp: currentTime(),
       // 通信しないサンプルを最初に（1回押せば比べ方がわかる）
       quickReplies: [
         ...(sampleResult ? [RUN_SAMPLE_LABEL] : []),
@@ -278,7 +277,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       latestResultRef.current.scrollIntoView({ behavior, block: 'start' });
       return;
     }
-    messagesEndRef.current?.scrollIntoView({ behavior });
+    // 会話の欄だけをいちばん下へ（scrollIntoView は main も動かし、文字 200% で返事が画面の外へ出る）
+    const list = messagesEndRef.current?.parentElement;
+    list?.scrollTo({ top: list.scrollHeight, behavior });
   };
 
   useEffect(() => {
@@ -382,7 +383,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden">
         {/* Chat Stream Section */}
-        <main ref={mainRef} tabIndex={-1} inert={isDrawerModal} className="flex-1 flex flex-col min-w-0 bg-surface focus:outline-hidden">
+        {/* 帯・お知らせ・入力欄だけで画面の高さを超えるとき（文字 200% など）は、切らずに全体をスクロールする。
+            relative：sr-only の文字（position: absolute）でページ自体が縦に伸びないように */}
+        <main ref={mainRef} tabIndex={-1} inert={isDrawerModal} className="relative flex-1 flex flex-col min-w-0 overflow-y-auto bg-surface focus:outline-hidden">
           <RoutineSummaryBar
             badCount={badProducts.length}
             usableCount={usable.length}

@@ -7,7 +7,8 @@ import { runAfterResponse } from '../server/cloudflare';
 import { runWorkersAI } from '../server/workers-ai';
 import { isCosmeticTopicRelevant, isJailbreakAttempt, OFF_TOPIC_REPLY_JA } from './gemini';
 import { isGreetingOrConsultation } from './query-check';
-import { findIngredientsInText } from './chat-replies';
+import { findIngredientsInText, UV_ABSORBER_LABEL } from './chat-replies';
+import { namesSpecificProduct, wantsUvAbsorberFree } from './alternatives-service';
 import { resolveBrand, SEED_INDEX } from './brand-suggest';
 import { kindsInText } from '../analyzer/product-category';
 import { SUB_KIND_CHOICE_LABELS } from './subkind-choice';
@@ -116,14 +117,18 @@ export function alternativeButtonLabel(item: KnownIngredient): string {
   return `🔍 ${buttonIngredientName(item)}が入っていないコスメを探す`;
 }
 
+/** 「🔍 紫外線吸収剤が入っていないコスメを探す」。1つの成分ではなく、紫外線吸収剤のまとまりを避けるボタン */
+export const UV_ABSORBER_FREE_BUTTON_LABEL = `🔍 ${UV_ABSORBER_LABEL}が入っていないコスメを探す`;
+
 const ALTERNATIVE_BUTTON = /^🔍 (.{1,40})が入っていないコスメを探す$/u;
 
 /**
- * クイック返信ボタンの意図。決まった文言の表と、成分DBの成分名が入ったボタン（名前がDBに無ければ対象外）
+ * クイック返信ボタンの意図。決まった文言の表と、成分DBの成分名・「紫外線吸収剤」が入ったボタン（名前がDBに無ければ対象外）
  */
 export function quickReplyIntent(text: string): GateIntent | undefined {
   const fixed = Object.hasOwn(QUICK_REPLY_INTENTS, text) ? QUICK_REPLY_INTENTS[text] : undefined;
   if (fixed) return fixed;
+  if (text === UV_ABSORBER_FREE_BUTTON_LABEL) return 'find_alternative';
   if (Object.hasOwn(RETIRED_QUICK_REPLY_INTENTS, text)) return RETIRED_QUICK_REPLY_INTENTS[text];
   const name = ALTERNATIVE_BUTTON.exec(text)?.[1];
   if (name && KNOWN_INGREDIENTS.some((item) => buttonIngredientName(item) === name)) return 'find_alternative';
@@ -183,6 +188,30 @@ function namesProductWithIngredient(message: string): boolean {
   return kindsInText(message).size > 0 || !!resolveBrand(message, SEED_INDEX);
 }
 
+/** 「香料フリー」「パラベン不使用」と言い切る書き方（「フリープラス」のように後に名前が続くものは除く） */
+const FREE_OF_PHRASE = /[ァ-ヶー一-龠a-z0-9]\s*(?:フリー|不使用)(?![ァ-ヶー一-龠a-z0-9])/i;
+
+/** 「？」の無い丁寧な質問（「ノンケミカルは肌に優しいですか」） */
+const POLITE_QUESTION = /(?:です|ます|でしょう)か/;
+
+const UV_TERM = /紫外線(?:吸収|散乱)剤|ノン\s?ケミカル|ケミカル\s?フリー/;
+/** 語の意味を聞く言い方（「紫外線散乱剤とは」「ノンケミカルって何？」） */
+const TERM_QUESTION = /とは|って(?:何|なに|なん|どう|いう)|(?:何|なん)(?:ですか|[?？]|$)|違い|意味|仕組み/;
+
+/**
+ * 紫外線吸収剤・散乱剤・ノンケミカルの語だけで決まる意図。意味を聞く文は成分の質問、含まない物を求める文は代わりの商品探し。
+ * 文だけでは決まらないもの（価格・肌荒れ・比較・製品の名前・はい/いいえの質問）は undefined（今までの判定に任せる）
+ */
+function uvTermIntent(message: string): GateIntent | undefined {
+  const t = message.normalize('NFKC').trim();
+  if (!UV_TERM.test(t)) return undefined;
+  if ([MEDICAL_PATTERN, PRICE_PATTERN, REACTION_PATTERN, CAUSE_PATTERN].some((p) => p.test(t))) return undefined;
+  const bareTerm = /^紫外線(?:吸収|散乱)剤$/.test(t);
+  if (bareTerm || TERM_QUESTION.test(t)) return namesSpecificProduct(t) ? undefined : 'ingredient_question';
+  if (/[?？]|って|効果|働き/.test(t) || POLITE_QUESTION.test(t)) return undefined;
+  return wantsUvAbsorberFree(t) && !namesSpecificProduct(t) ? 'find_alternative' : undefined;
+}
+
 /**
  * キーワード判定（Clef が使えない場合のフォールバック、および shadow / off モードでの動作）
  */
@@ -197,6 +226,8 @@ export function classifyWithHeuristics(message: string): Omit<GateDecision, 'sou
     return { scope: 'personal_medical', intent: 'find_cause' };
   }
   if (PRICE_PATTERN.test(message)) return { scope: 'in_scope', intent: 'price_inquiry' };
+  const uvIntent = uvTermIntent(message);
+  if (uvIntent) return { scope: 'in_scope', intent: uvIntent };
   if (ALTERNATIVE_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_alternative' };
   if (CAUSE_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_cause' };
 
@@ -205,6 +236,10 @@ export function classifyWithHeuristics(message: string): Omit<GateDecision, 'sou
   const mentionsIngredient = findIngredientsInText(message).length > 0;
   // 「〜で肌荒れした」は、成分名を含んでいても原因特定（「香料入りの化粧水で肌荒れした」など）
   if (REACTION_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_cause' };
+  // 「香料フリー」「アルコールフリー 化粧水」は、その成分を含まない物探し（「ニベア オイルフリー…」のような製品の名前は除く）
+  if (FREE_OF_PHRASE.test(message.normalize('NFKC')) && !INGREDIENT_QUESTION_PATTERN.test(message) && !POLITE_QUESTION.test(message) && !namesSpecificProduct(message)) {
+    return { scope: 'in_scope', intent: 'find_alternative' };
+  }
   // 製品名に成分名のあるもの（「VT CICA デイリースージングマスク」）は、成分の質問ではなく製品を探す（Web で調べる）
   if (mentionsIngredient) {
     return { scope: 'in_scope', intent: namesProductWithIngredient(message) ? 'product_lookup' : 'ingredient_question' };
@@ -316,7 +351,8 @@ function decide(verdict: ClefVerdict, heuristic: Omit<GateDecision, 'source'>, m
     // キーワード判定が明白な対象外（雑談・医療相談など）で、Clef も対象内と確信していない
     scope = heuristic.scope;
   }
-  const intent = verdict.intentProbability >= ROUTE_MIN_PROBABILITY ? verdict.intent : heuristic.intent;
+  // 「ノンケミカル」「紫外線吸収剤フリー 化粧下地」「紫外線散乱剤とは」は語だけで決まるので、Clef の意図の揺れに任せない
+  const intent = uvTermIntent(message) ?? (verdict.intentProbability >= ROUTE_MIN_PROBABILITY ? verdict.intent : heuristic.intent);
   return { scope, intent, source: 'clef' };
 }
 
