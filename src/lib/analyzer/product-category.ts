@@ -217,6 +217,7 @@ export type SubKind =
   | 'face_cream'
   | 'base'
   | 'face'
+  | 'lip_scrub'
   | 'lip_care'
   | 'lip_color'
   | 'sheet'
@@ -247,7 +248,7 @@ export const FACE_ONLY = new RegExp(`^(?![\\s\\S]*(${BODY_WORDS}))[\\s\\S]*(顔�
  *   ジェル）。「目元にも」「目元まで」は目元用ではない。「ハンド&ボディ」はハンド
  * - 日焼け止め：下地（下地・トーンアップ・ベース）が最初（「トーンアップ UV 顔用」は下地）。顔とからだの両方に使うものは
  *   下位の種類なし。「ウォーターベース」は下地ではない
- * - リップ：リップケアの語が口紅の語より先（「色付きリップクリーム」「ティント リップバーム」はリップケア、「色付きリップ」は口紅）
+ * - リップ：スクラブが最初（使い方が違う）。リップケアの語が口紅の語より先（「色付きリップクリーム」「ティント リップバーム」はリップケア、「色付きリップ」は口紅）
  * - パック：シートが洗い流すものより先（「クレイ シートマスク」はシート）。「洗い流し不要」は洗い流すパックではない
  * - 化粧水：からだ用が拭き取りより先
  * - ファンデーション：形（クッション → BB・CC → パウダー）が先で、美容液は最後（「美容液クッションファンデ」はクッション、
@@ -284,6 +285,8 @@ const SUB_KIND_WORDS: Partial<Record<AlternativeCategory, readonly [RegExp, SubK
     [FACE_ONLY, 'face'],
   ],
   lip: [
+    // 角質を落とす物。塗ったままにするリップクリームの代わりにしない（「リップバーム スクラブ」もスクラブ。「ノンスクラブ」は違う）
+    [/(?<!ノン)スクラブ(?!不使用|フリー|なし)|\bscrub\b/i, 'lip_scrub'],
     [/リップクリーム|リップバーム|薬用リップ|リップケア|リップトリートメント|リップエッセンス|リップ美容液|リップセラム/, 'lip_care'],
     [/口紅|ルージュ|ティント|グロス|リップカラー|リップスティック|リップライナー|リップペンシル|マットリップ|色付き|色つき/, 'lip_color'],
   ],
@@ -321,7 +324,7 @@ const SUB_KIND_LABELS_JA: Partial<Record<AlternativeCategory, Partial<Record<Sub
     gel: '保湿ジェル',
   },
   sunscreen: { hand: 'ハンド用日焼け止め', base: '日焼け止め下地', body: 'ボディ用日焼け止め', face: '顔用日焼け止め' },
-  lip: { lip_care: 'リップクリーム', lip_color: '口紅' },
+  lip: { lip_scrub: 'リップスクラブ', lip_care: 'リップクリーム', lip_color: '口紅' },
   mask: { sheet: 'シートマスク', wash_off: '洗い流すパック' },
   toner: { hand: 'ハンドローション', body_lotion: 'ボディローション', wipe_off: '拭き取り化粧水' },
   foundation: {
@@ -402,6 +405,7 @@ const STRICT_SUB_KINDS: ReadonlySet<SubKind> = new Set([
   'hand',
   'body',
   'eye',
+  'lip_scrub',
   'lip_color',
   'makeup_remover',
   'face_wash',
@@ -415,7 +419,7 @@ const STRICT_SUB_KINDS: ReadonlySet<SubKind> = new Set([
   'powder',
 ]);
 /** 分析した製品に下位の種類が無いとき（顔のクリーム等として扱う）に外す、候補の下位の種類 */
-const NOT_FOR_UNSAID: ReadonlySet<SubKind> = new Set(['hand', 'body', 'eye', 'lip_color', 'makeup_remover', 'body_wash', 'body_lotion', 'wipe_off']);
+const NOT_FOR_UNSAID: ReadonlySet<SubKind> = new Set(['hand', 'body', 'eye', 'lip_scrub', 'lip_color', 'makeup_remover', 'body_wash', 'body_lotion', 'wipe_off']);
 
 /**
  * 候補の下位の種類が、分析した製品に合うか。same: 同じ（先に並べる）/ unsaid: 名前で分からない・どちらでもよい（後に並べる）/

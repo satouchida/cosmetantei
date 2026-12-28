@@ -111,11 +111,11 @@ test('166. Sub-kinds: names → kind and sub-kind, the drop and rank rules, the 
   assert.strictEqual(subKindFit('milk', 'milk'), 'same');
   assert.strictEqual(subKindFit('milk', 'face_cream'), 'other');
   assert.strictEqual(subKindFit('milk', undefined), 'unsaid');
-  for (const strict of ['hand', 'body', 'eye', 'lip_color', 'makeup_remover', 'body_lotion', 'wipe_off'] as const) {
+  for (const strict of ['hand', 'body', 'eye', 'lip_scrub', 'lip_color', 'makeup_remover', 'body_lotion', 'wipe_off'] as const) {
     assert.strictEqual(subKindFit(strict, undefined), 'other', strict);
   }
   // 分析した製品に下位の種類が無いとき：ハンド・からだ用・目元・口紅・メイク落とし・ボディソープ・ボディローション・拭き取り化粧水は外し、ほかは今までどおり
-  for (const notForUnsaid of ['hand', 'body', 'eye', 'lip_color', 'makeup_remover', 'body_wash', 'body_lotion', 'wipe_off'] as const) {
+  for (const notForUnsaid of ['hand', 'body', 'eye', 'lip_scrub', 'lip_color', 'makeup_remover', 'body_wash', 'body_lotion', 'wipe_off'] as const) {
     assert.strictEqual(subKindFit(undefined, notForUnsaid), 'other', notForUnsaid);
   }
   for (const kept of ['face_wash', 'milk', 'gel', 'face_cream', 'lip_care', 'sheet', undefined] as const) {
