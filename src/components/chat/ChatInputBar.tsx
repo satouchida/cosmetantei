@@ -1,6 +1,6 @@
 'use client';
 
-import React, { type Dispatch, type RefObject, type SetStateAction } from 'react';
+import React, { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { Camera, Search, Send, X } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { LiveSearchCandidateTray } from '../search/LiveSearchCandidateTray';
@@ -63,6 +63,12 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   onAddToBad,
   onAddToUsable,
 }) => {
+  // 候補は入力欄の上に開くので、画面が低いと入力欄が下へ押し出される。入力中なら、見える位置まで main をスクロールする
+  useEffect(() => {
+    const field = inputRef.current;
+    if (isTrayVisible && field && document.activeElement === field) field.closest('form')?.scrollIntoView({ block: 'nearest' });
+  }, [isTrayVisible, trayCandidates.length, liveBrands.length, inputRef]);
+
   const closeTray = () => {
     setIsTrayOpen(false);
     inputRef.current?.focus();
@@ -117,7 +123,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             e.preventDefault();
             onSubmit();
           }}
-          className={`min-h-[52px] p-0.5 flex items-center gap-1 bg-white border-[1.5px] ${
+          className={`scroll-my-2 min-h-[52px] p-0.5 flex items-center gap-1 bg-white border-[1.5px] ${
             highlightSend ? 'border-primary' : 'border-outline'
           } rounded-full shadow-sm focus-within:border-primary focus-within:outline focus-within:outline-1 focus-within:outline-primary`}
         >
