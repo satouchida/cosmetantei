@@ -206,7 +206,7 @@ function parseRefusalReason(reason: unknown): SpendLimitReason {
 export async function reserveSpend(
   bucket: SpendBucket,
   costMicros: number,
-  { background = false }: { background?: boolean } = {}
+  { background = false, notify: tellUser = !background }: { background?: boolean; notify?: boolean } = {}
 ): Promise<SpendTicket | null> {
   const full = spendLimits(bucket);
   // 急がない仕事は、1分の件数（全員の呼び出しを数えた同じ件数）を小さい上限と比べる。
@@ -219,8 +219,9 @@ export async function reserveSpend(
     return null;
   }
   const cost = Math.max(0, Math.ceil(costMicros));
-  // 画面に伝えるのは、利用者が待っている有料の呼び出しが断られたときだけ（急がない仕事・無料のお店の API は伝えない）
-  const notify = cost > 0 && !background;
+  // 画面に伝えるのは、利用者が待っている有料の呼び出しが断られたときだけ（急がない仕事・無料のお店の API は伝えない）。
+  // 急がない仕事でも、結果を待つ画面があれば notify で伝える（入力した成分表示の評価）
+  const notify = cost > 0 && tellUser;
   const refuse = (limit: SpendLimitReason) => markRefused(notify ? limit : undefined, bucket);
   // セッションを確かめていない無料のルートからは、有料の呼び出し・お店の API を呼ばない（ブラウザの確認を
   // 飛ばして予算を使わせない。src/lib/server/api-route.ts の requireSession）。Open Beauty Facts は無料なので通す

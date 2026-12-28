@@ -62,7 +62,7 @@ export function productSourceInfo(p: Product): ProductSourceInfo | null {
 /**
  * ユーザーが入力・撮影した成分表示の製品か。この見分け方はここだけに書く：
  * 共有のキャッシュに入れない（cosmetics-db の isShareable）・ブラウザに保存しない（current-use の isPersistable）・
- * 成分を AI にまとめて送らない（ai-analysis・分析カード）
+ * AI の評価は少ない件数だけで、結果を共有しない（ai-analysis・dynamic-ingredient-service の evaluateLabelIngredients）
  */
 export function isUserLabelProduct(p: Product): boolean {
   return p.ingredientSource === 'user_label' || p.id.startsWith('label_');
