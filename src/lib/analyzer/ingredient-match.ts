@@ -65,9 +65,9 @@ function hasOccurrenceNotAfter(text: string, needle: string, before: RegExp): bo
 
 /**
  * 部分一致させない成分。名前を含む別成分が多い
- * （ジプロピレングリコール≠PG、エチルヘキシルグリセリン・ポリグリセリン≠グリセリン）
+ * （ジプロピレングリコール≠PG、エチルヘキシルグリセリン・ポリグリセリン≠グリセリン、次亜硫酸Na≠亜硫酸Na）
  */
-const EXACT_MATCH_ONLY = new Set(['propylene_glycol', 'glycerin']);
+const EXACT_MATCH_ONLY = new Set(['propylene_glycol', 'glycerin', 'sulfites']);
 /** 部分一致させない成分でも、この修飾語（「植物性」「(PG)」等）を除くと別名に一致すれば同じ成分とみなす */
 const QUALIFIER_PATTERN = /植物性|植物由来|天然|濃|vegetable|natural|pg|\d+(\.\d+)?%/g;
 /**

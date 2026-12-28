@@ -201,6 +201,15 @@ const FATTY_ALCOHOL =
 const EMOLLIENT_ESTER =
   /^2?エチルヘキサン酸(?=.)|^イソノナン酸(?=.)|^セバシン酸ジ|^コハク酸ジ|^リンゴ酸ジ|^炭酸ジ|^テトラエチルヘキサン酸(?=.)|^ジカプリン酸|^ジカプリル酸|^ジエチルヘキサン酸|^ネオペンタン酸(?=.)|^安息香酸アルキル|ジリノール酸|^カプリル酸カプリン酸|^エルカ酸オクチルドデシル$|^ジカプリリルエーテル$|^トリベヘニン$|^トリオクタン酸トリメチロールプロパン$/;
 
+/**
+ * 脂肪酸とアルコールのエステル油（「ミリスチン酸イソプロピル」「イソステアリン酸イソステアリル」）。アルコールの部分は「〜ル」で終わる。
+ * グリコール・ポリオキシル（乳化剤・パール剤）、レチニル（ビタミンA）、金属の塩（ステアリン酸Mg）、PEG のエステル、ラウリン酸のエステル（今は「軽度の注意」。
+ * 評価を変える根拠を確かめていない）は含めない
+ */
+const FATTY_ACID_ALKYL_ESTER = /(?:ミリスチン酸|ステアリン酸|パルミチン酸|オレイン酸|ベヘン酸)[2-]*[ァ-ヴー]+(?<!グリコー|ポリオキシ|レチニ)ル$/;
+/** 脂肪酸と糖類のエステル（「パルミチン酸デキストリン」「ステアリン酸イヌリン」）。油をゲル状にする */
+const FATTY_ACID_SUGAR_ESTER = /(?:ミリスチン酸|ステアリン酸|パルミチン酸|ベヘン酸).*(?:デキストリン|イヌリン)$/;
+
 /** 植物の種や実の油脂（精油ではないもの） */
 const CARRIER_OIL =
   /^(水添)?(シア脂|シアバター|オリーブ果実油|オリーブ油|オリブ油|アルガニアスピノサ核油|アルガンオイル|ヤシ油|パーム油|パーム核油|コメヌカ油|コメ胚芽油|カニナバラ果実油|ローズヒップ油|ヒマワリ種子油|アーモンド油|スイートアーモンド油|アボカド油|コーン油|トウモロコシ油|ツバキ種子油|ツバキ油|ブドウ種子油|カカオ脂|マンゴー種子脂|ダイズ油|メドウフォーム油|ヒマシ油|ゴマ油|サフラワー油|ナタネ油|アンズ核油|モモ核油|ククイナッツ油|月見草油|ツキミソウ種子油|ルリジサ種子油|マカダミア種子油|マカデミア種子油|トウモロコシ胚芽油|ゴマ種子油|アマニ油|プルケネチアボルビリス種子油|スクレロカリアビレア種子油)$/;
@@ -358,8 +367,9 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
   const isLaurylSulfate = norm.includes('ラウリル硫酸') || norm.includes('laurylsulfate') || norm.includes('라우릴설페이트');
   if (
     isLaurylSulfate ||
-    // 日本語名はアルキル基が「硫酸」の前に付く。「硫酸Mg」「硫酸Na」（塩）や多糖の硫酸エステルは除く
-    (/.硫酸/.test(norm) && !norm.startsWith('硫酸') && !/コンドロイチン|デキストラン|ケラタン|ヘパリン|フコイダン/.test(norm)) ||
+    // 日本語名はアルキル基が「硫酸」の前に付く。「硫酸Mg」「硫酸Na」「無水硫酸Na」（塩）や多糖の硫酸エステルは除く。
+    // 「亜硫酸」「チオ硫酸」は「硫酸」とは別の物（還元剤。亜硫酸塩は成分DB、チオ硫酸塩は 2b）
+    (/(?<!亜|チオ|無水|乾燥)硫酸/.test(norm) && !norm.startsWith('硫酸') && !/コンドロイチン|デキストラン|ケラタン|ヘパリン|フコイダン/.test(norm)) ||
     /(lauryl|laureth|myristyl|myreth|cetyl|cetearyl|coco|coceth|pareth|trideceth|tridecyl|decyl|octyl|alkyl|ethylhexyl)(ether)?\d*sulfate/.test(norm) ||
     /(オレフィン|アルキルベンゼン|ドデシルベンゼン).*スルホン酸|(olefin|benzene)sulfonate/.test(norm) ||
     /(라우레스|미리스틸|미레스|세틸|세테아릴|코코|파레스|데실|옥틸|알킬)설페이트|(올레핀|벤젠)설포네이트/.test(norm)
@@ -371,6 +381,19 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       riskLevel: isLaurylSulfate ? 'high_irritant' : 'moderate_irritant',
       reasonJa: '脱脂力と起泡力の強い陰イオン界面活性剤です。皮脂や油分をしっかり落とします。',
       sensitiveSkinAdviceJa: '肌のうるおいを保つ脂質まで洗い流しやすく、乾燥・つっぱり・かゆみの原因になることがあります。敏感肌はアミノ酸系などの洗浄成分の製品と比べてみてください。',
+    };
+  }
+
+  // 2b. チオ硫酸塩（還元剤）。刺激・かぶれの報告を確かめられる資料が無いので「未評価」のまま、何の成分かだけ書く。
+  //     「チオ硫酸金Na」（金のアレルギーを調べる試薬）は別の物なので含めない
+  if (/^チオ硫酸(na|ナトリウム|k|カリウム|アンモニウム)$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Thiosulfate (Reducing Agent)',
+      category: 'other',
+      riskLevel: 'unknown',
+      reasonJa: 'ほかの成分を還元するために使われる成分（還元剤）です。名前に「硫酸」とありますが、洗浄成分ではありません。刺激やかぶれについては、確かめられる資料が見つからず、評価できていません。',
+      sensitiveSkinAdviceJa: '刺激性を判断できないため、気になる場合は、腕の内側などの目立たない部分で試してから使用してください。',
     };
   }
 
@@ -494,6 +517,28 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       riskLevel: 'low_caution',
       reasonJa: '脂肪酸とアルカリから作られる石けんの成分で、汚れや皮脂を落とします。',
       sensitiveSkinAdviceJa: 'アルカリ性で洗浄力がやや強く、乾燥肌や敏感肌ではつっぱり感の原因になることがあります。',
+    };
+  }
+
+  // 9b. 脂肪酸のエステル（「ミリスチン酸イソプロピル」「パルミチン酸デキストリン」）。脂肪酸の名前で始まるが、石けんの原料ではない
+  if (FATTY_ACID_SUGAR_ESTER.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Oil Thickener (Fatty Acid Ester of Dextrin / Inulin)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: '油をゲル状にして、とろみや使用感を整える成分です。脂肪酸と、デキストリンなどの糖類を結びつけて作られます。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+  if (FATTY_ACID_ALKYL_ESTER.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Emollient Ester (Fatty Acid Ester)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: '肌をやわらげ、なめらかにする油性の成分（脂肪酸とアルコールを結びつけたエステル油）です。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
     };
   }
 
