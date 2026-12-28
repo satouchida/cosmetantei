@@ -1,4 +1,4 @@
-import { coversUvAbsorbers, isUvAbsorberName } from './uv-absorber';
+import { coversUvAbsorbers, hasUvAbsorber, isUvAbsorberName, UV_ABSORBERS } from './uv-absorber';
 import { COSMETICS_DATABASE, isVerifiedSource } from '../data/cosmetics-db';
 import { isSellerTextProduct } from '../product-source';
 import { isKnownBrand } from '../display-brand';
@@ -126,10 +126,10 @@ export function hasVerifiedIngredients(product: Product): boolean {
  * 疑わしい成分を含まない安心なコスメ（Amazonおすすめ候補）を抽出する
  */
 /**
- * 1つの製品の分析で、代わりの商品が避ける成分。原因候補の成分。無ければ「やや注意」の成分
+ * 1つの製品の分析で、総合判定の理由になった成分。原因候補の成分。無ければ「やや注意」の成分
  * （紫外線吸収剤の多い日焼け止め等、「やや注意」が重なっただけの「注意」は、それらを避ける）
  */
-export function alternativeAvoidItems(ingredients: AnalyzedIngredient[]): { nameJa: string; nameEn?: string }[] {
+export function cautionReasonItems(ingredients: AnalyzedIngredient[]): { nameJa: string; nameEn?: string }[] {
   const suspects = ingredients.filter((i) => i.isSuspect);
   // 表示指定成分で引き上げただけの成分（評価は「刺激の報告が少ない」）は避けない（乳液・クリームの多くに入っている）
   const avoid =
@@ -137,6 +137,17 @@ export function alternativeAvoidItems(ingredients: AnalyzedIngredient[]): { name
       ? suspects
       : ingredients.filter((i) => i.riskLevel === 'low_caution' && !i.raisedForLabel);
   return avoid.map((i) => ({ nameJa: i.normalizedJa, nameEn: i.matchedKnown?.nameEn }));
+}
+
+/**
+ * 1つの製品の分析で、代わりの商品が避ける成分：理由になった成分（cautionReasonItems）。紫外線吸収剤が入った製品なら、表示の名前だけでなく
+ * 紫外線吸収剤をすべて避ける（1つでも「やや注意」にするので、別の紫外線吸収剤の入った製品を代わりに勧めない）
+ */
+export function alternativeAvoidItems(ingredients: AnalyzedIngredient[]): { nameJa: string; nameEn?: string }[] {
+  const reasons = cautionReasonItems(ingredients);
+  if (!hasUvAbsorber(ingredients)) return reasons;
+  const names = new Set(reasons.map((r) => r.nameJa));
+  return [...reasons, ...UV_ABSORBERS.filter((k) => !names.has(k.nameJa)).map((k) => ({ nameJa: k.nameJa, nameEn: k.nameEn }))];
 }
 
 /** 代わりの商品として勧めてよいかの確認（findSafeAlternatives と、お店の候補の確認で同じものを使う） */

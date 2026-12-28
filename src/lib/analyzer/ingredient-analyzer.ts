@@ -10,6 +10,7 @@ import { productCategory, productSubKind } from './product-category';
 import { formProfile } from './product-form';
 import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
 import { alternativeAvoidItems, findSafeAlternatives } from './alternative-gate';
+import { hasUvAbsorber } from './uv-absorber';
 import { withoutSafetyRating } from '../wording';
 import { AnalyzedIngredient, IngredientCategory, KnownIngredient, Product, ProductAnalysisResult } from '../types';
 import { toMatchedIngredientSummary } from './matched-ingredient-summary';
@@ -172,12 +173,6 @@ function labelNotesFor(product: Product, undisclosedCount: number, standardFound
   ];
   return { labelNotesJa, standardNotes, labelReferences };
 }
-
-/** 総合判定の理由になる、注意のある成分か（表示指定成分で引き上げただけの成分は数えない） */
-const isCautioned = (i: AnalyzedIngredient) => !i.raisedForLabel && i.riskLevel !== 'safe' && i.riskLevel !== 'unknown';
-
-/** 紫外線吸収剤が入っているか。紫外線散乱剤（酸化チタン・酸化亜鉛）は同じ uv_filter だが「刺激の報告が少ない」なので入らない */
-const hasUvAbsorber = (ingredients: AnalyzedIngredient[]) => ingredients.some((i) => i.category === 'uv_filter' && isCautioned(i));
 
 /**
  * 総合リスク判定（刺激成分の検出が優先。検出が無くても、評価できた成分が少なければ「安全」とは判定しない）。
