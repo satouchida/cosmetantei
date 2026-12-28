@@ -207,10 +207,26 @@ const EMOLLIENT_ESTER =
 
 /**
  * 脂肪酸とアルコールのエステル油（「ミリスチン酸イソプロピル」「イソステアリン酸イソステアリル」）。アルコールの部分は「〜ル」で終わる。
- * グリコール・ポリオキシル（乳化剤・パール剤）、レチニル（ビタミンA）、金属の塩（ステアリン酸Mg）、PEG のエステル、ラウリン酸のエステル（今は「軽度の注意」。
- * 評価を変える根拠を確かめていない）は含めない
+ * グリコール・ポリオキシル（乳化剤・パール剤）、レチニル（ビタミンA）は含めない。ラウリン酸のエステル（ラウリン酸ヘキシル 等）も、CIR のアルキルエステルの評価の対象
  */
-const FATTY_ACID_ALKYL_ESTER = /(?:ミリスチン酸|ステアリン酸|パルミチン酸|オレイン酸|ベヘン酸)[2-]*[ァ-ヴー]+(?<!グリコー|ポリオキシ|レチニ)ル$/;
+const FATTY_ACID_ALKYL_ESTER = /(?:ラウリン酸|ミリスチン酸|ステアリン酸|パルミチン酸|オレイン酸|ベヘン酸)[2-]*[ァ-ヴー]+(?<!グリコー|ポリオキシ|レチニ)ル$/;
+/** 脂肪酸とほかの油性の成分のエステル（「イソステアリン酸水添ヒマシ油」「ヘキサ(ヒドロキシステアリン酸/ステアリン酸/ロジン酸)ジペンタエリスリチル」） */
+const FATTY_ACID_OTHER_ESTER = /(?:ステアリン酸|オレイン酸|ロジン酸)(?:水添ヒマシ油|ジペンタエリスリチル)$/;
+/** 名前に脂肪酸が入っている、石けんの原料ではない成分（norm は小文字で、かっこ・ハイフン・「/」を除いた名前） */
+const FATTY_ACID_IN_NAME = /ミリスチン酸|ステアリン酸|パルミチン酸|ラウリン酸|オレイン酸|ベヘン酸/;
+/** 脂肪酸の PEG のエステル（「ステアリン酸PEG-100」「ステアリン酸ポリオキシル40」） */
+const PEG_FATTY_ACID_ESTER = /酸(?:peg|ポリエチレングリコール|ポリオキシル|ポリオキシエチレン|ソルベス)/;
+/** 脂肪酸のグリコールのエステル（「ジステアリン酸グリコール」「ステアリン酸PG」） */
+const GLYCOL_FATTY_ACID_ESTER = /酸(?:エチレン|プロピレン)?グリコール$|酸pg$/;
+/** 脂肪酸の金属の塩（「ステアリン酸Mg」）。石けんになるナトリウム・カリウムの塩は含めない */
+const METAL_SOAP = /酸(?:mg|zn|ca|al|マグネシウム|亜鉛|カルシウム|アルミニウム)$/;
+/** 水に溶けてとろみをつけるセルロース。粒子として使うセルロース・結晶セルロース・酢酸セルロースと、ネイルの皮膜になるニトロセルロースは含めない */
+const CELLULOSE_THICKENER = /(?:ヒドロキシエチル|ヒドロキシプロピル|(?<!シ)メチル|(?<!シ)エチル)セルロース|セルロースガム|カルボキシメチルセルロース|(?:hydroxyethyl|hydroxypropyl|methyl|ethyl)cellulose|cellulosegum/;
+/** 数字だけの PEG（「PEG-6」）は、ポリエチレングリコールそのもの。「PEG-90M」（分子量が大きい）は含めない */
+const PLAIN_PEG = /^peg\d+$/;
+/** デンプンの粉（「コーンスターチ」） */
+const STARCH_POWDER = /^(コーンスターチ|トウモロコシデンプン|zeamays(corn)?starch|cornstarch)$/;
+
 /** 脂肪酸と糖類のエステル（「パルミチン酸デキストリン」「ステアリン酸イヌリン」）。油をゲル状にする */
 const FATTY_ACID_SUGAR_ESTER = /(?:ミリスチン酸|ステアリン酸|パルミチン酸|ベヘン酸).*(?:デキストリン|イヌリン)$/;
 
@@ -261,9 +277,12 @@ const SUGAR_NAMES = new Set([
   'マルトデキストリン',
   'デキストリン',
   '異性化糖',
+  'スクロース',
+  'sucrose',
+  'グリセリルグルコシド',
+  'glycerylglucoside',
   'αグルカン',
   'αグルカンオリゴサッカリド',
-  'コーンスターチ',
   'ヒドロキシプロピルシクロデキストリン',
   'グルコース',
   'ブドウ糖',
@@ -374,6 +393,18 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     };
   }
 
+  // 1c. 「エチル硫酸〜アンモニウム」は、陽イオンの成分とエチル硫酸の塩（クオタニウム-33）。洗浄成分ではない
+  if (/^(メチル|エチル)硫酸.+アンモニウム$|^クオタニウム33$|^quaternium33$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Quaternary Ammonium (Hair Conditioning)',
+      category: 'other',
+      riskLevel: 'unknown',
+      reasonJa: '髪の静電気をおさえ、くしどおりをよくするために使われる陽イオンの成分です。名前に「硫酸」とあっても、洗浄成分ではありません。刺激性は評価できていません。',
+      sensitiveSkinAdviceJa: '刺激性を判断できないため、気になる場合は、腕の内側などの目立たない部分で試してから使用してください。',
+    };
+  }
+
   // 2. 硫酸系・スルホン酸系の洗浄成分（「硫酸Mg」などの塩、「〜スルホン酸」の紫外線吸収剤は含めない）。
   //    「ラウリル硫酸TEA」「ポリオキシエチレンラウリルエーテル硫酸〜」をアルカリ剤・乳化剤のルールより先に判定する
   const isLaurylSulfate = norm.includes('ラウリル硫酸') || norm.includes('laurylsulfate') || norm.includes('라우릴설페이트');
@@ -457,12 +488,23 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     };
   }
 
-  // 6. セルロース・グルコマンナン・植物性スクラブ
+  // 5b. ホホバの種を砕いた粉。ホホバ種子油（エモリエント油）ではない
+  if (/^ホホバ(種子)?(粉末|末)$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Jojoba Seed Powder (Scrub)',
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: 'ホホバの種を砕いた粒子で、古い角質や汚れをこすって落とすスクラブとして使われます。',
+      sensitiveSkinAdviceJa: '粒子でこするため、肌荒れ中や、バリア機能が低下している時は、擦りすぎないよう注意が必要です。',
+    };
+  }
+
+  // 6. セルロース・グルコマンナン・植物性スクラブ（とろみをつけるセルロースは 18）
   if (
-    norm.includes('セルロース') ||
+    ((norm.includes('セルロース') || norm.includes('cellulose')) && !CELLULOSE_THICKENER.test(norm)) ||
     norm.includes('グルコマンナン') ||
     norm.includes('コンニャク') ||
-    norm.includes('cellulose') ||
     norm.includes('scrub')
   ) {
     return {
@@ -475,9 +517,34 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     };
   }
 
-  // 7. 乳化剤（PEG・ポリソルベートなど、エチレンオキシドを付加した非イオン界面活性剤）
+  // 6b. 洗浄成分の「ラウレス-4カルボン酸Na」（乳化剤のラウレス-4 ではない）
+  if (/^(ラウレス|トリデセス)\d+(カルボン酸|酢酸)(na|k|ナトリウム|カリウム)$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Ether Carboxylate Surfactant',
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: '汚れを落とし、泡立ちをよくするために、洗顔料やシャンプーに配合される洗浄成分（界面活性剤）です。',
+      sensitiveSkinAdviceJa: '洗い流す製品で使われる成分ですが、肌荒れ中は刺激を感じることがあります。すすぎを十分にしてください。',
+    };
+  }
+
+  // 6c. PEG と PPG のジメチルエーテル。乳化剤ではない
+  if (/^pegppg\d+ジメチルエーテル$|^pegppg\d+dimethylether$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'PEG/PPG Dimethyl Ether (Humectant)',
+      category: 'other',
+      riskLevel: 'low_caution',
+      reasonJa: '肌の調子を整え、うるおいを保つ目的や、ほかの成分を溶かす目的で使われる成分です。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分ですが、肌荒れ中は、肌の様子を見ながら使ってください。',
+    };
+  }
+
+  // 7. 乳化剤（PEG・ポリソルベートなど、エチレンオキシドを付加した非イオン界面活性剤）。数字だけの PEG は 12
   if (
-    /^peg(ppg)?\d|ポリソルベート|polysorbate|폴리소르베이트|^poe|ポリオキシエチレン|グルセス|グリセレス/.test(norm) ||
+    (/^peg(ppg)?\d/.test(norm) && !PLAIN_PEG.test(norm)) ||
+    /ポリソルベート|polysorbate|폴리소르베이트|^poe|ポリオキシエチレン|グルセス|グリセレス/.test(norm) ||
     // 「〜レス-n」「〜テス-n」（ステアレス-2、セテス-15、PPG-30ブテス-30、トリラウレス-4リン酸 等）。ラウレス硫酸Na は先の硫酸系
     /^(ppg\d+)?(ジ|トリ)?(ラウレス|ステアレス|セテス|セテアレス|オレス|ベヘネス|トリデセス|イソステアレス|ブテス|デシルテトラデセス)\d/.test(norm)
   ) {
@@ -491,11 +558,25 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     };
   }
 
-  // 8. 脂肪酸のエステル（グリセリル・ポリグリセリル・ソルビタン・ショ糖）
+  // 7b. シリコーンにポリグリセリンを付けた乳化剤（「ビスブチルジメチコンポリグリセリル-3」）
+  if (/ジメチコンポリグリセリル\d*$|^ポリグリセリル\d+.*ジメチコン$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Silicone Emulsifier (Polyglyceryl Dimethicone)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: '水と油を混ぜ合わせる、シリコーン系の乳化剤です。日焼け止めやファンデーションなどの使用感も整えます。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+
+  // 8. 脂肪酸のエステル（グリセリル・ポリグリセリル・ソルビタン・ショ糖）。
+  // スクロース・グリセリルグルコシド（保湿成分。20f）とグリセリルアスコルビン酸（8b）は、脂肪酸のエステルではない
   // チオグリコール酸グリセリル等（パーマ液・除毛剤の還元剤。かぶれの原因になる）は脂肪酸エステルではないので「未評価」に残す
   if (
     /ポリグリセリル|グリセリル|グリセリン脂肪酸エステル|ソルビタン|ショ糖|スクロース|glyceryl|sorbitan|sucrose|글리세릴|[솔소]르?비탄|수크로오스/.test(norm) &&
-    !/チオグリコ|thioglycol|티오글리콜|メルカプト|mercapto/.test(norm)
+    !/チオグリコ|thioglycol|티오글리콜|メルカプト|mercapto|グリセリルアスコルビン酸|glycerylascorbate/.test(norm) &&
+    !SUGAR_NAMES.has(norm)
   ) {
     return {
       ...base,
@@ -509,7 +590,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
 
   // 8b. 安定型のビタミンC誘導体（アスコルビン酸そのものは成分DB）。脂肪酸（パルミチン酸アスコルビル）・シリコーン（〜シラノールペクチン）・
   //     トコフェリルのルールより先に見る
-  if (/アスコルビル|エチルアスコルビン酸|アスコルビン酸硫酸/.test(norm)) {
+  if (/アスコルビル|(エチル|グリセリル)アスコルビン酸|glycerylascorbate|アスコルビン酸硫酸/.test(norm)) {
     return {
       ...base,
       nameEn: 'Vitamin C Derivative',
@@ -543,7 +624,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
     };
   }
-  if (FATTY_ACID_ALKYL_ESTER.test(norm)) {
+  if (FATTY_ACID_ALKYL_ESTER.test(norm) || FATTY_ACID_OTHER_ESTER.test(norm)) {
     return {
       ...base,
       nameEn: 'Emollient Ester (Fatty Acid Ester)',
@@ -552,6 +633,31 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       reasonJa: '肌をやわらげ、なめらかにする油性の成分（脂肪酸とアルコールを結びつけたエステル油）です。',
       sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
     };
+  }
+
+  // 9c. 名前に脂肪酸が入っているが、石けんの原料ではない成分。評価は変えない（ラウリン酸の付くものは「軽度の注意」のまま）
+  if (FATTY_ACID_IN_NAME.test(norm)) {
+    const isLauric = norm.includes('ラウリン酸');
+    const riskLevel = isLauric ? 'low_caution' : 'safe';
+    const sensitiveSkinAdviceJa = isLauric
+      ? '通常の配合量では刺激になりにくい成分ですが、肌荒れ中は、肌の様子を見ながら使ってください。'
+      : '通常の配合量では刺激になりにくい成分です。';
+    const notSoap = (nameEn: string, reasonJa: string): RuleTemplate => ({ ...base, nameEn, category: 'other', riskLevel, reasonJa, sensitiveSkinAdviceJa });
+    if (PEG_FATTY_ACID_ESTER.test(norm)) {
+      return notSoap('PEG Fatty Acid Ester (Nonionic Surfactant)', '脂肪酸とポリエチレングリコール（PEG）を結びつけた界面活性剤です。水と油を混ぜ合わせる目的や、汚れを落とす目的で使われます。');
+    }
+    if (GLYCOL_FATTY_ACID_ESTER.test(norm)) {
+      return notSoap('Glycol Fatty Acid Ester (Opacifier)', '製品を白く不透明にしたり、とろみや肌ざわりを整えたりする成分です。脂肪酸とグリコールを結びつけて作られます。');
+    }
+    if (METAL_SOAP.test(norm)) {
+      return notSoap('Metal Salt of Fatty Acid (Powder Aid)', '粉が固まるのを防いだり、製品のとろみや使用感を整えたりする成分（脂肪酸と金属の塩）です。');
+    }
+    if (norm === 'ポリヒドロキシステアリン酸') {
+      return notSoap('Polyhydroxystearic Acid (Dispersant)', '粉を油の中に均一に散らばらせる成分（分散剤）です。水と油を混ぜ合わせる目的でも使われます。');
+    }
+    if (/ピリドキシン$/.test(norm)) {
+      return notSoap('Vitamin B6 Derivative', 'ビタミンB6に脂肪酸を結びつけた成分で、肌や髪の調子を整える目的で使われます。');
+    }
   }
 
   // 9. 高級脂肪酸（石けん原料・エモリエント）
@@ -638,7 +744,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       sensitiveSkinAdviceJa: '刺激になりにくい成分ですが、まれに接触アレルギーの報告があります。',
     };
   }
-  if (POLYOL_NAME.test(norm) || POLYOL_NAME_KO.test(norm)) {
+  if (POLYOL_NAME.test(norm) || PLAIN_PEG.test(norm) || POLYOL_NAME_KO.test(norm)) {
     // PG・DPG（「ポリプロピレングリコール」は対象外）
     const isPropyleneGlycol = norm === 'dpg' || /^(ジ)?プロピレングリコール$|^(di)?propyleneglycol$|^디?프로필렌글리콜$/.test(norm);
     return {
@@ -674,6 +780,38 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       riskLevel: 'low_caution',
       reasonJa: '泡立ちや洗浄力を高めるために、洗顔料やシャンプーに配合される界面活性剤です。',
       sensitiveSkinAdviceJa: '洗い流す製品で使われる成分ですが、肌荒れ中は刺激を感じることがあります。すすぎを十分にしてください。',
+    };
+  }
+
+  // 14b. 「ラウロイル」「ミリストイル」の付く、洗浄成分ではないもの
+  if (norm === 'ラウロイルリシン') {
+    return {
+      ...base,
+      nameEn: 'Lauroyl Lysine (Conditioning)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: 'アミノ酸（リシン）と脂肪酸を結びつけた成分で、肌や髪の感触や、製品のとろみを整えます。名前に「ラウロイル」とありますが、洗浄成分ではありません。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+  if (/^ラウロイル(グルタミン酸ジ|サルコシンイソプロピル$)/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Amino Acid Ester (Emollient)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: 'アミノ酸に油になじむ成分を結びつけた油性の成分で、肌の調子を整え、うるおいを保つ目的で使われます。名前に「ラウロイル」とありますが、洗浄成分ではありません。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+  if (/^ミリストイル.*ペプチド\d*$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Myristoyl Peptide (Skin Conditioning)',
+      category: 'other',
+      riskLevel: 'unknown',
+      reasonJa: 'アミノ酸がつながった成分（ペプチド）に脂肪酸を結びつけたもので、肌の調子を整える目的で使われます。洗浄成分ではありません。刺激性は評価できていません。',
+      sensitiveSkinAdviceJa: '刺激性を判断できないため、気になる場合は、腕の内側などの目立たない部分で試してから使用してください。',
     };
   }
 
@@ -721,6 +859,18 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     };
   }
 
+  // 16b. トリエトキシカプリリルシラン（粉の表面処理）。油ではない
+  if (norm === 'トリエトキシカプリリルシラン') {
+    return {
+      ...base,
+      nameEn: 'Triethoxycaprylylsilane (Powder Coating)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: '顔料や紫外線散乱剤などの粉の表面を包んで、肌に広がりやすくする成分です。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+
   // 17. シリコーン・エモリエント油
   if (
     norm.includes('ジメチコン') ||
@@ -765,6 +915,7 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
 
   // 18. 高分子・増粘剤・ポリマー
   if (
+    CELLULOSE_THICKENER.test(norm) ||
     norm.includes('カルボマー') ||
     norm.includes('キサンタンガム') ||
     norm.includes('アクリレーツ') ||
@@ -857,6 +1008,18 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
     };
   }
 
+  // 20b2. デンプンの粉
+  if (STARCH_POWDER.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Starch Powder (Absorbent)',
+      category: 'other',
+      riskLevel: 'safe',
+      reasonJa: 'トウモロコシのデンプンの粉です。汗や皮脂を吸ったり、粉が固まるのを防いだり、製品のとろみを整えたりします。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+
   // 20c. 高級アルコール
   if (FATTY_ALCOHOL.test(norm)) {
     return {
@@ -940,6 +1103,28 @@ function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
       riskLevel: 'safe',
       reasonJa: 'コレステロール・リン脂質など、肌のバリアを作る脂質に近い成分で、うるおいを保ちます。乳化を助ける目的でも使われます。',
       sensitiveSkinAdviceJa: '肌にもともとある成分に近く、刺激になりにくい成分です。',
+    };
+  }
+
+  // 20h2. セラミドに似た成分（人の肌にあるセラミドは成分DBの「ヒト型セラミド」）
+  if (/^(グルコシル|ガラクトシル)セラミド$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Glycosylceramide (Plant-Type Ceramide)',
+      category: 'barrier_support',
+      riskLevel: 'safe',
+      reasonJa: 'セラミドに糖が結びついた成分（糖セラミド）で、肌のうるおいを保つ目的で使われます。米などの植物から作られるものがあります。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
+    };
+  }
+  if (/セラミド機能成分|ヘキサデシロキシpg|^セチルpgヒドロキシエチルパルミタミド$/.test(norm)) {
+    return {
+      ...base,
+      nameEn: 'Pseudo-Ceramide (Synthetic)',
+      category: 'barrier_support',
+      riskLevel: 'safe',
+      reasonJa: 'セラミドに似せて作られた成分（疑似セラミド）で、肌のうるおいを保つ目的で使われます。人の肌にあるセラミドとは構造が違います。',
+      sensitiveSkinAdviceJa: '通常の配合量では刺激になりにくい成分です。',
     };
   }
 

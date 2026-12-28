@@ -549,8 +549,8 @@ test('359. Sulfites and thiosulfates are not explained as sulfate cleansers, and
     assert.strictEqual(rated(name).riskLevel, 'safe', name);
   }
   assert.deepStrictEqual([rated('ラウリン酸').riskLevel, rated('ラウリン酸K').riskLevel, rated('石ケン素地').riskLevel], ['low_caution', 'low_caution', 'low_caution']);
-  // エステルでも確かめていないもの（PEG・ラウリン酸・ビタミンA）は、エステル油と説明しない
-  for (const name of ['ステアリン酸PEG-100', 'ジステアリン酸グリコール', 'ラウリン酸ヘキシル', 'パルミチン酸レチニル']) {
+  // エステルでも、油ではないもの（PEG・グリコール・ビタミンA）は、エステル油と説明しない（ラウリン酸のエステルは 362）
+  for (const name of ['ステアリン酸PEG-100', 'ジステアリン酸グリコール', 'パルミチン酸レチニル']) {
     assert.ok(!/エステル油/.test(rated(name).reasonJa), name);
   }
 
@@ -647,4 +647,60 @@ test('361. Look-alike names are not warned about: other solvents, English citrus
   assert.strictEqual(rated('アスコルビル硫酸2Na').nameEn, rated('アスコルビルグルコシド').nameEn);
   for (const name of ['ラウレス硫酸Na', 'ココ硫酸Na', 'セチル硫酸Na', 'ミレス硫酸Na', 'ドデシルベンゼンスルホン酸Na']) assert.deepStrictEqual(seen(name), ['sulfate', 'moderate_irritant'], name);
   assert.deepStrictEqual(seen('ラウリル硫酸Na'), ['sulfate', 'high_irritant']);
+});
+
+test('362. Look-alike names get the explanation of what they are: thickeners are not a scrub, fatty acid derivatives are not soap, acylated amino acids and peptides are not cleansers, plant and pseudo-ceramides are not human-type (label check 2026-12-28)', async () => {
+  const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
+  const { findMatchingKnownIngredient } = await import('../../src/lib/analyzer/ingredient-match');
+  const rated = (name: string) => findMatchingKnownIngredient(name) ?? getOrGenerateIngredientExplanation(name);
+  // [名前, 評価, 説明にある言葉, 説明に無い言葉]
+  const expected: [string[], string, RegExp, RegExp][] = [
+    [['ヒドロキシエチルセルロース', 'セルロースガム', 'ヒドロキシプロピルメチルセルロース', 'カルボキシメチルセルロースNa', 'Hydroxyethylcellulose', 'Cellulose Gum'], 'safe', /とろみ/, /スクラブ|粒子/],
+    [['ステアリン酸PEG-100', 'ジステアリン酸PEG-150', 'PEG-100 Stearate', 'モノステアリン酸ポリエチレングリコール'], 'safe', /水と油を混ぜ/, /石けん/],
+    [['ラウリン酸PEG-8'], 'low_caution', /水と油を混ぜ/, /石けん/],
+    [['ステアリン酸グリコール', 'ジステアリン酸グリコール', 'ステアリン酸PG'], 'safe', /不透明/, /石けん/],
+    [['ステアリン酸Mg', 'ステアリン酸亜鉛', 'ジステアリン酸Al', 'ミリスチン酸Zn'], 'safe', /粉が固まる/, /石けん/],
+    [['ラウリン酸亜鉛'], 'low_caution', /粉が固まる/, /石けん/],
+    [['ポリヒドロキシステアリン酸'], 'safe', /分散剤/, /石けん/],
+    [['ジパルミチン酸ピリドキシン'], 'safe', /ビタミンB6/, /石けん/],
+    [['ラウリン酸ヘキシル', 'ラウリン酸メチルヘプチル', 'イソステアリン酸水添ヒマシ油'], 'safe', /エステル油/, /石けん/],
+    [['パルミチン酸レチニル', '酢酸レチニル'], 'active_caution', /皮むけ/, /石けん/],
+    [['ラウロイルリシン', 'ラウロイルグルタミン酸ジ(フィトステリル/オクチルドデシル)', 'ラウロイルサルコシンイソプロピル'], 'safe', /洗浄成分ではありません/, /泡立ち/],
+    [['ミリストイルペンタペプチド-17', 'ミリストイルヘキサペプチド-16'], 'unknown', /ペプチド/, /泡立ち/],
+    [['グルコシルセラミド', 'ガラクトシルセラミド'], 'safe', /糖セラミド/, /同じ構造/],
+    [['ヘキサデシロキシPGヒドロキシエチルヘキサデカナミド', 'セチルPGヒドロキシエチルパルミタミド', 'セラミド機能成分'], 'safe', /疑似セラミド/, /同じ構造/],
+    [['スクロース', 'Sucrose', 'グリセリルグルコシド'], 'safe', /うるおい/, /脂肪酸/],
+    [['グリセリルアスコルビン酸', '3-グリセリルアスコルビン酸', 'Glyceryl Ascorbate'], 'low_caution', /ビタミンC誘導体/, /脂肪酸/],
+    [['ホホバ種子粉末'], 'low_caution', /スクラブ/, /ヴェール/],
+    [['ラウレス-4カルボン酸Na', 'トリデセス-6カルボン酸Na'], 'low_caution', /洗浄成分/, /可溶化剤/],
+    [['PEG/PPG-14/7ジメチルエーテル', 'PEG/PPG-9/2ジメチルエーテル'], 'low_caution', /うるおい/, /乳化剤/],
+    [['エチル硫酸ラノリン脂肪酸アミノプロピルエチルジメチルアンモニウム', 'クオタニウム-33'], 'unknown', /洗浄成分ではありません/, /脱脂力/],
+    [['コーンスターチ', 'トウモロコシデンプン'], 'safe', /デンプンの粉/, /抱え込んで/],
+    [['トリエトキシカプリリルシラン'], 'safe', /粉の表面/, /ヴェール/],
+    [['ビスブチルジメチコンポリグリセリル-3'], 'safe', /シリコーン系の乳化剤/, /脂肪酸/],
+    // 変えないもの
+    [['ステアリン酸', 'ステアリン酸Na', 'ミリスチン酸', 'パルミチン酸', 'ステアリン酸TEA'], 'safe', /石けん/, /分散剤/],
+    [['ラウリン酸', 'ラウリン酸Na'], 'low_caution', /石けん/, /分散剤/],
+    [['結晶セルロース', 'セルロース', 'コンニャク根粉'], 'low_caution', /スクラブ/, /ポリマー/],
+    [['ラウロイルグルタミン酸Na', 'ラウロイルメチルアラニンNa', 'ミリストイルグルタミン酸Na', 'ココイルグリシンK'], 'safe', /洗浄成分/, /ではありません/],
+    [['ステアレス-2', 'ポリソルベート60', 'PEG-60水添ヒマシ油', 'PEG-10ジメチコン'], 'low_caution', /乳化剤/, /うるおい/],
+    [['ステアリン酸グリセリル', 'ステアリン酸スクロース', 'ステアリン酸ソルビタン'], 'safe', /脂肪酸とグリセリン/, /石けん/],
+    [['セラミドNP', 'セラミドAP'], 'safe', /同じ構造/, /疑似/],
+    [['ホホバ種子油', 'ジメチコン'], 'safe', /ヴェール/, /スクラブ/],
+    [['ラウレス硫酸Na', 'ココ硫酸Na', 'ラウレス硫酸アンモニウム'], 'moderate_irritant', /洗浄成分|界面活性剤/, /くしどおり/],
+  ];
+  for (const [names, risk, has, hasNot] of expected) {
+    for (const name of names) {
+      const r = rated(name);
+      assert.strictEqual(r.riskLevel, risk, name);
+      assert.match(r.reasonJa, has, name);
+      assert.ok(!hasNot.test(r.reasonJa), `${name}: ${r.reasonJa}`);
+    }
+  }
+  // 「PEG-6」は「ポリエチレングリコール」と同じもの
+  assert.strictEqual(rated('PEG-6').reasonJa, rated('ポリエチレングリコール400').reasonJa);
+  assert.strictEqual(rated('PEG-32').riskLevel, rated('ポリエチレングリコール400').riskLevel);
+  // サリチル酸Na の説明は、酸の上限（0.2%）だけを書かない。英語名も同じ評価
+  assert.match(rated('サリチル酸Na').sensitiveSkinAdviceJa, /塩は合計1\.0%/);
+  assert.strictEqual(rated('Sodium Salicylate').id, rated('サリチル酸Na').id);
 });

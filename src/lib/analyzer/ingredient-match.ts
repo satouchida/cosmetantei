@@ -230,10 +230,8 @@ function matchKnownIngredient(rawName: string): KnownIngredient | undefined {
     return KNOWN_INGREDIENTS.find((i) => i.id === 'phenoxyethanol');
   }
 
-  // 「セラミド機能成分」「ヘキサデシロキシPG...」はPGではない
-  if (norm.includes('セラミド機能成分') || norm.includes('ヘキサデシロキシpg')) {
-    return KNOWN_INGREDIENTS.find((i) => i.id === 'ceramides');
-  }
+  // セラミドに似せた成分（「セラミド機能成分」「ヘキサデシロキシPG〜」）と、糖の付いたセラミドは、「ヒト型セラミド」でも PG でもない（ルールの評価にする）
+  if (norm.includes('セラミド機能成分') || norm.includes('ヘキサデシロキシpg') || /^(グルコシル|ガラクトシル)セラミド/.test(norm)) return undefined;
 
   // 3. 部分一致（短すぎる略語は除外）。辞書の順で最初に一致した成分
   const contained = entries.find(({ item, aliases }) => containsKnownName(item, aliases, norm))?.item;
