@@ -39,9 +39,10 @@ type CheckId = (typeof ALL_CHECKS)[number];
 
 /**
  * ゲートそのもののファイルと、確認の強さを決めるファイル（変われば exit 3 で人が確かめる）。
+ * ingredient-decisions.json は、Gemini の指摘を「このままでよい」と人が決めた記録なので、変わるたびに人が確かめる。
  * tests/suite は、テストを足すたびに変わるので含めない（assert の数が減ったときだけ確かめる）
  */
-const GATE_FILES = ['tests/gate', 'tests/search-cases.ts', 'tsconfig.json', 'eslint.config.mjs', 'package.json', '.github/workflows/ci.yml'];
+const GATE_FILES = ['tests/gate', 'tests/search-cases.ts', 'tsconfig.json', 'eslint.config.mjs', 'package.json', '.github/workflows/ci.yml', 'src/lib/data/ingredient-decisions.json'];
 /** 1つのコマンドの上限（止まったままのテストで、報告の無いまま CI の時間切れにならないように） */
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
 

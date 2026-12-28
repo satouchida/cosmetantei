@@ -173,6 +173,9 @@ SEARCH_FILTER_MODE = "off"
 # ブランド名の判定で、Clef が決められなかった・使えなかったブランドだけを Gemini Decision 1 に聞く: gemini | off（既定）
 # 2026-11-13 の評価（scripts/eval-brand-decisions.mts）：Clef が決められなかったのは 336 語のうち 6、Gemini はそのうち 5 を正しく決めた
 BRAND_SECOND_OPINION = "gemini"
+# 保存した製品の成分の評価・説明を、毎日この数の成分名まで Gemini に確かめさせる（0 なら動かない。最大 100）。評価は変えず、
+# 合わないところを /owner に出す。費用は1つの名前で約 $0.002（40 なら、新しい名前が続いても月に約 $3 まで。同じ名前は1回だけ聞く）
+INGREDIENT_AUDIT_PER_DAY = "0"
 # Web の製品を全員で共有するのは、信頼するサイト（src/lib/data/trusted-sites.ts）のものだけにする。
 # enforce（既定）: 共有を絞る。信頼しないサイトの製品は調べた本人にだけ返し、信頼するサイトのページとは別々に読む。
 # 出典のホスト名と判定は [trusted-sites] のログに出す。shadow（ログだけ）/ off は、ローカルでの確認・緊急の切り戻しのときだけ

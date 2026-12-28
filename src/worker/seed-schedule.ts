@@ -125,3 +125,25 @@ export async function runRefreshSchedule(env: SeedEnv): Promise<Record<string, n
   console.log(`[verified-refresh] ${JSON.stringify(counts)}`);
   return counts;
 }
+
+const AUDIT_URL = 'https://cosmetantei.app/api/internal/ingredient-audit';
+
+/**
+ * 保存した製品の成分の評価を、1日分だけ Gemini に確かめさせる（src/lib/services/ingredient-audit-daily.ts）。
+ * 調べ直しと同じ予定（REFRESH_CRON）で1回呼ぶ。[vars] の INGREDIENT_AUDIT_PER_DAY が 0 なら、呼ばない
+ */
+export async function runIngredientAudit(env: SeedEnv & { INGREDIENT_AUDIT_PER_DAY?: string }): Promise<string> {
+  const secret = (env.SEED_SECRET || '').trim();
+  if (!(Number(env.INGREDIENT_AUDIT_PER_DAY) > 0) || !env.SELF || secret.length < 32) return 'off';
+  let result: string;
+  try {
+    const res = await env.SELF.fetch(AUDIT_URL, { method: 'POST', headers: { 'x-seed-secret': secret } });
+    const data = (await res.json().catch(() => null)) as { result?: unknown } | null;
+    result = res.ok && typeof data?.result === 'string' ? data.result : `http_${res.status}`;
+  } catch (err) {
+    result = 'error';
+    console.warn('[ingredient-audit]', err instanceof Error ? err.message : err);
+  }
+  if (result !== 'ok') console.warn(`[ingredient-audit] ${result}`);
+  return result;
+}

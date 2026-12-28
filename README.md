@@ -94,6 +94,7 @@ These are public settings, committed to the repo. For local runs, `.dev.vars` ca
 | `CHAT_GATE_MODE` | Clef chat gate: `enforce`, `shadow` or `off` |
 | `SEARCH_FILTER_MODE` | Clef search-result filter: `off`, `shadow` or `enforce` (default `off`) |
 | `TRUSTED_SITES_MODE` | Share web results only from trusted sites (`src/lib/data/site-groups.ts`, checked in `site-registry.json`; see [Trusted sites registry](#trusted-sites-registry)): `enforce` (default and production: untrusted pages stay with the requester and are read in their own batch), `shadow` (log hosts only) or `off`. Unset, empty or unknown values mean `enforce`; set `shadow` or `off` only for local checks or an emergency rollback |
+| `INGREDIENT_AUDIT_PER_DAY` | Ingredient names of saved products that Gemini checks each day (`0` = off, at most 100; see [Ingredient review](#ingredient-review)) |
 | `SPEND_BUDGET_USD` | Global budget in USD as `day/month` (UTC), for Gemini, Workers AI and web search together |
 | `SPEND_PER_CLIENT_USD` | Daily budget per IP (IPv6 per /48) and per session |
 | `SPEND_PER_NEW_SESSION_USD`, `SPEND_NEW_SESSION_MINUTES` | Smaller daily budget for a Turnstile session until it is this many minutes old |
@@ -175,6 +176,7 @@ the link in Terms Art. 11(5) works in `pnpm dev` and `pnpm build` too. `pnpm dev
 | `pnpm test` | Test suite, offline: `fetch` and Cloudflare bindings are stubbed (`tsx --conditions=react-server --test "tests/suite/*.test.ts"`). The files run side by side, each in its own process. To run one: `node_modules/.bin/tsx --conditions=react-server --test tests/suite/from-166.test.ts` |
 | `pnpm gate` | Quality gate: one pass/fail verdict for the app (see [Quality gate](#quality-gate)) |
 | `pnpm gate:update` | Rewrite the gate's saved outputs (`tests/gate/golden.jsonl`) after an intended change, then run the gate |
+| `pnpm review:ingredients` | Asks Gemini (paid) to check ingredient ratings and texts (see [Ingredient review](#ingredient-review)) |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm lint` | ESLint |
 | `pnpm check:responsive` | Layout check at 7 screen sizes, with `pnpm dev` running (see [Responsive check](#responsive-check)) |
@@ -206,8 +208,8 @@ Exit codes:
 - **1** fail.
 - **2** the gate couldn't run (including a command that ran over 10 minutes).
 - **3** pass, but files that decide how strict the gate is changed since `origin/main`. They are
-  `tests/gate/`, `tests/search-cases.ts`, `tsconfig.json`, `eslint.config.mjs`, `package.json` and
-  `ci.yml`; fewer `assert` calls in `tests/suite/` also count. A person should review that
+  `tests/gate/`, `tests/search-cases.ts`, `tsconfig.json`, `eslint.config.mjs`, `package.json`,
+  `ci.yml` and `src/lib/data/ingredient-decisions.json`; fewer `assert` calls in `tests/suite/` also count. A person should review that
   diff: CI fails until the PR has the `gate-reviewed` label.
 - **4** what ran passed, but not the whole gate: `-- --only=invariants,golden` runs some checks,
   `-- --base=<ref>` compares with another commit, and outside CI there may be no `origin/main`.
@@ -219,6 +221,41 @@ Exit codes:
   `node_modules/.bin/tsx --conditions=react-server tests/gate/golden.ts --dump=<dir>` writes
   every full output to compare.
 - **A broken rule** is listed in `gate-report/invariants.json` with its first 5 failing inputs.
+
+### Ingredient review
+
+Gemini checks the ratings and texts the site gives to ingredients and lists what it disagrees with. **It never changes
+a rating.** A person decides, because Gemini can be wrong too. It is told the ingredient name and the text, not the
+rating, and the code does the comparing (`src/lib/services/ingredient-audit.ts`). It lists four things: a text about
+another ingredient, a risk the site hides, a warning that is two steps too strong, and one substance with two ratings.
+
+It works at the two moments a mistake can enter. Both are **off** until switched on, because the calls are paid:
+
+| | Pull request | Live site |
+| --- | --- | --- |
+| Checks | Names in the review list whose rating or text the pull request changes | Ingredients of saved products that have no exact entry in the database: matched by part of the name, rated by a naming rule, rated by AI, or unrated |
+| Runs | `ingredient-review.yml`, on each push that touches the rules or data | Daily at 03:30 JST, with the refresh job. Each name once, again only when its label changes |
+| Result | The job is red and its summary lists the disagreements | `/owner`, for the owner's browser only |
+| Switch | Repository variable `INGREDIENT_REVIEW` = `on` and repository secret `CF_AIG_TOKEN` | `INGREDIENT_AUDIT_PER_DAY` in `wrangler.toml` (names a day, at most 100), then a deploy |
+| Spend limit | $1.50 a run | That number of names, and the site's own budget |
+
+```sh
+pnpm review:ingredients known --dry-run   # count the calls and estimate the cost; calls nothing
+pnpm review:ingredients known             # PAID: how well it finds the 44 mistakes of 2026-12-28
+pnpm review:ingredients changed           # PAID: names that differ from origin/main
+pnpm review:ingredients all --max-usd=10  # PAID: the whole review list
+```
+
+These read `CF_AIG_TOKEN` from `.dev.vars` and write `.ingredient-review/report.md`. Exit code 1 means there are
+disagreements to review, 2 means some names were not checked.
+
+- **When Gemini is right,** fix the rule or entry. **When the site is right,** add the finding to
+  `src/lib/data/ingredient-decisions.json` (`name`, `kind`, `label`, `reason`, `on`; the first three are in the
+  report). It stays hidden until that label changes. A change to that file needs the `gate-reviewed` label.
+- **Names** come from the ingredient data and `tests/evals/ingredient-names.txt`. Add a name there when a wrong label turns up.
+- **What it can't catch:** names nobody listed or saved, labels that visitors type or photograph (they aren't stored),
+  mistakes Gemini shares, and one-step differences between mild ratings, which are left out on purpose.
+  Ratings made by Gemini itself are checked by the same Gemini, so that check is weaker.
 
 ### Responsive check
 

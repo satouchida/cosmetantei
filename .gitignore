@@ -11,6 +11,8 @@
 # pnpm gate の結果とログ
 /gate-report.json
 /gate-report/
+# pnpm review:ingredients の結果と、Gemini の答えの控え
+/.ingredient-review/
 
 # next.js
 /.next/

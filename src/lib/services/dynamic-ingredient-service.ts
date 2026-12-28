@@ -474,6 +474,12 @@ export async function explainIngredientWithAI(rawName: string, known?: KnownIngr
   return shared ? forRequester(shared, rawName, known, rule) : fallback();
 }
 
+/** 分析に使う共有の AI の評価。保存済みのものを読むだけで、無ければ undefined（Gemini は呼ばない） */
+export async function sharedEvaluationOf(rawName: string): Promise<KnownIngredient | undefined> {
+  const { cacheInput, kvKey } = await explanationKeys(normalizeName(rawName), undefined, 'evaluate');
+  return cachedExplanation(cacheInput, kvKey);
+}
+
 /** 評価に使える成分名か（制御文字・ゼロ幅文字・書字方向の制御・URL を含まず、短い） */
 export function isEvaluableIngredientName(name: string): boolean {
   return !!name && name.length <= EVALUATION_NAME_MAX_LENGTH && !NOT_AN_INGREDIENT_NAME.test(name);
