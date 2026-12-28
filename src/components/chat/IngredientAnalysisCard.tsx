@@ -22,7 +22,7 @@ import { AnalyzedProductShopLinks } from './AnalyzedProductShopLinks';
 import { showsShopLinks } from '@/lib/analysis-shop-links';
 import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { mildCautionNames } from '@/lib/caution-reason';
-import { productCategory } from '@/lib/analyzer/product-category';
+import { makeupWordIn, productCategory } from '@/lib/analyzer/product-category';
 import { badge as badgeClass, busyLook, buttonSecondary, card, riskOf } from '../ui/design';
 
 interface IngredientAnalysisCardProps {
@@ -143,12 +143,13 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
       {safeAlternatives && safeAlternatives.length > 0 && (
         <AmazonAlternativeCard products={safeAlternatives} onPriceLookup={onPriceLookup} busy={busy} />
       )}
-      {/* 保存済みの製品だけでは3件に満たないとき、お店で同じ種類の商品を探す（種類が分かるときだけ）。香料・精油・アルコールの
+      {/* 保存済みの製品だけでは3件に満たないとき、お店で同じ種類の商品を探す（種類が分かるときと、アプリの種類に無い
+          メイク用品の語（化粧下地・コンシーラー等）が名前にあるとき。サーバーはその語で探す）。香料・精油・アルコールの
           注意を付けた製品は数えない（注意の無い商品をお店で探せるように） */}
       {onFindAlternatives &&
         safeAlternatives !== undefined &&
         shownAlternatives.filter((p) => !p.cautionIngredients?.length).length < 3 &&
-        productCategory(product) && (
+        (productCategory(product) || makeupWordIn(product.name)) && (
         <button
           type="button"
           onClick={onFindAlternatives}

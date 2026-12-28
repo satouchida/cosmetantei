@@ -694,7 +694,7 @@ test('274. アルコールフリーの印: every drying alcohol in the ingredien
   const flags = (ingredients: string[]) => freeOfFlags(verifiedProduct({ name: 't274 ローション', category: 'toner', ingredients }));
 
   for (const name of ['イソプロパノール', 'イソプロピルアルコール', 'Isopropyl Alcohol']) {
-    assert.deepStrictEqual(flags(['水', 'BG', name]), { fragranceFree: true, alcoholFree: false }, name);
+    assert.deepStrictEqual(flags(['水', 'BG', name]), { fragranceFree: true, alcoholFree: false, uvAbsorberFree: true }, name);
   }
   // Every name and alias of every drying alcohol in the database clears the badge (a new entry must pass the name filter too)
   const dryingAlcohols = KNOWN_INGREDIENTS.filter((k) => k.category === 'drying_alcohol');
@@ -706,6 +706,7 @@ test('274. アルコールフリーの印: every drying alcohol in the ingredien
   assert.deepStrictEqual(flags(['水', 'セテアリルアルコール', 'ベヘニルアルコール', 'Cetyl Alcohol', 'フェノキシエタノール', 'トリエタノールアミン']), {
     fragranceFree: true,
     alcoholFree: true,
+    uvAbsorberFree: true,
   });
   // An essential oil is not 香料 on the label (無香料 follows the label; test 23 keeps it off alternatives separately)
   assert.strictEqual(flags(['水', 'ラベンダー油']).fragranceFree, true);
@@ -3736,13 +3737,18 @@ test('315. Saved products load in one indexed pass, and entries saved with the c
   }
 
   // --- 4. The version follows the names it depends on ---
-  const relevant = KNOWN_INGREDIENTS.filter((k) => k.id === 'fragrance' || k.category === 'drying_alcohol').map((k) => [k.id, k.category, k.nameJa, k.aliases]);
+  const relevant = KNOWN_INGREDIENTS.filter((k) => k.id === 'fragrance' || k.category === 'drying_alcohol' || k.category === 'uv_filter').map((k) => [k.id, k.category, k.nameJa, k.aliases]);
   const nameFilter = /const MAY_BE_FRAGRANCE_OR_ALCOHOL =\s*(\/.*\/);/.exec(readFileSync('src/lib/analyzer/free-of.ts', 'utf8'))?.[1];
   assert.ok(nameFilter);
+  const { COSMETIC_STANDARD } = await import('../../src/lib/data/cosmetic-standards-jp');
+  const uvStandard = COSMETIC_STANDARD.filter((e) => e.table.startsWith('別表第4')).map((e) => [e.nameJa, e.names]);
+  const uvSource = readFileSync('src/lib/analyzer/uv-absorber.ts', 'utf8');
+  const uvFilters = ['MAY_BE_UV_ABSORBER', 'OTHER_UV_ABSORBER'].map((name) => new RegExp(`const ${name} =\\s*(\\/.*\\/);`).exec(uvSource)?.[1]);
+  assert.ok(uvFilters.every(Boolean));
   assert.deepStrictEqual(
-    [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter])).digest('hex')],
-    [1, 'ceade2adc3bcdc9e767d9ba4d72e7e71b10c87c98b8ca67efb580cac5dcbd108'],
-    'The fragrance / drying-alcohol entries or the name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
+    [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter, uvStandard, uvFilters])).digest('hex')],
+    [2, '2372b15953307bb660caa7beebf76d943ce4c894ac6a2693a7cbcd1e42afe926'],
+    'The fragrance / drying-alcohol / UV-absorber entries or a name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
   );
 });
 
