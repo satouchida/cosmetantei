@@ -18,7 +18,7 @@ export type CardRequest =
   | { card: 'differential'; props: Pick<React.ComponentProps<typeof DifferentialResultCard>, 'result'> }
   | { card: 'analysis'; props: Pick<React.ComponentProps<typeof IngredientAnalysisCard>, 'analysis'>; canFindAlternatives?: boolean }
   | { card: 'alternative'; props: Pick<React.ComponentProps<typeof AmazonAlternativeCard>, 'products'> }
-  | { card: 'suggestion'; props: Pick<React.ComponentProps<typeof ProductSuggestionCard>, 'products'> };
+  | { card: 'suggestion'; props: Pick<React.ComponentProps<typeof ProductSuggestionCard>, 'products' | 'isAlternatives' | 'credits'> };
 
 function element(r: CardRequest): React.ReactElement {
   switch (r.card) {

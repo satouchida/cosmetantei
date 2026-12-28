@@ -519,10 +519,20 @@ function fittingFirst(saved: Product[], shop: Product[], req: AlternativeRequest
  * 代わりの商品を探す。キャッシュ済みの確認済み製品から探し、頼まれた物に合う製品（fitsRequest）が足りなければお店の
  * 商品検索で探す（docs/plans/alternative-recommendations.md の step 3）。それでも足りなければ（お店のキーが無い・失敗した・
  * 確かめられる商品が少ない）、Web で候補を探してから同じ確認（避ける成分・強い刺激成分を含まない、全成分が
- * 確認済み、同じ種類）をやり直す。合わない保存済みの製品は、足りない分を埋めるのに使う（そのために Web では探さない）
+ * 確認済み、同じ種類）をやり直す。合わない保存済みの製品は、足りない分を埋めるのに使う（そのために Web では探さない）。
+ *
+ * background: 利用者が押していない検索（代わりの商品の無いカードで自動で探す）。費用のかからない手段だけ：保存済みの製品と、
+ * 楽天・Yahoo! の検索1回ずつ。AI の判定・有料の調べもの・Web の検索はしない（判定の要る依頼では、判定の無い名前の商品を出さない）。
+ * アプリの種類に無い種類の語（「下地」）は AI の判定が要るので探さない
  */
-export async function findAlternatives(req: AlternativeRequest, limit = DEFAULT_LIMIT): Promise<AlternativeResult> {
+export async function findAlternatives(
+  req: AlternativeRequest,
+  limit = DEFAULT_LIMIT,
+  { background = false }: { background?: boolean } = {}
+): Promise<AlternativeResult> {
   const terms = shopWordsFor(req);
+  // アプリの種類に無い種類の語（「下地」）は、商品ごとに AI がその種類かを判定する（判定が「当たる」商品だけを出す）
+  const kindWord = background ? undefined : req.kindWord;
   let saved = 0;
   let fitting = 0;
   let shopLog: AlternativesLog['shop'] = null;
@@ -542,18 +552,17 @@ export async function findAlternatives(req: AlternativeRequest, limit = DEFAULT_
       answeredBy,
       shown: result.products.length,
       shop: shopLog,
+      ...(background && { background }),
     });
     return { ...result, shopCheck: shopLog && shopCheckSummary(shopLog) };
   };
-  if (req.unknownKind || req.subKindChoice) return done({ products: [], researched: false, credits: [] }, 'none');
+  if (req.unknownKind || req.subKindChoice || (background && !req.category)) return done({ products: [], researched: false, credits: [] }, 'none');
   // 鉱物油を避けるとき、名前で決まらない炭化水素（イソパラフィン等）の AI の判定を、確かめる前に取ってくる
   // （確認は判定が「鉱物油でない」名前だけを通す。docs/plans/mineral-oil-avoid-request.md「Step 4」）
-  const oilJudge = avoidedIngredients(req.avoid).ids.has('mineral_oil') ? mineralOilJudge() : undefined;
+  const oilJudge = !background && avoidedIngredients(req.avoid).ids.has('mineral_oil') ? mineralOilJudge() : undefined;
   // 成分DBに無い避けたい語（「シリコン」）は、成分名ごとに AI が判定する（判定が「当たらない」名前だけを通す）
   const words = req.unknownAvoid ?? [];
-  const wordJudge = words.length > 0 ? avoidedWordJudge(words) : undefined;
-  // アプリの種類に無い種類の語（「下地」）は、商品ごとに AI がその種類かを判定する（判定が「当たる」商品だけを出す）
-  const kindWord = req.kindWord;
+  const wordJudge = !background && words.length > 0 ? avoidedWordJudge(words) : undefined;
   // 保存済みの製品とお店の商品で、聞く回数を別に持つ（保存済みの製品の判定で、お店の商品の判定を使い切らない）
   const savedKindJudge = kindWord ? kindWordJudge(kindWord, { maxCalls: SAVED_KIND_CALLS }) : undefined;
   const kindJudge = kindWord ? kindWordJudge(kindWord) : undefined;
@@ -652,8 +661,9 @@ export async function findAlternatives(req: AlternativeRequest, limit = DEFAULT_
       limit: limit - fitting,
       // 保存済みの製品で埋めれば足りる（合わない物で）ときは、有料の JAN コードの調べものはしない（お店の検索は無料）。
       // 数えるのは出せる製品だけ（別の下位の種類の製品は埋めない。docs/plans/shop-paid-lookups-and-keyword-names.md「Step 1」）
-      allowPaidLookups: (req.allowPaidLookups ?? true) && shownSaved.filter(withoutCautions).length < limit,
+      allowPaidLookups: !background && (req.allowPaidLookups ?? true) && shownSaved.filter(withoutCautions).length < limit,
       ...(judgeShop && { prepareCheck: judgeShop }),
+      ...(background && { background }),
     });
     // お店の商品は名前の系列と JAN コードで除いてあるが、登録した製品と同じ製品（ブランドと名前）もここで除く
     const isRegistered = registeredMatcher(req.excludeProducts ?? []);
@@ -663,10 +673,14 @@ export async function findAlternatives(req: AlternativeRequest, limit = DEFAULT_
     shopLog = { status: shop.status, ...shop.counts };
     // 合わない保存済みの製品で埋めて足りれば、Web では探さない（今までどおり、有料の調べものを増やさない）。
     // 埋めてよくない製品（頼まれた下位の種類でない）は出さないので、limit 件より少ないことがある
-    if (local.filter(withoutCautions).length + shopProducts.filter(withoutCautions).length >= limit) {
+    // 利用者が押していない検索も、ここまで（見つかった分だけを出す）
+    if (background || local.filter(withoutCautions).length + shopProducts.filter(withoutCautions).length >= limit) {
       const products = fittingFirst(local, shopProducts, req, limit);
       const shown = shopProducts.filter((p) => products.includes(p));
-      return done({ products, researched: false, credits: shown.length > 0 ? credits : [] }, shown.length > 0 ? 'shop' : 'saved');
+      return done(
+        { products, researched: false, credits: shown.length > 0 ? credits : [] },
+        shown.length > 0 ? 'shop' : products.length > 0 ? 'saved' : 'none'
+      );
     }
   }
 
@@ -715,6 +729,8 @@ interface AlternativesLog {
   shown: number;
   /** お店に聞かなかったときは null。shop.shown は、登録した製品を除く前の数 */
   shop: ({ status: ShopAlternativeResult['status'] } & ShopSearchCounts) | null;
+  /** 利用者が押していない検索（代わりの商品の無いカードで自動で探した）。押した検索には付けない */
+  background?: boolean;
 }
 
 function logAlternatives(line: AlternativesLog): void {
