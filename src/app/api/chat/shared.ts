@@ -19,7 +19,7 @@ export type ChatAction =
   | 'find_alternatives';
 
 /** 入力された成分表示（route.ts で形式を検証済み） */
-export type LabelInput = { text?: unknown; name?: unknown; brand?: unknown };
+export type LabelInput = { text?: unknown; name?: unknown; brand?: unknown; category?: unknown };
 
 /** 検証と製品の読み直しを済ませたリクエスト。各ハンドラーはこれだけを受け取る */
 export interface ChatContext {

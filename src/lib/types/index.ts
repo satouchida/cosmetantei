@@ -197,6 +197,25 @@ export interface ProductAnalysisResult {
   dataSourceDisclaimer?: string;
   /** 未評価の成分を AI で評価し直した結果（もう一度 AI に頼まない） */
   aiEvaluation?: { evaluatedCount: number };
+  /** 比較リストとの照合（入力した成分表示だけ。比べるリストが無ければ付けない） */
+  routineCheck?: RoutineCheckResult;
+}
+
+/** 分析した製品と、比較リスト（肌荒れしたコスメの原因候補・今も使っているコスメ）との照合の結果 */
+export interface RoutineCheckResult {
+  /** 比べた、成分の分かる製品の数（分析した製品そのものは数えない） */
+  badCount: number;
+  currentCount: number;
+  /** 成分が分からず比べられなかった製品の数 */
+  notComparedCount: number;
+  /** 分析した製品そのものが「肌荒れしたコスメ」に登録されている（「重なりなし」とだけ言わない） */
+  registeredAsBad: boolean;
+  /** 使えるコスメと比べて原因候補を絞り込んだか */
+  narrowed: boolean;
+  /** 分析した製品にも入っている原因候補（刺激の報告が少ない成分は入れない） */
+  matchedCulprits: { nameJa: string; foundInProducts: string[] }[];
+  /** 分析した製品を含む組み合わせの注意だけ。products は分析した製品を除いた相手の製品名 */
+  pairFindings: PairFinding[];
 }
 
 export interface CulpritIngredient {

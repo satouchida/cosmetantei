@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { apiFetch } from '@/lib/client/api-fetch';
 import { NETWORK_MESSAGE } from '@/lib/client/chat-request';
 import { parseSpendLimit, SPEND_LIMIT_HEADER } from '@/lib/spend-limit';
+import type { AlternativeCategory } from '@/lib/analyzer/product-category';
 import type { LabelInput } from './LabelInputModal';
 import { hasConsented } from '@/lib/consent';
 import { useEnsureConsent } from '../legal/useConsentGate';
@@ -52,9 +53,12 @@ interface LabelReaderDeps {
   text: string;
   name: string;
   brand: string;
+  /** 選んだ商品の種類（'' は選ばない） */
+  category: AlternativeCategory | '';
   setText: SetField;
   setName: SetField;
   setBrand: SetField;
+  setCategory: React.Dispatch<React.SetStateAction<AlternativeCategory | ''>>;
   /** 分析を依頼する（LabelInputModal の onSubmit と同じ） */
   onSubmit: (label: LabelInput) => Promise<boolean | string>;
   onClose: () => void;
@@ -64,7 +68,7 @@ interface LabelReaderDeps {
  * 成分表示の写真の読み取り（縮小・送信・読み取り中の止め・案内）と、分析の依頼・閉じる処理。
  * 読み取った文字は入力欄に入れ、ユーザーが確認・修正してから分析する。画面とフォーカスは LabelInputModal が持つ
  */
-export function useLabelReader({ text, name, brand, setText, setName, setBrand, onSubmit, onClose }: LabelReaderDeps) {
+export function useLabelReader({ text, name, brand, category, setText, setName, setBrand, setCategory, onSubmit, onClose }: LabelReaderDeps) {
   const [isReading, setIsReading] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
   // 閉じたら写真の読み取りを止め、結果を隠れた入力欄に書き込まない
@@ -148,8 +152,13 @@ export function useLabelReader({ text, name, brand, setText, setName, setBrand, 
     e.preventDefault();
     if (!text.trim() || isReading) return;
     setNotice(null);
-    const submitted = { text, name, brand };
-    const ok = await onSubmit({ text: text.trim(), name: name.trim() || undefined, brand: brand.trim() || undefined });
+    const submitted = { text, name, brand, category };
+    const ok = await onSubmit({
+      text: text.trim(),
+      name: name.trim() || undefined,
+      brand: brand.trim() || undefined,
+      category: category || undefined,
+    });
     if (typeof ok === 'string') {
       setNotice({ kind: 'info', text: ok });
       return;
@@ -163,6 +172,7 @@ export function useLabelReader({ text, name, brand, setText, setName, setBrand, 
       setText((current) => (current === submitted.text ? '' : current));
       setName((current) => (current === submitted.name ? '' : current));
       setBrand((current) => (current === submitted.brand ? '' : current));
+      setCategory((current) => (current === submitted.category ? '' : current));
     }
   };
 

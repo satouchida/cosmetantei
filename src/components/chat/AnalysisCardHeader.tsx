@@ -3,6 +3,8 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, Globe, HelpCircle, ShieldCheck } from 'lucide-react';
 import { ProductAnalysisResult } from '@/lib/types';
+import { isUserLabelProduct } from '@/lib/product-source';
+import { CATEGORY_LABELS_JA, isAlternativeCategory, productCategory } from '@/lib/analyzer/product-category';
 import { brandLine } from '@/lib/display-brand';
 import { ProductSourceLink } from './ProductSourceLink';
 import { badge as badgeClass, type Tone } from '../ui/design';
@@ -40,18 +42,21 @@ export const AnalysisCardHeader: React.FC<AnalysisCardHeaderProps> = ({
 
   const badge = getOverallBadge();
   const IconComponent = badge.icon;
+  // 成分表示の入力で利用者が種類を選んだとき、代わりの商品を探す種類を出す
+  const chosenKind = isUserLabelProduct(product) && isAlternativeCategory(product.category) ? productCategory(product) : undefined;
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 pb-3 border-b border-sand-200">
       <div className="min-w-0">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-semibold text-sage-700">{brandLine(product)}</span>
+          {brandLine(product) && <span className="text-xs font-semibold text-sage-700">{brandLine(product)}</span>}
           {isEstimatedFromMarketplaces && (
             <span className={badgeClass('brand')}>
               <Globe className="w-3 h-3" aria-hidden />
               <span>Web取得データ</span>
             </span>
           )}
+          {chosenKind && <span className={badgeClass('neutral')}>{CATEGORY_LABELS_JA[chosenKind]}</span>}
         </div>
         <h2 className="text-lg font-semibold text-ink leading-snug mt-0.5 break-keep [overflow-wrap:anywhere]">
           {product.name}

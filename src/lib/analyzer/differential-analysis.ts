@@ -1,6 +1,7 @@
 import { ProductIdentity } from '../search/product-identity';
 import { shownLabels } from '../display-brand';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
+import { isSampleProduct, withoutSamples } from '../sample-routine';
 import { splitCulprits } from '../culprit-groups';
 import { hasKnownIngredients, isPlaceholderIngredient } from '../listed-ingredients';
 import { normalizeIngredientName } from '../utils/ingredient-name';
@@ -16,6 +17,8 @@ import {
   KnownIngredient,
   PairFinding,
   Product,
+  RoutineCheckResult,
+  UserRoutineState,
 } from '../types';
 
 /** 肌荒れしたコスメにだけある成分（原因候補になる前の形） */
@@ -283,5 +286,62 @@ export function checkCurrentUse(products: Product[]): CurrentUseCheckResult {
     // お店の商品は、カードと同じく飾り・検索用の語を外した名前（「… ボディソープ アットコスメ」のアットコスメを出さない）
     productNames: unique.map((p) => shownLabels(p).name.trim() || '名前のない製品'),
     findings: pairFindingsFor(unique, 'current'),
+  };
+}
+
+/**
+ * 比較リストの原因候補すべて（刺激の報告が少ない成分は除く。リスク度の順）。代わりの商品探しで避ける。
+ * 差分分析の結果と違い、上位10件で切らず、サンプル（例）の製品は使わない（checkAgainstRoutine と同じ候補）
+ */
+export function routineCulprits(routine: UserRoutineState | undefined): CulpritIngredient[] {
+  const bad = withoutSamples(routine?.badProducts ?? []).filter(hasKnownIngredients);
+  const safe = withoutSamples(routine?.safeProducts ?? []).filter(hasKnownIngredients);
+  const { safeIdentities, safeNormalizedNames } = safeIngredientSets(safe);
+  const culprits = culpritsOf(candidatesAbsentFromSafe(bad, safeIdentities, safeNormalizedNames), safe);
+  sortByRisk(culprits);
+  return splitCulprits(culprits).candidates;
+}
+
+/** 照合の間だけ分析した製品に付ける名前。同じ名前の製品（「入力した成分表示」など）と取り違えない */
+const SCANNED_NAME = '\u0000scanned';
+
+/**
+ * 分析した製品（登録していないテスターなど）と比較リストの照合。ルールだけで判定する。
+ * - 原因候補：差分分析と同じ候補のうち、この製品にも入っているもの。差分分析の結果は上位10件で切るため、切る前の候補と比べる
+ *   （11件目以降と一致しているのに「一致なし」と言わない）
+ * - 組み合わせ：今も使っている製品とこの製品のチェックのうち、この製品を含むものだけ
+ * サンプル（例）の製品とは比べない（利用者の肌の記録ではない）。比べる製品が登録されていなければ undefined
+ */
+export function checkAgainstRoutine(product: Product, routine: UserRoutineState | undefined): RoutineCheckResult | undefined {
+  if (!routine || !hasKnownIngredients(product)) return undefined;
+  const others = (list: Product[] | undefined) => [...new Map((list ?? []).map((p) => [p.id, p])).values()].filter((p) => p.id !== product.id && !isSampleProduct(p));
+  const registeredBad = others(routine.badProducts);
+  const registeredCurrent = others(routine.currentlyUsing);
+  const registeredAsBad = (routine.badProducts ?? []).some((p) => p.id === product.id);
+  if (!registeredAsBad && registeredBad.length + registeredCurrent.length === 0) return undefined;
+
+  const bad = registeredBad.filter(hasKnownIngredients);
+  const current = registeredCurrent.filter(hasKnownIngredients);
+  const safe = withoutSamples(routine.safeProducts ?? []).filter(hasKnownIngredients);
+
+  const { safeIdentities, safeNormalizedNames } = safeIngredientSets(safe);
+  const scannedKeys = new Set(comparedNames(product).map(ingredientIdentity));
+  const matched = new Map(
+    [...candidatesAbsentFromSafe(bad, safeIdentities, safeNormalizedNames)].filter(([key]) => scannedKeys.has(key))
+  );
+  const culprits = culpritsOf(matched, safe);
+  sortByRisk(culprits);
+
+  const { findings } = checkCurrentUse([...current, { ...product, name: SCANNED_NAME }]);
+  return {
+    badCount: bad.length,
+    currentCount: current.length,
+    notComparedCount: new Set([...registeredBad, ...registeredCurrent].filter((p) => !hasKnownIngredients(p)).map((p) => p.id)).size,
+    registeredAsBad,
+    narrowed: safe.length > 0,
+    matchedCulprits: splitCulprits(culprits).candidates.map(({ nameJa, foundInProducts }) => ({ nameJa, foundInProducts })),
+    pairFindings: findings
+      .filter((f) => f.products.includes(SCANNED_NAME))
+      .map((f) => ({ ...f, products: f.products.filter((name) => name !== SCANNED_NAME) })),
   };
 }

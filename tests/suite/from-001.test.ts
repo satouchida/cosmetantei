@@ -2521,7 +2521,7 @@ async function labelProduct(text: string, name = 'テスト'): Promise<Product> 
   return built.product;
 }
 
-test('345. Canonical names: every Japanese, INCI and Korean name of an ingredient gives the same identity and rating, and no name is listed twice', async () => {
+test('348. Canonical names: every Japanese, INCI and Korean name of an ingredient gives the same identity and rating, and no name is listed twice', async () => {
   const { parseCanon } = await import('../../src/lib/analyzer/canonical-ingredient');
   const { INGREDIENT_CANON } = await import('../../src/lib/data/ingredient-canon');
   const { ingredientIdentity } = await import('../../src/lib/analyzer/ingredient-match');
@@ -2555,7 +2555,7 @@ test('345. Canonical names: every Japanese, INCI and Korean name of an ingredien
   assert.notStrictEqual(ingredientIdentity('카보머 (Dimethicone)'), ingredientIdentity('カルボマー'));
 });
 
-test('346. Korean labels: headings, names with spaces, Hangul rules, and shared ingredients across languages', async () => {
+test('349. Korean labels: headings, names with spaces, Hangul rules, and shared ingredients across languages', async () => {
   const { parseIngredientLabel } = await import('../../src/lib/analyzer/label-parser');
   const { productFromLabel } = await import('../../src/lib/services/label-reader');
   const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
@@ -2636,6 +2636,23 @@ test('346. Korean labels: headings, names with spaces, Hangul rules, and shared 
   // 肌荒れした製品どうしでも、言語の違う同じ成分は1つの候補にまとめる
   const merged = performDifferentialAnalysis([await labelProduct('정제수, 카보머', 'A'), await labelProduct('Water, Carbomer', 'B')], [await labelProduct('水、グリセリン', 'C')]);
   assert.deepStrictEqual(merged.culprits.map((c) => c.foundInProducts), [['A', 'B']]);
+
+  // 読み取った製品と比較リストの照合・代わりの商品探しで避ける候補も、言語をまたいで同じ成分とみなす
+  const { checkAgainstRoutine } = await import('../../src/lib/analyzer/differential-analysis');
+  const { alternativeRequestFromProduct } = await import('../../src/lib/services/alternatives-service');
+  const routine = {
+    badProducts: [{ ...(await labelProduct('水、グリセリン、フェノキシエタノール、カルボマー', '肌荒れ')), id: 'bad' }],
+    safeProducts: [{ ...(await labelProduct('Water, Glycerin', '安全')), id: 'safe' }],
+    currentlyUsing: [],
+  };
+  // カルボマーは安全の評価なので候補に入らない（日本語の表示を読み取ったときと同じ）
+  for (const label of ['水、グリセリン、フェノキシエタノール、カルボマー', '정제수, 글리세린, 페녹시에탄올, 카보머', 'Water, Glycerin, Phenoxyethanol, Carbomer']) {
+    const scanned = { ...(await labelProduct(label, '読み取り')), id: 'scanned' };
+    const check = checkAgainstRoutine(scanned, routine);
+    assert.deepStrictEqual(check?.matchedCulprits, [{ nameJa: 'フェノキシエタノール', foundInProducts: ['肌荒れ'] }], label);
+    const known = alternativeRequestFromProduct(scanned, routine).known.map((k) => k.nameJa);
+    assert.strictEqual(known.filter((n) => n.includes('フェノキシエタノール')).length, 1, label);
+  }
 });
 
 test('347. AI fallback for typed labels: session, rate limit, spend cap and item cap apply, and nothing is written to the shared caches', async () => {

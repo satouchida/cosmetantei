@@ -59,6 +59,8 @@ const routeContext = new AsyncLocalStorage<{
    */
   sessionUnchecked?: boolean;
   refused?: boolean;
+  /** 断られた回数（要求の一部の処理の間に断られたかを、前後の差で見る） */
+  refusals?: number;
   /** 断られた上限のうち、画面に伝えるもの（急がない仕事・無料のお店の API・1回の要求の上限で断られたときは付けない） */
   limit?: SpendLimitReason;
   /** 同じものを、断られた呼び出しの種類（spend-cap.ts の SpendBucket）ごとに */
@@ -151,6 +153,7 @@ export function markRefused(limit?: SpendLimitReason, bucket?: string): void {
   const store = routeContext.getStore();
   if (!store) return;
   store.refused = true;
+  store.refusals = (store.refusals ?? 0) + 1;
   if (!limit) return;
   store.limit = strongerSpendLimit(store.limit ?? null, limit) ?? undefined;
   if (bucket) {
@@ -201,6 +204,11 @@ export function currentSpendLimit(buckets?: readonly string[]): SpendLimitReason
  */
 export function mayRememberFailure(): boolean {
   return routeContext.getStore()?.refused !== true;
+}
+
+/** この要求で断られた回数（API ルートの外では 0） */
+export function currentRefusalCount(): number {
+  return routeContext.getStore()?.refusals ?? 0;
 }
 
 const count = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0);

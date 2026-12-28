@@ -986,6 +986,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
     addToUsable: () => 'added' as const,
     priceLookup: record('priceLookup'),
     researchProduct: record('researchProduct'),
+    findAlternatives: record('findAlternatives'),
     resetLists: record('resetLists'),
     runSample: (label: string) => void calls.push(`sample:${label}`),
     appendLocalExchange: record('appendLocalExchange'),
@@ -2219,7 +2220,7 @@ test('306. the search box is read aloud with the words it shows, and the header 
   assert.ok(!bar.includes('コスメ名を入力'));
   // ヘッダーのボタン：比較リストの帯・引き出しと同じアイコン。☰（Menu）は使わない
   const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
-  assert.ok(header.includes("import { ClipboardList, FileText, ScanBarcode } from 'lucide-react';"));
+  assert.ok(header.includes("import { Camera, ClipboardList, FileText, ScanBarcode } from 'lucide-react';"));
   assert.ok(header.includes('<ClipboardList className="w-[24px] h-[24px]" aria-hidden />'));
   assert.ok(!/\bMenu\b/.test(header.replace(/\/\*[\s\S]*?\*\//g, '')));
   for (const f of ['src/components/chat/RoutineSummaryBar.tsx', 'src/components/routine/RoutineSidebar.tsx']) {
@@ -5291,7 +5292,7 @@ test('328. Products with no known ingredients (an empty list, or only the placeh
   const handlers = {
     openScanner: noop, openLabelInput: noop, isBusy: () => false, showToast: noop, isUsed: () => false, markUsed: noop,
     takeRetry: () => undefined, sendMessage: noop, addToBad: () => 'no_ingredients' as const, addToUsable: () => 'no_ingredients' as const,
-    priceLookup: noop, researchProduct: noop, resetLists: noop, runSample: noop, focusInput: noop,
+    priceLookup: noop, researchProduct: noop, findAlternatives: noop, resetLists: noop, runSample: noop, focusInput: noop,
     appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
   };
   const bubble = { id: 't328', role: 'assistant' as const, content: '', singleAnalysis: analyzeProduct(placeholder) };
@@ -5875,4 +5876,315 @@ test('341. the chat area scrolls instead of cutting off its content when the not
     readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8'),
     /isTrayVisible && field && document\.activeElement === field\) field\.closest\('form'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/,
   );
+});
+
+test('345. Overlapping web research for the same product, alternative query or barcode runs once per isolate: followers pay nothing, get their own limit, never receive another user\'s untrusted products, and a failed, refused or cut-off research does not block the next one', async () => {
+  const research = await import('../../src/lib/services/web-research');
+  const { withUsageRoute, currentRequestSpendMicros, markRefused, mayRememberFailure } = await import('../../src/lib/server/usage');
+  const { researchProducts, researchAlternativeCandidates, researchBarcode, singleFlight } = research;
+  const originalFetch = globalThis.fetch;
+  const realNow = Date.now;
+  const savedMode = process.env.TRUSTED_SITES_MODE;
+  const list = ['水', 'グリセリン', 'BG', 'スクワラン'];
+  const page = (sourceUrl: string, name: string, extra = {}) => ({ sourceUrl, brand: 'キュレル', name, category: 'toner', ingredients: list, ingredientsFoundOnPage: true, ...extra });
+  const setup = (pages: ReturnType<typeof page>[], title = '') => {
+    const urls = [...new Set(pages.map((p) => p.sourceUrl))];
+    const web = fakeWebSearchAI(() => urls.map((url) => ({ url, title })));
+    const gemini = fakeGeminiPageReader(pages, urls);
+    globalThis.fetch = gemini.fetchFn;
+    return { ...web, prompts: gemini.prompts };
+  };
+  /** 1つの要求として呼び、結果とその要求の費用を返す */
+  const asRequest = <T,>(fn: () => Promise<T>) =>
+    withUsageRoute('test', async () => {
+      const value = await fn();
+      return { value, spent: currentRequestSpendMicros() };
+    })();
+  setGatewayEnv();
+  try {
+    // --- 商品：3つの要求で1回。件数はそれぞれ ---
+    const site = 'https://www.kao.co.jp/curel/t345/';
+    const names = ['テスト345 化粧水 しっとり', 'テスト345 化粧水 さっぱり', 'テスト345 化粧水 とてもしっとり'];
+    const many = setup(names.map((n) => page(site, n)));
+    const [one, all, again] = await withCloudflareEnv({ AI: many.AI }, () =>
+      Promise.all([
+        asRequest(() => researchProducts('キュレル テスト345 化粧水', 1)),
+        asRequest(() => researchProducts('キュレル　テスト３４５ 化粧水', 4)),
+        asRequest(() => researchProducts('キュレル テスト345 化粧水', 2, { retryEmpty: true })),
+      ])
+    );
+    assert.strictEqual(many.searches.length, 1);
+    assert.strictEqual(many.prompts.length, 1);
+    assert.deepStrictEqual([one, all, again].map((r) => r.value.length), [1, 3, 2]);
+    assert.strictEqual([one, all, again].filter((r) => r.spent > 0).length, 1, 'Only the leader reserves spend');
+
+    // --- 全成分の無い結果がキャッシュにあるときの、同時の調べ直し（retryEmpty）も1回 ---
+    const blank = setup([page('https://www.kao.co.jp/curel/t345-blank/', 'テスト345 乳液', { ingredients: [], ingredientsFoundOnPage: false })]);
+    await withCloudflareEnv({ AI: blank.AI }, () => researchProducts('キュレル テスト345 乳液'));
+    assert.strictEqual(blank.searches.length, 1);
+    const filled = setup([page('https://www.kao.co.jp/curel/t345-filled/', 'テスト345 乳液')]);
+    const retries = await withCloudflareEnv({ AI: filled.AI }, () =>
+      Promise.all([1, 2].map(() => researchProducts('キュレル テスト345 乳液', 4, { retryEmpty: true })))
+    );
+    assert.strictEqual(filled.searches.length, 1);
+    for (const r of retries) assert.deepStrictEqual(r[0]?.ingredients, list);
+    // 印が付いた後に来た調べ直しも、動いている調べものの結果を待つ
+    const late = setup([page('https://www.kao.co.jp/curel/t345-late/', 'テスト345 美容液', { ingredients: [], ingredientsFoundOnPage: false })]);
+    await withCloudflareEnv({ AI: late.AI }, () => researchProducts('キュレル テスト345 美容液'));
+    const lateFilled = setup([page('https://www.kao.co.jp/curel/t345-late2/', 'テスト345 美容液')]);
+    const fetchPage = globalThis.fetch;
+    globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+      await new Promise((r) => setTimeout(r, 60));
+      return fetchPage(...args);
+    }) as typeof fetch;
+    const staggered = await withCloudflareEnv({ AI: lateFilled.AI }, () =>
+      Promise.all([0, 30].map(async (ms) => {
+        await new Promise((r) => setTimeout(r, ms));
+        return researchProducts('キュレル テスト345 美容液', 4, { retryEmpty: true });
+      }))
+    );
+    assert.strictEqual(lateFilled.searches.length, 1);
+    for (const r of staggered) assert.deepStrictEqual(r[0]?.ingredients, list);
+
+    // --- 代わりの商品 ---
+    const alt = setup([page('https://www.kao.co.jp/curel/t345-alt/', 'テスト345 代わりの化粧水')]);
+    const alts = await withCloudflareEnv({ AI: alt.AI }, () =>
+      Promise.all([1, 2, 3].map(() => asRequest(() => researchAlternativeCandidates('テスト345 無添加 化粧水', '化粧水'))))
+    );
+    assert.strictEqual(alt.searches.length, 1);
+    assert.strictEqual(alt.prompts.length, 1);
+    assert.strictEqual(alts[0].value.length, 1);
+    for (const a of alts) assert.deepStrictEqual(a.value, alts[0].value);
+    assert.strictEqual(alts.filter((r) => r.spent > 0).length, 1);
+
+    // --- バーコード：先頭の 0 の有無は同じ ---
+    const bar = setup([page('https://www.kao.co.jp/curel/t345-jan/', 'テスト345 バーコード', { barcode: '4900000003391' })], '4900000003391');
+    const codes = await withCloudflareEnv({ AI: bar.AI }, () =>
+      Promise.all(['4900000003391', '04900000003391'].map((c) => asRequest(() => researchBarcode(c))))
+    );
+    assert.strictEqual(bar.searches.length, 1);
+    assert.strictEqual(bar.prompts.length, 1);
+    assert.ok(codes[0].value?.id);
+    assert.strictEqual(codes[1].value?.id, codes[0].value?.id);
+    assert.strictEqual(codes.filter((r) => r.spent > 0).length, 1);
+
+    // --- 信頼しないサイトの製品は、始めた本人だけ（キーのハッシュは並行に計算するので、どちらが先に始めるかは決まらない） ---
+    process.env.TRUSTED_SITES_MODE = 'enforce';
+    const bad = setup([page('https://unknown-shop.example.com/t345', 'テスト345 他店', { barcode: '4900000003384' })], '4900000003384');
+    await withCloudflareEnv({ AI: bad.AI }, async () => {
+      const both = await Promise.all([researchProducts('キュレル テスト345 他店'), researchProducts('キュレル テスト345 他店')]);
+      const [mine, theirs] = both[0].length > 0 ? both : [both[1], both[0]];
+      assert.deepStrictEqual(mine.map((p) => p.sharedSource), [false]);
+      assert.deepStrictEqual(theirs, []);
+      assert.strictEqual(bad.searches.length, 1);
+      const codePair = await Promise.all([researchBarcode('4900000003384'), researchBarcode('4900000003384')]);
+      const [myCode, theirCode] = codePair[0] ? codePair : [codePair[1], codePair[0]];
+      assert.strictEqual(myCode?.sharedSource, false);
+      assert.strictEqual(theirCode, undefined, 'Not null: null would be saved as "not found" for everyone');
+      assert.strictEqual(bad.searches.length, 2);
+    });
+    process.env.TRUSTED_SITES_MODE = savedMode;
+
+    // --- 検索の失敗：まとめて空。終われば、次の要求は調べ直せる ---
+    const failing = fakeWebSearchAI(() => new Error('down'));
+    const failed = await withCloudflareEnv({ AI: failing.AI }, () => Promise.all([researchBarcode('4900000003377'), researchBarcode('4900000003377')]));
+    assert.deepStrictEqual(failed, [undefined, undefined]);
+    assert.strictEqual(failing.searches.length, 2, 'One pipeline: each provider once');
+    const recovered = setup([page('https://www.kao.co.jp/curel/t345-r/', 'テスト345 復旧', { barcode: '4900000003377' })], '4900000003377');
+    assert.ok(await withCloudflareEnv({ AI: recovered.AI }, () => researchBarcode('4900000003377')));
+
+    // --- singleFlight：例外は全員に伝わり、記録は消える ---
+    const never = () => false;
+    let runs = 0;
+    const boom = async () => {
+      runs++;
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('boom');
+    };
+    const settled = await Promise.allSettled([singleFlight('t345:boom', boom, never), singleFlight('t345:boom', boom, never)]);
+    assert.deepStrictEqual(settled.map((r) => r.status), ['rejected', 'rejected']);
+    assert.strictEqual(runs, 1);
+    assert.deepStrictEqual(await singleFlight('t345:boom', async () => 'ok', never), { value: 'ok', joined: false });
+
+    // --- 始めた人が自分の上限で断られて空なら、待っていた人が自分の予算で調べる（待っていた人どうしは1回） ---
+    let retried = 0;
+    const empty = (v: string[]) => v.length === 0;
+    const refusedLeader = withUsageRoute('test', () => singleFlight('t345:refused', async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      markRefused('client');
+      return [] as string[];
+    }, empty))();
+    const follower = () => withUsageRoute('test', () => singleFlight('t345:refused', async () => {
+      retried++;
+      await new Promise((r) => setTimeout(r, 5));
+      return ['found'];
+    }, empty))();
+    const afterRefusal = await Promise.all([refusedLeader, follower(), follower()]);
+    assert.deepStrictEqual(afterRefusal.map((r) => r.value), [[], ['found'], ['found']]);
+    assert.strictEqual(retried, 1);
+
+    // --- 調べる前に断られていただけなら（お店の API など）、空の結果もそのまま使う ---
+    let extra = 0;
+    const earlier = withUsageRoute('test', () => {
+      markRefused();
+      return singleFlight('t345:earlier', async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return [] as string[];
+      }, empty);
+    })();
+    const waiting = singleFlight('t345:earlier', async () => { extra++; return ['x']; }, empty);
+    assert.deepStrictEqual((await Promise.all([earlier, waiting])).map((r) => r.value), [[], []]);
+    assert.strictEqual(extra, 0);
+
+    // --- だれが試しても断られるとき：待っている人が1人ずつ試し続けない。「見つからない」も保存させない ---
+    let attempts = 0;
+    const capped = () => withUsageRoute('test', async () => {
+      await singleFlight('t345:capped', async () => {
+        attempts++;
+        await new Promise((r) => setTimeout(r, 5));
+        markRefused('minute');
+        return [] as string[];
+      }, empty);
+      return mayRememberFailure();
+    })();
+    assert.deepStrictEqual(await Promise.all([1, 2, 3, 4, 5].map(capped)), [false, false, false, false, false]);
+    assert.strictEqual(attempts, 2);
+
+    // --- 打ち切られて終わらない調べもの：待つのは期限まで。その後は調べ直す ---
+    Date.now = () => realNow() - 59_950;
+    void singleFlight('t345:stuck', () => new Promise<string>(() => {}), never);
+    Date.now = realNow;
+    const unstuck = await Promise.all([1, 2].map(() => singleFlight('t345:stuck', () => new Promise<string>((r) => setTimeout(() => r('fresh'), 50)), never)));
+    assert.deepStrictEqual(unstuck.map((r) => r.value), ['fresh', 'fresh']);
+    assert.strictEqual(unstuck.filter((r) => !r.joined).length, 1);
+  } finally {
+    Date.now = realNow;
+    process.env.TRUSTED_SITES_MODE = savedMode;
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+  }
+});
+
+test('346. Label scans: checked against the saved lists, with an optional category', async () => {
+  const { POST } = await import('../../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const { checkAgainstRoutine } = await import('../../src/lib/analyzer/differential-analysis');
+  const { productCategory } = await import('../../src/lib/analyzer/product-category');
+  const { dispatchQuickReply } = await import('../../src/components/chat/quick-reply-dispatch');
+  const { execFileSync } = await import('node:child_process');
+  type ProductAnalysisResult = import('../../src/lib/types').ProductAnalysisResult;
+  const render = (analyses: ProductAnalysisResult[]): string[] => {
+    const requests: import('../render-cards').CardRequest[] = analyses.map((analysis) => ({ card: 'analysis', props: { analysis }, canFindAlternatives: true }));
+    return JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
+  };
+
+  const item = (id: string, name: string, ingredients: string[]) =>
+    ({ id, name, brand: 'T340', country: 'JP', category: 'toner', ingredients, ingredientSource: 'user_label', isEstimatedFromMarketplaces: false }) as Product;
+  const lists = (badProducts: Product[], safeProducts: Product[] = [], currentlyUsing: Product[] = []) => ({ badProducts, safeProducts, currentlyUsing });
+  let ip = 1;
+  const post = (body: unknown) =>
+    POST(
+      new NextRequest('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${ip++}` },
+        body: JSON.stringify(body),
+      })
+    );
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return new Response('{}', { status: 503 });
+  }) as typeof fetch;
+  const text = '水、グリセリン、エタノール、香料、サリチル酸';
+  let matchedAnalysis: ProductAnalysisResult | undefined;
+  // 代わりの商品の候補（化粧水と、選んだ種類ではないクリーム）
+  const pool = [verifiedProduct({ id: 'obf_t340toner', name: 'T340 化粧水', category: 'toner' }), verifiedProduct({ id: 'obf_t340cream', name: 'T340 クリーム' })];
+  COSMETICS_DATABASE.unshift(...pool);
+  try {
+    // 肌荒れしたコスメだけにある成分は一致、使えるコスメにもある成分（エタノール）と刺激の報告が少ない成分（水）は数えない
+    const bad = item('label_t340bad', '肌荒れ化粧水', ['水', 'エタノール', '香料']);
+    const safe = item('label_t340safe', '使える化粧水', ['水', 'エタノール']);
+    const retinol = item('label_t340retinol', 'レチノール美容液', ['水', 'レチノール']);
+    const res = await post({ action: 'analyze_label', label: { text, name: 'KATE 03', category: 'lip' }, routine: lists([bad], [safe], [retinol]) });
+    assert.strictEqual(res.status, 200, 'No session cookie needed');
+    const data = await res.json();
+    const analysis = data.singleAnalysis;
+    assert.deepStrictEqual(analysis.routineCheck.matchedCulprits, [{ nameJa: '香料', foundInProducts: ['肌荒れ化粧水'] }]);
+    assert.strictEqual(analysis.routineCheck.narrowed, true);
+    assert.ok(analysis.routineCheck.pairFindings.some((f: { id: string }) => f.id === 'retinoid_with_salicylic'));
+    for (const f of analysis.routineCheck.pairFindings) assert.deepStrictEqual(f.products, ['レチノール美容液']);
+    assert.strictEqual(analysis.product.category, 'lip');
+    assert.ok(analysis.safeAlternatives !== undefined);
+    assert.ok(data.quickReplies.includes('💡 同じ種類で代わりの商品を探す'));
+
+    matchedAnalysis = analysis;
+    const [html] = render([analysis]);
+    for (const shown of ['比較リストの原因候補と一致（1件）', '今使っているコスメとの重なり', '同じ種類で原因候補の成分を含まない商品を探す', '登録しなくても大丈夫です'])
+      assert.ok(html.includes(shown), shown);
+
+    // 種類が分かれば代わりの商品を探せる。選ばなければ今まで通り
+    for (const name of [undefined, 'KATE 03', 'rom&nd 07']) {
+      const picked = await (await post({ action: 'analyze_label', label: { text, name, category: 'toner' } })).json();
+      assert.strictEqual(productCategory(picked.singleAnalysis.product), 'toner');
+      const alternatives = picked.singleAnalysis.safeAlternatives.map((p: Product) => p.id);
+      assert.ok(alternatives.includes('obf_t340toner') && !alternatives.includes('obf_t340cream'), `${name}: ${alternatives}`);
+      const plain = await (await post({ action: 'analyze_label', label: { text, name } })).json();
+      assert.strictEqual(plain.singleAnalysis.product.category, 'other');
+      assert.deepStrictEqual(plain.singleAnalysis.safeAlternatives, []);
+      assert.ok(!('routineCheck' in plain.singleAnalysis), 'No lists, no check');
+      assert.ok(!plain.quickReplies.includes('💡 同じ種類で代わりの商品を探す'));
+    }
+    // 比較リストの原因候補を含む商品は、代わりに勧めない
+    const listed = item('label_t340gly', 'ナゾの化粧水', ['水', 'ナゾ成分T340']);
+    pool[0].ingredients = ['水', 'ナゾ成分T340'];
+    const avoided = await (await post({ action: 'analyze_label', label: { text, category: 'toner' }, routine: lists([listed]) })).json();
+    assert.ok(!avoided.singleAnalysis.safeAlternatives.some((p: Product) => p.id === 'obf_t340toner'));
+    for (const category of ['shampoo', 'toString', 1, null, ''])
+      assert.strictEqual((await post({ action: 'analyze_label', label: { text, category } })).status, 400, String(category));
+    assert.deepStrictEqual(calls, [], 'No external calls');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const p of pool) COSMETICS_DATABASE.splice(COSMETICS_DATABASE.indexOf(p), 1);
+  }
+
+  // 同じ名前の製品どうしの組み合わせを、この製品の注意として出さない
+  const scanned = item('label_scanned', '入力した成分表示', ['水', 'グリセリン']);
+  const twins = lists([], [], [item('label_a', '入力した成分表示', ['香料']), item('label_b', 'B', ['香料'])]);
+  assert.deepStrictEqual(checkAgainstRoutine(scanned, twins)?.pairFindings, []);
+
+  // 差分分析の上位10件に入らない候補との一致も見落とさない
+  const many = Array.from({ length: 14 }, (_, i) => `ナゾ成分${i}`);
+  const last = checkAgainstRoutine(item('label_last', 'x', ['水', many[13]]), lists([item('label_many', 'M', many)]));
+  assert.deepStrictEqual(last?.matchedCulprits.map((c) => c.nameJa), [many[13]]);
+  assert.strictEqual(last?.narrowed, false);
+
+  // 重なりが無くても安全とは言わない。成分の分からない製品は「比べた」と言わない
+  const none = checkAgainstRoutine(scanned, lists([item('label_bad', 'C', ['香料'])]));
+  const unknown = checkAgainstRoutine(scanned, lists([item('label_unknown', 'D', [])]));
+  assert.deepStrictEqual([unknown?.badCount, unknown?.notComparedCount], [0, 1]);
+  const [noneHtml, unknownHtml] = render([none, unknown].map((routineCheck) => ({ ...matchedAnalysis!, routineCheck })));
+  assert.match(noneHtml, /見つかりませんでした。肌に合うことを保証するものではありません/);
+  assert.match(unknownHtml, /照合できませんでした。成分が分からないコスメ1点/);
+  // 使えるコスメだけなら、比べる相手がいない
+  assert.strictEqual(checkAgainstRoutine(scanned, lists([], [scanned])), undefined);
+  assert.strictEqual(checkAgainstRoutine(scanned, lists([scanned]))?.registeredAsBad, true);
+  // この製品そのものが肌荒れしたコスメなら、「重なりなし」で終わらせず、そう伝える
+  const own = checkAgainstRoutine(scanned, lists([scanned, item('label_bad', 'C', ['香料'])]))!;
+  assert.strictEqual(own.registeredAsBad, true);
+  assert.ok(render([{ ...matchedAnalysis!, routineCheck: own }])[0].includes('この商品は「肌荒れしたコスメ」に登録されています'));
+  // サンプル（例）の製品とは比べない
+  assert.strictEqual(checkAgainstRoutine(item('label_fragrance', 'F', ['香料']), lists([{ ...scanned, id: 'sample_x', ingredients: ['香料'] }])), undefined);
+  // 選んだ種類は、名前の語より優先する
+  assert.strictEqual(productCategory({ ...scanned, name: 'UV 化粧下地', category: 'sunscreen' }), 'sunscreen');
+  assert.strictEqual(productCategory({ ...scanned, name: 'ツヤ リップ', category: 'other' }), 'lip');
+
+  // ボタンは、分析した商品の代わりを探す
+  const asked: string[] = [];
+  dispatchQuickReply(
+    '💡 同じ種類で代わりの商品を探す',
+    { id: 'm', role: 'assistant', content: '', timestamp: 0, singleAnalysis: { product: scanned } } as unknown as Parameters<typeof dispatchQuickReply>[1],
+    { isBusy: () => false, isUsed: () => false, findAlternatives: (p: Product) => void asked.push(p.id) } as unknown as Parameters<typeof dispatchQuickReply>[2]
+  );
+  assert.deepStrictEqual(asked, ['label_scanned']);
 });
