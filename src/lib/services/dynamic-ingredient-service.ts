@@ -131,6 +131,11 @@ const NO_FIRM_EVIDENCE = /確認できていません|確かな根拠(が|は)?(
  * 残りの成分は、次に分析を開いたときに評価する（評価済みの成分はキャッシュから返る）
  */
 const MAX_NEW_EVALUATIONS_PER_REQUEST = 20;
+/**
+ * 入力した成分表示で、1回の分析に Gemini へ頼む成分の数の上限。結果を保存しない（次も同じ費用がかかる）ので、
+ * サーバーが持っている製品より少なくする。残りは「未評価」のまま、1つずつ「AIでさらに詳しく調べる」で調べられる
+ */
+export const MAX_LABEL_EVALUATIONS_PER_REQUEST = 8;
 const EVALUATION_CONCURRENCY = 4;
 /** 呼び出しがこの回数失敗したら、残りは頼まない（予算の上限・障害のときに呼び続けない） */
 const MAX_FAILED_EVALUATIONS = 2;
@@ -367,23 +372,16 @@ function toSharedExplanation(parsed: unknown, kvKey: string): KnownIngredient | 
   });
 }
 
-/** Gemini を呼んで共有の評価・解説を保存した結果。failed: 呼んだが使える応答が無かった */
+/** Gemini を呼んだ結果（shared: 使える評価・解説）。failed: 呼んだが使える応答が無かった */
 interface CallResult {
   shared?: KnownIngredient;
   failed: boolean;
 }
 
-/**
- * Gemini で1成分を評価・解説し、キャッシュに保存する（キャッシュの確認は呼び出し側で済ませておく）。
- * rememberFailure: 失敗した名前に印を付け、しばらく頼み直さない（分析の評価だけ。利用者が押す explain は付けない）
- */
-async function callAndStore(
-  rawName: string,
-  { cacheInput, kvKey }: ExplanationKeys,
-  appEvaluation: object | undefined,
-  task: 'ingredient_explain' | 'ingredient_evaluate',
-  { rememberFailure }: { rememberFailure: boolean }
-): Promise<CallResult> {
+type EvaluationTask = 'ingredient_explain' | 'ingredient_evaluate' | 'ingredient_evaluate_label';
+
+/** Gemini に1成分の評価・解説を頼む。何も保存しない（保存は callAndStore だけ） */
+async function callForExplanation(rawName: string, kvKey: string, appEvaluation: object | undefined, task: EvaluationTask) {
   const response = await callGemini({
     systemInstruction: AI_SYSTEM_INSTRUCTION,
     task,
@@ -397,15 +395,31 @@ async function callAndStore(
       // 日本語の解説 3 つ（各 300 字まで）と名前・根拠で約 1,000 トークン。思考トークンも上限に含まれるので余裕を持たせる
       maxOutputTokens: 2048,
     },
-    // 分析の評価は急がない仕事。1分あたりの上限の一部だけを使い、チャットの返事の分を残す
-    background: task === 'ingredient_evaluate',
+    // 分析の評価は急がない仕事。1分あたりの上限の一部だけを使い、チャットの返事の分を残す。
+    // 入力した成分表示の評価は、断られた上限を画面に伝える（currentSpendLimit）
+    background: task !== 'ingredient_explain',
+    notifyLimit: task === 'ingredient_evaluate_label',
   });
   // null は応答が無かった（通信の失敗・予算の上限）。応答はあったのに使えない（途中で切れた・JSON でない）ものは費用がかかったので長く覚える
   const transient = response === null;
   const parsed = response && !response.truncated ? parseJsonLoose<Record<string, unknown>>(response.text) : null;
 
   // 成分名ではない文字列には AI の解説を作らない
-  const shared = toSharedExplanation(parsed, kvKey);
+  return { result: toSharedExplanation(parsed, kvKey), transient, response };
+}
+
+/**
+ * Gemini で1成分を評価・解説し、キャッシュに保存する（キャッシュの確認は呼び出し側で済ませておく）。
+ * rememberFailure: 失敗した名前に印を付け、しばらく頼み直さない（分析の評価だけ。利用者が押す explain は付けない）
+ */
+async function callAndStore(
+  rawName: string,
+  { cacheInput, kvKey }: ExplanationKeys,
+  appEvaluation: object | undefined,
+  task: 'ingredient_explain' | 'ingredient_evaluate',
+  { rememberFailure }: { rememberFailure: boolean }
+): Promise<CallResult> {
+  const { result: shared, transient, response } = await callForExplanation(rawName, kvKey, appEvaluation, task);
   if (shared === 'not_ingredient') {
     await rememberNonIngredient(cacheInput, kvKey);
     return { failed: false };
@@ -415,7 +429,7 @@ async function callAndStore(
     if (rememberFailure && mayRememberFailure()) {
       const ttl = transient
         ? TRANSIENT_FAILURE_TTL_SECONDS
-        : response.blocked || response.truncated
+        : response?.blocked || response?.truncated
           ? BLOCKED_EVALUATION_TTL_SECONDS
           : FAILED_EVALUATION_TTL_SECONDS;
       await cachePutJSON(`${kvKey}:fail`, true, ttl);
@@ -475,9 +489,34 @@ export interface UnknownIngredientEvaluation {
 /**
  * 成分DBとルールで評価できない成分を AI で評価する（分析で「未評価」の成分）。1回の呼び出しで1成分だけ。
  * キャッシュに無い成分は1回の分析で MAX_NEW_EVALUATIONS_PER_REQUEST 件まで、同時に EVALUATION_CONCURRENCY 件ずつ頼む。
- * 評価は全員で共有するので、サーバーが持っている製品（Web ページ等で確かめた成分表示）の成分だけを渡すこと
+ * 評価は全員で共有するので、サーバーが持っている製品（Web ページ等で確かめた成分表示）の成分だけを渡すこと。
+ * 利用者が入力した成分表示の成分は evaluateLabelIngredients へ
  */
 export async function evaluateUnknownIngredients(rawNames: string[]): Promise<UnknownIngredientEvaluation> {
+  return evaluateNames(rawNames, MAX_NEW_EVALUATIONS_PER_REQUEST, (name, keys) =>
+    callAndStore(name, keys, undefined, 'ingredient_evaluate', { rememberFailure: true })
+  );
+}
+
+/**
+ * 利用者が入力・撮影した成分表示の、評価できない成分を AI で評価する。結果は送った本人への応答にだけ使い、
+ * 評価・「成分名ではない」・失敗の印のどれも、共有のメモリ・KV に書かない（書き換えた文字列で、ほかの人の評価を変えられないように）。
+ * 共有の評価がすでにあれば読んで使う（サーバーが持っている製品の成分名から作ったもの。費用もかからない）
+ */
+export async function evaluateLabelIngredients(rawNames: string[]): Promise<UnknownIngredientEvaluation> {
+  return evaluateNames(rawNames, MAX_LABEL_EVALUATIONS_PER_REQUEST, async (name, { kvKey }) => {
+    const { result } = await callForExplanation(name, kvKey, undefined, 'ingredient_evaluate_label');
+    if (result === 'not_ingredient') return { failed: false };
+    return result ? { shared: result, failed: false } : { failed: true };
+  });
+}
+
+/** 評価の本体：共有の評価を読み、無い成分だけ evaluate で maxNew 件まで頼む */
+async function evaluateNames(
+  rawNames: string[],
+  maxNew: number,
+  evaluate: (name: string, keys: ExplanationKeys) => Promise<CallResult>
+): Promise<UnknownIngredientEvaluation> {
   const evaluations = new Map<string, KnownIngredient>();
   if (!isGeminiConfigured()) return { evaluations, failed: false };
 
@@ -518,18 +557,18 @@ export async function evaluateUnknownIngredients(rawNames: string[]): Promise<Un
     })
   );
 
-  // 2. キャッシュに無い成分を、成分表示の順に MAX_NEW_EVALUATIONS_PER_REQUEST 件まで頼む
+  // 2. キャッシュに無い成分を、成分表示の順に maxNew 件まで頼む
   const order = [...unique.keys()];
   const queue = misses
     .sort((a, b) => order.indexOf(a.norm) - order.indexOf(b.norm))
-    .slice(0, MAX_NEW_EVALUATIONS_PER_REQUEST);
+    .slice(0, maxNew);
   let failures = 0;
   const worker = async () => {
     for (let next = queue.shift(); next && failures < MAX_FAILED_EVALUATIONS; next = queue.shift()) {
       const { norm, name, keys } = next;
       try {
         // キャッシュは 1. で確かめたので、ここでは読み直さない
-        const result = await callAndStore(name, keys, undefined, 'ingredient_evaluate', { rememberFailure: true });
+        const result = await evaluate(name, keys);
         if (result.shared) evaluations.set(norm, result.shared);
         if (result.failed) failures++;
       } catch (err) {

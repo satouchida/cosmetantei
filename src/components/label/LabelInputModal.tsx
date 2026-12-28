@@ -173,6 +173,11 @@ export const LabelInputModal: React.FC<LabelInputModalProps> = ({ isOpen, onClos
               // 空にしたら、次に入れるのは別の成分表示なので、前の写真の元の表記は残さない
               if (!e.target.value.trim()) clearOriginalText();
             }}
+            onPaste={(e) => {
+              // 全体を選んで貼り付けたときも、別の成分表示に入れ替わる
+              const { selectionStart, selectionEnd, value, readOnly } = e.currentTarget;
+              if (!readOnly && selectionStart === 0 && selectionEnd === value.length) clearOriginalText();
+            }}
             maxLength={MAX_TEXT_LENGTH}
             rows={7}
             placeholder={'例）水、BG、グリセリン、ナイアシンアミド、フェノキシエタノール\n医薬部外品は「有効成分：…」「その他の成分：…」のまま貼り付けられます'}

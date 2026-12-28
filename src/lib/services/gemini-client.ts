@@ -87,7 +87,7 @@ export interface GeminiImage {
 }
 
 export interface GeminiRequest {
-  /** 何のための呼び出しか（利用量の記録に使う。chat_reply・page_read・ingredient_explain・ingredient_evaluate・ingredient_translate・label_read） */
+  /** 何のための呼び出しか（利用量の記録に使う。chat_reply・page_read・ingredient_explain・ingredient_evaluate・ingredient_evaluate_label・ingredient_translate・label_read） */
   task: string;
   prompt: string;
   /** プロンプトの前に添える画像（成分表示の写真の読み取り等） */
@@ -117,6 +117,8 @@ export interface GeminiRequest {
    * 残りをチャットの返事など利用者が待っている呼び出しのために空けておく
    */
   background?: boolean;
+  /** background でも、上限で断られたことを画面に伝える（currentSpendLimit で読む） */
+  notifyLimit?: boolean;
   /**
    * 安全フィルターの強さ（GEMINI_SAFETY_SETTINGS）。未指定は user_facing。
    * extraction はページ・写真・成分表示を書き写すだけの呼び出し（体のケア用品のページなどで止めすぎないように）
@@ -344,7 +346,10 @@ export async function callGemini(req: GeminiRequest): Promise<GeminiResult | nul
 
   // 有料の呼び出しの上限（全体で数える）。見積もり金額を確保し、予算を超えるなら呼ばない
   const price = geminiPrice(model, Date.now());
-  const ticket = await reserveSpend('gemini', estimateGeminiCostMicros(req, price), { background: req.background });
+  const ticket = await reserveSpend('gemini', estimateGeminiCostMicros(req, price), {
+    background: req.background,
+    notify: !req.background || req.notifyLimit,
+  });
   if (!ticket) {
     console.warn('Gemini call skipped: spend cap reached');
     await recordUsage({ kind: 'gemini', task: req.task, model, outcome: 'capped' });
@@ -372,7 +377,7 @@ export async function callGemini(req: GeminiRequest): Promise<GeminiResult | nul
       // 4xx（レート制限を含む）は課金されない。5xx・ゲートウェイのタイムアウトは生成の後に起きうるので見積もりを残す
       if (response.status < 500) actualMicros = 0;
       // ゲートウェイ・Google の上限で断られた：アプリの上限と同じに、画面に伝える（急がない仕事は伝えない）
-      if (isUpstreamLimit(response.status)) markRefused(req.background ? undefined : 'unavailable', 'gemini');
+      if (isUpstreamLimit(response.status)) markRefused(req.background && !req.notifyLimit ? undefined : 'unavailable', 'gemini');
       console.error(await describeGatewayError(response));
       return null;
     }

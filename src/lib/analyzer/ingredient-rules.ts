@@ -1,5 +1,6 @@
 import { KnownIngredient } from '../types';
-import { ingredientMatchKey } from '../utils/ingredient-name';
+import { foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
+import { japaneseNameFor } from './canonical-ingredient';
 
 /**
  * 成分名の書き方（接尾辞・骨格・命名規則）から、成分の分類・注意の度合い・解説を決めるルール。
@@ -7,7 +8,7 @@ import { ingredientMatchKey } from '../utils/ingredient-name';
  */
 
 /** 成分名の正規化（成分DBとの照合と同じもの） */
-export const normalizeName = ingredientMatchKey;
+export const normalizeName = normalizeIngredientName;
 
 /** EU で表示が義務付けられている香料アレルゲン（2003年からの26種のうち、成分DBに無いもの） */
 const FRAGRANCE_ALLERGENS = [
@@ -44,6 +45,23 @@ const FRAGRANCE_ALLERGENS = [
   'isomethylionone',
   'oakmoss',
   'treemoss',
+  // 韓国の表示名称（つづりをそろえた形。foldHangulSpelling）
+  '시트로넬올',
+  '시트로넬롤',
+  '쿠마린',
+  '유제놀',
+  '파네솔',
+  '벤질벤조에이트',
+  '벤질살리실레이트',
+  '벤질신나메이트',
+  // 「헥실신남알」「아밀신남알」も含む
+  '신남알',
+  '신나밀알코올',
+  '아니스알코올',
+  '히드록시시트로넬알',
+  '이소메틸아이오논',
+  '참나무이끼',
+  '나무이끼',
 ];
 
 /** 水そのもの（植物の蒸留水・花水は含めない） */
@@ -62,13 +80,18 @@ const PLAIN_WATERS = [
   'eau',
   // 水の INCI 名（Aqua）のカタカナ
   'アクア',
+  '이온교환수',
+  '탈이온수',
+  '정제수',
+  '증류수',
+  '물',
 ];
 
 /**
  * 水の名前のどれかに含まれる語（どの名前にも、このどれかが入っている）。この語の無い名前からは、どの水の名前も消えない。
  * 水の名前を1つずつ消す処理（下）は、水の名前を含む名前（数は少ない）だけにする
  */
-const WATER_WORD = /水|water|aqua|eau|アクア/;
+const WATER_WORD = /水|water|aqua|eau|アクア|온천수|심층수|해수|이온교환수|탈이온수|정제수|증류수|물/;
 const SEPARATORS_ONLY = /^[,、]*$/;
 
 /** 水そのものの名前だけでできているか（「水（精製水）」「Water/Aqua/Eau」も含む） */
@@ -77,12 +100,16 @@ function isPlainWater(norm: string): boolean {
   if (!WATER_WORD.test(norm)) return SEPARATORS_ONLY.test(norm);
   let rest = norm;
   for (const name of PLAIN_WATERS) rest = rest.split(name).join('');
-  return rest.replace(/[,、]/g, '') === '' || norm.includes('温泉水') || norm.includes('深層水') || norm === '海水' || norm === '炭酸水';
+  return rest.replace(/[,、]/g, '') === '' || norm.includes('温泉水') || norm.includes('深層水') || norm === '海水' || norm === '炭酸水' || /온천수$|심층수$|^해수$/.test(norm);
 }
 
 /** 保湿剤の多価アルコール（正規化した名前に対して。ここに無いグリコール類は「未評価」） */
 const POLYOL_NAME =
   /^(濃)?グリセリン$|^(ジ|ポリ)グリセリン(-?\d+)?$|^glycerin$|^(bg|dpg)$|^(1,?[23])?(ブチレン|ペンチレン|ヘキシレン|ジプロピレン|プロピレン)グリコール$|^(1,?[23])?(butylene|pentylene|hexylene|dipropylene|propylene)glycol$|プロパンジオール|propanediol|ペンタンジオール|pentanediol|ヘキサンジオール|hexanediol|^ポリエチレングリコール\d*$|^polyethyleneglycol\d*$/;
+
+/** 韓国語の多価アルコール（つづりをそろえた形。POLYOL_NAME と同じ範囲で、ほかのグリコール類は「未評価」） */
+const POLYOL_NAME_KO =
+  /^농?글리세린$|^(디|폴리)글리세린\d*$|^(1,?[23])?(부틸렌|펜틸렌|헥실렌|디프로필렌|프로필렌)글리콜$|^(1,?[2-5])?(메틸)?(프로판|펜탄|헥산)디올$|^폴리에틸렌글리콜\d*$/;
 
 /** 天然保湿因子（NMF）にも含まれるアミノ酸・保湿成分（単独の名前のときだけ） */
 const NMF_NAMES = [
@@ -186,7 +213,7 @@ const ESSENTIAL_OIL = new RegExp(
   '(葉油|花油|果皮油|根油|根茎油|樹皮油|木油|枝油|葉茎油|全草油|花芽油)$|^(ジュニパー|セイヨウネズ)果実油$|^(' +
     [
       'オレンジ', 'レモン', 'ライム', 'ユズ', 'マンダリン', 'ベルガモット', 'グレープフルーツ',
-      'ハッカ', 'ペパーミント', 'スペアミント', 'ユーカリ', 'ティートリー', 'ティーツリー', 'ローズ', 'ゼラニウム',
+      'ハッカ', 'セイヨウハッカ', 'ペパーミント', 'スペアミント', 'ユーカリ', 'ティートリー', 'ティーツリー', 'ローズ', 'ゼラニウム',
       'ニオイテンジクアオイ', 'ローズマリー', 'レモングラス', 'シトロネラ', 'パルマローザ', 'イランイラン', 'ネロリ',
       'プチグレン', 'ラバンジン', 'クラリセージ', 'セージ', 'タイム', 'マジョラム', 'ローズウッド', 'ビャクダン',
       'サンダルウッド', 'パチュリ', 'ベチバー', 'ニアウリ', 'カユプテ', 'ジュニパー', 'ヒノキ', 'ヒバ', 'ゲットウ',
@@ -194,6 +221,15 @@ const ESSENTIAL_OIL = new RegExp(
     ].join('|') +
     ')油$|精油|エッセンシャルオイル',
 );
+
+/** 韓国語の植物の油脂（種・核・果実の油）。精油と区別できない「〜오일」は「未評価」に残す */
+const CARRIER_OIL_KO =
+  /^(히드로제네이티드)?(올리브|해바라기|아르간|호호바|마카다미아|코코넛|코코넛야자|팜|팜커넬|쌀겨|쌀배아|로즈힙|카니나장미|스위트아몬드|아몬드|아보카도|옥수수|옥수수배아|동백|동백나무|포도|망고|대두|콩|메도우폼|피마자|캐스터|참깨|잇꽃|홍화|유채|살구|복숭아|달맞이꽃|보리지|아마|마룰라)(열매|씨|커넬|배아)?(오일|유)$/;
+/** 韓国語の精油（葉・花・果皮・根・樹皮などの油、精油の植物の名前の油）。ESSENTIAL_OIL と同じ考え方 */
+const ESSENTIAL_OIL_KO =
+  /(잎|꽃|껍질|뿌리|뿌리줄기|줄기|가지|목부|나무|전초|꽃봉오리)오일$|에센셜오일|정유$|^(오렌지|레몬|라임|유자|만다린|베르가모트|베르가못|자몽|페퍼민트|스피어민트|유칼립투스|티트리|장미|제라늄|로즈마리|레몬그라스|시트로넬라|팔마로사|일랑일랑|네롤리|라벤더|라반딘|클라리세이지|세이지|타임|마조람|로즈우드|샌달우드|백단|파촐리|베티버|주니퍼|편백|정향|계피|시나몬|회향|캐모마일|몰약|유향)오일$/;
+/** 韓国語の柑橘の果皮の精油（樹皮の「나무껍질」は除く） */
+const CITRUS_OIL_KO = /(오렌지|레몬(?!그라스)|라임|유자|만다린|베르가모트|베르가못|자몽|귤|시트러스).*(오일|정유)$/;
 
 /** 糖・糖アルコール・多糖類の保湿成分 */
 const SUGAR_NAMES = new Set([
@@ -277,6 +313,17 @@ export function withCallerSpelling({ id, nameEn, ...rest }: RuleTemplate, rawNam
 /** Layer 2 のルール本体（norm は normalizeName した名前） */
 export function ruleTemplate(norm: string): RuleTemplate {
   const id = `dyn_${norm || 'unknown'}`;
+  // 対訳のある英語・韓国語の名前は、日本の表示名称のルールで決める（どの言語でも同じ評価にする）
+  const nameJa = japaneseNameFor(norm);
+  if (nameJa) {
+    const template = ruleTemplate(normalizeName(nameJa));
+    if (template.riskLevel !== 'unknown') return { ...template, id };
+  }
+  return ruleTemplateByForm(hasHangul(norm) ? foldHangulSpelling(norm) : norm, id);
+}
+
+/** 名前の形で決めるルール。韓国語の名前は、つづりをそろえた形で渡す */
+function ruleTemplateByForm(norm: string, id: string): RuleTemplate {
   const base = { id };
 
   // 1. 香料アレルゲン（「サリチル酸ベンジル」をサリチル酸と取り違えないよう、ほかのルールより先に見る）
@@ -293,13 +340,14 @@ export function ruleTemplate(norm: string): RuleTemplate {
 
   // 2. 硫酸系・スルホン酸系の洗浄成分（「硫酸Mg」などの塩、「〜スルホン酸」の紫外線吸収剤は含めない）。
   //    「ラウリル硫酸TEA」「ポリオキシエチレンラウリルエーテル硫酸〜」をアルカリ剤・乳化剤のルールより先に判定する
-  const isLaurylSulfate = norm.includes('ラウリル硫酸') || norm.includes('laurylsulfate');
+  const isLaurylSulfate = norm.includes('ラウリル硫酸') || norm.includes('laurylsulfate') || norm.includes('라우릴설페이트');
   if (
     isLaurylSulfate ||
     // 日本語名はアルキル基が「硫酸」の前に付く。「硫酸Mg」「硫酸Na」（塩）や多糖の硫酸エステルは除く
     (/.硫酸/.test(norm) && !norm.startsWith('硫酸') && !/コンドロイチン|デキストラン|ケラタン|ヘパリン|フコイダン/.test(norm)) ||
     /(lauryl|laureth|myristyl|myreth|cetyl|cetearyl|coco|coceth|pareth|trideceth|tridecyl|decyl|octyl|alkyl|ethylhexyl)(ether)?\d*sulfate/.test(norm) ||
-    /(オレフィン|アルキルベンゼン|ドデシルベンゼン).*スルホン酸|(olefin|benzene)sulfonate/.test(norm)
+    /(オレフィン|アルキルベンゼン|ドデシルベンゼン).*スルホン酸|(olefin|benzene)sulfonate/.test(norm) ||
+    /(라우레스|미리스틸|미레스|세틸|세테아릴|코코|파레스|데실|옥틸|알킬)설페이트|(올레핀|벤젠)설포네이트/.test(norm)
   ) {
     return {
       ...base,
@@ -325,7 +373,7 @@ export function ruleTemplate(norm: string): RuleTemplate {
 
   // 4. 植物の蒸留水・花水（ローズ水、ハマメリス水など）
   if (
-    (norm.endsWith('水') || norm.endsWith('water') || norm.includes('hydrosol')) &&
+    (norm.endsWith('水') || norm.endsWith('water') || norm.includes('hydrosol') || /(꽃|잎|열매)수$|워터$/.test(norm)) &&
     !/過酸化|アンモニア|peroxide|ammonia/.test(norm)
   ) {
     return {
@@ -379,7 +427,7 @@ export function ruleTemplate(norm: string): RuleTemplate {
 
   // 7. 乳化剤（PEG・ポリソルベートなど、エチレンオキシドを付加した非イオン界面活性剤）
   if (
-    /^peg(ppg)?\d|ポリソルベート|polysorbate|^poe|ポリオキシエチレン|グルセス|グリセレス/.test(norm) ||
+    /^peg(ppg)?\d|ポリソルベート|polysorbate|폴리소르베이트|^poe|ポリオキシエチレン|グルセス|グリセレス/.test(norm) ||
     // 「〜レス-n」「〜テス-n」（ステアレス-2、セテス-15、PPG-30ブテス-30、トリラウレス-4リン酸 等）。ラウレス硫酸Na は先の硫酸系
     /^(ppg\d+)?(ジ|トリ)?(ラウレス|ステアレス|セテス|セテアレス|オレス|ベヘネス|トリデセス|イソステアレス|ブテス|デシルテトラデセス)\d/.test(norm)
   ) {
@@ -396,8 +444,8 @@ export function ruleTemplate(norm: string): RuleTemplate {
   // 8. 脂肪酸のエステル（グリセリル・ポリグリセリル・ソルビタン・ショ糖）
   // チオグリコール酸グリセリル等（パーマ液・除毛剤の還元剤。かぶれの原因になる）は脂肪酸エステルではないので「未評価」に残す
   if (
-    /ポリグリセリル|グリセリル|グリセリン脂肪酸エステル|ソルビタン|ショ糖|スクロース|glyceryl|sorbitan|sucrose/.test(norm) &&
-    !/チオグリコ|thioglycol|メルカプト|mercapto/.test(norm)
+    /ポリグリセリル|グリセリル|グリセリン脂肪酸エステル|ソルビタン|ショ糖|スクロース|glyceryl|sorbitan|sucrose|글리세릴|[솔소]르?비탄|수크로오스/.test(norm) &&
+    !/チオグリコ|thioglycol|티오글리콜|メルカプト|mercapto/.test(norm)
   ) {
     return {
       ...base,
@@ -516,9 +564,9 @@ export function ruleTemplate(norm: string): RuleTemplate {
       sensitiveSkinAdviceJa: '刺激になりにくい成分ですが、まれに接触アレルギーの報告があります。',
     };
   }
-  if (POLYOL_NAME.test(norm)) {
+  if (POLYOL_NAME.test(norm) || POLYOL_NAME_KO.test(norm)) {
     // PG・DPG（「ポリプロピレングリコール」は対象外）
-    const isPropyleneGlycol = norm === 'dpg' || /^(ジ)?プロピレングリコール$|^(di)?propyleneglycol$/.test(norm);
+    const isPropyleneGlycol = norm === 'dpg' || /^(ジ)?プロピレングリコール$|^(di)?propyleneglycol$|^디?프로필렌글리콜$/.test(norm);
     return {
       ...base,
       nameEn: 'Polyol / Humectant Base',
@@ -747,7 +795,7 @@ export function ruleTemplate(norm: string): RuleTemplate {
   }
 
   // 20d. 油性のエステル・植物の油脂
-  if (EMOLLIENT_ESTER.test(norm) || CARRIER_OIL.test(norm)) {
+  if (EMOLLIENT_ESTER.test(norm) || CARRIER_OIL.test(norm) || CARRIER_OIL_KO.test(norm)) {
     return {
       ...base,
       nameEn: 'Emollient Ester / Plant Oil',
@@ -759,9 +807,9 @@ export function ruleTemplate(norm: string): RuleTemplate {
   }
 
   // 20e. 精油（香りの成分）
-  if (ESSENTIAL_OIL.test(norm)) {
+  if (ESSENTIAL_OIL.test(norm) || ESSENTIAL_OIL_KO.test(norm)) {
     // 柑橘の果皮の精油は、成分DBの柑橘系果皮油（high_irritant）とそろえる（表示名の違いで評価を変えない）
-    const isCitrus = /果皮油$|^(オレンジ|レモン|ライム|ユズ|マンダリン)(油|精油|エッセンシャルオイル)$|ベルガモット|グレープフルーツ|citrus/.test(norm);
+    const isCitrus = /果皮油$|^(オレンジ|レモン|ライム|ユズ|マンダリン)(油|精油|エッセンシャルオイル)$|ベルガモット|グレープフルーツ|citrus/.test(norm) || CITRUS_OIL_KO.test(norm);
     return {
       ...base,
       nameEn: 'Essential Oil',
@@ -855,7 +903,8 @@ export function ruleTemplate(norm: string): RuleTemplate {
       !/(レモン|ライム|ユズ|オレンジ|グレープフルーツ|ベルガモット|マンダリン|ミカン|カボス|スダチ|シークワーサー|シークヮーサー|トウガラシ)果汁\d?$/.test(norm)) ||
     norm.includes('タンニン') ||
     norm.includes('extract') ||
-    norm.includes('filtrate')
+    norm.includes('filtrate') ||
+    /추출물|발효|여과물/.test(norm)
   ) {
     return {
       ...base,

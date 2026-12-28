@@ -13,6 +13,8 @@ const WHEAT_ORIGIN_NOTE_ALL = new RegExp(WHEAT_ORIGIN_NOTE.source, 'g');
 export function isWheatDerivedName(raw: string): boolean {
   if (WHEAT_ORIGIN_NOTE.test(raw)) return true;
   const n = raw.normalize('NFKC').toLowerCase();
+  // 韓国語の「밀」（小麦）は「밀랍」（ミツロウ）などにも入るので、小麦の部位・タンパク質を表す語の前だけ
+  if (/(?:^|가수분해|하이드롤라이즈드|통)밀(?:단백|배아|글루텐|전분|추출물|겨|씨)/.test(n.replace(/\s+/g, ''))) return true;
   return /コムギ|小麦|トリティカム|triticum/.test(n) || /(?<!buck)wheat/.test(n.replace(/\s+/g, ''));
 }
 
@@ -33,57 +35,6 @@ export function normalizeIngredientName(name: string): string {
     .replace(/[\(\)（）]/g, '')
     // ハイフンの仲間（‐ ‑ ‒ – — ― −）も区切りとして外す。「ー」（長音）は名前の一部なので残す
     .replace(/[\s\-_・/\u2010-\u2015\u2212]/g, '');
-}
-
-/**
- * よく使われる基剤と主な刺激成分の、英語（INCI）・韓国語の名前 → 日本語の表示名。海外のコスメと日本のコスメで、同じ成分を
- * 同じ成分として比べるため（写真の読み取りでは Gemini が日本語にするが、貼り付けた成分表示はそのまま届く）。
- * 名前の全体が一致するときだけ使う。一般に知られた名前だけを手で書いたもので、JCIA の名称リストからは写さない。
- * 香料・アルコールの行を変えたら、保存した印を付け直すため FREE_OF_FORMAT（analyzer/free-of.ts）を上げる
- */
-const CROSS_LANGUAGE_NAMES: readonly (readonly [nameJa: string, foreignNames: readonly string[]])[] = [
-  ['水', ['Water', 'Aqua', 'Purified Water', 'Water (Aqua)', 'Aqua (Water)', 'Water/Aqua/Eau', 'Aqua/Water/Eau', '정제수', '물']],
-  ['グリセリン', ['Glycerin', 'Glycerine', 'Glycerol', '글리세린', '글리세롤']],
-  ['BG', ['Butylene Glycol', '1,3-Butylene Glycol', '부틸렌글라이콜', '부틸렌글리콜', '1,3-부틸렌글라이콜', '1,3-부틸렌글리콜']],
-  ['1,2-ヘキサンジオール', ['1,2-Hexanediol', '1,2-헥산다이올', '1,2-헥산디올']],
-  ['ジメチコン', ['Dimethicone', '다이메티콘', '디메티콘', '디메치콘']],
-  ['カルボマー', ['Carbomer', '카보머']],
-  ['キサンタンガム', ['Xanthan Gum', '잔탄검']],
-  ['トコフェロール', ['Tocopherol', '토코페롤']],
-  ['クエン酸', ['Citric Acid', '시트릭애씨드', '시트릭애시드', '구연산']],
-  ['トレハロース', ['Trehalose', '트레할로스', '트레할로오스']],
-  ['ナイアシンアミド', ['Niacinamide', '나이아신아마이드', '니아신아마이드']],
-  ['変性アルコール', ['Alcohol Denat', 'Alcohol Denat.', 'Denatured Alcohol', '변성알코올']],
-  ['エタノール', ['Ethanol', '에탄올', '알코올', '에틸알코올', '에칠알코올']],
-  ['イソプロパノール', ['Isopropyl Alcohol', 'Isopropanol', '아이소프로필알코올', '이소프로필알코올']],
-  ['香料', ['Fragrance', 'Parfum', 'Fragrance (Parfum)', 'Parfum (Fragrance)', '향료']],
-  ['リモネン', ['Limonene', '리모넨']],
-  ['リナロール', ['Linalool', '리날룰', '리날로올']],
-  ['フェノキシエタノール', ['Phenoxyethanol', '페녹시에탄올']],
-];
-const JAPANESE_NAME_OF = new Map(
-  CROSS_LANGUAGE_NAMES.flatMap(([nameJa, foreignNames]) =>
-    foreignNames.map((name) => [normalizeIngredientName(name), normalizeIngredientName(nameJa)] as const)
-  )
-);
-
-/** 名前の後ろの括弧書き（「정제수(Water)」「변성알코올(5%)」）と、配合量（「Niacinamide 4%」「20,000ppm」） */
-const TRAILING_NOTE = /\([^()]*\)$/;
-const TRAILING_AMOUNT = /[\d.,]{1,10} ?(?:%|ppm|ppb)$/i;
-/** これより長い名前は、注記を除いて引き直さない（表の名前はどれも短い） */
-const MAX_ANNOTATED_LENGTH = 80;
-
-/**
- * 成分を比べるための名前。normalizeIngredientName した名前で、上の表にある英語・韓国語の名前は日本語の表示名にそろえる。
- * 成分名にだけ使う（商品名・文章の正規化は normalizeIngredientName のまま）
- */
-export function ingredientMatchKey(name: string): string {
-  const norm = normalizeIngredientName(name);
-  const exact = JAPANESE_NAME_OF.get(norm);
-  if (exact || name.length > MAX_ANNOTATED_LENGTH) return exact ?? norm;
-  // 注記を除いた名前が表にあるときだけ、その成分とする
-  const bare = name.normalize('NFKC').trim().replace(TRAILING_NOTE, '').trim().replace(TRAILING_AMOUNT, '');
-  return JAPANESE_NAME_OF.get(normalizeIngredientName(bare)) ?? norm;
 }
 
 /**
@@ -134,4 +85,38 @@ export function abbreviateIngredientName(norm: string): string {
   return s.replace(ELEMENT_PATTERN, (_, mult: string | undefined, name: string) => {
     return `${mult ? MULTIPLIERS[mult] : ''}${ELEMENT_SYMBOLS.get(name)}`;
   });
+}
+
+/** ハングルを含む名前か（韓国の成分表示） */
+export function hasHangul(name: string): boolean {
+  return /[가-힣]/.test(name);
+}
+
+/** 韓国の成分名の、新旧・表記ゆれのつづり（どちらの表記も成分表示に出てくる）。照合のときだけ使い、画面には出さない */
+const HANGUL_SPELLINGS: [RegExp, string][] = [
+  [/피이지/g, 'peg'],
+  [/피피지/g, 'ppg'],
+  [/다이/g, '디'],
+  [/트라이/g, '트리'],
+  [/글라이/g, '글리'],
+  [/아이소/g, '이소'],
+  [/하이드/g, '히드'],
+  [/하이알/g, '히알'],
+  [/나이아신/g, '니아신'],
+  [/메치/g, '메티'],
+  [/메칠/g, '메틸'],
+  [/치아졸/g, '티아졸'],
+  [/에칠/g, '에틸'],
+  [/알콜/g, '알코올'],
+  [/애시드|액시드|액씨드|에시드|에씨드/g, '애씨드'],
+  [/[쏠솔]베이트/g, '소르베이트'],
+  [/썰페이트/g, '설페이트'],
+  [/아마이드/g, '아미드'],
+];
+
+/** 正規化した韓国の成分名の、つづりの違いをそろえる（「부틸렌글라이콜」と「부틸렌글리콜」） */
+export function foldHangulSpelling(norm: string): string {
+  let s = norm;
+  for (const [pattern, spelling] of HANGUL_SPELLINGS) s = s.replace(pattern, spelling);
+  return s;
 }

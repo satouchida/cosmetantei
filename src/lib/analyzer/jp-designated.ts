@@ -5,7 +5,8 @@ import {
   DesignatedEntry,
 } from '../data/labeling-designated-jp';
 import { ReferenceLink } from '../types';
-import { abbreviateIngredientName, ingredientMatchKey } from '../utils/ingredient-name';
+import { abbreviateIngredientName } from '../utils/ingredient-name';
+import { japaneseKey } from './canonical-ingredient';
 
 /**
  * 表示指定成分（labeling-designated-jp.ts）と成分表示の照合。
@@ -19,7 +20,7 @@ const KANJI_DIGITS: Record<string, string> = { 一: '1', 二: '2', 三: '3', 四
  * 漢数字をアラビア数字に、カンマ・プライム・角括弧・ダッシュ（告示の「―」）を除いてそろえる。簡略名（ナトリウム→Na 等）にもそろえる
  */
 export function designatedKey(name: string): string {
-  const norm = ingredientMatchKey(name)
+  const norm = japaneseKey(name)
     .replace(/[,、'’′″\[\]―‐‑–—]/g, '')
     .replace(/[一二三四五六七八九]/g, (d) => KANJI_DIGITS[d]);
   // 「ポリエチレングリコール400」の数は平均分子量。INCI の PEG-n（酸化エチレンの数）と同じ形にしない

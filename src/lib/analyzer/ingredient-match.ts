@@ -2,10 +2,11 @@ import 'server-only';
 import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { isSyntheticOrganicCiNumber, tarDyeOf, tarDyeOfCi } from '../data/tar-dyes';
 import { BoundedCache } from '../utils/bounded-cache';
-import { abbreviateIngredientName, ingredientMatchKey, normalizeIngredientName } from '../utils/ingredient-name';
+import { abbreviateIngredientName, foldHangulSpelling, hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
 import { isPlaceholderIngredient } from '../listed-ingredients';
 import { ordinaryIngredients, quasiDrugActives } from '../quasi-drug';
 import { KnownIngredient, Product } from '../types';
+import { canonicalIngredientByName, japaneseNameFor } from './canonical-ingredient';
 
 /**
  * 既知DBの名称・別名を正規化したもの。照合のたびに作らない（作り直すと、保存済みの製品の全成分を照合する
@@ -159,15 +160,38 @@ export function findMatchingKnownIngredient(rawName: string): KnownIngredient | 
   return found;
 }
 
+/**
+ * 対訳に無い韓国語の名前のうち、成分の種類が名前の形で決まるもの（つづりをそろえた名前）。
+ * 「페녹시에탄올」「세틸알코올」「트리에탄올아민」は、エタノールの名前で始まらないので当たらない
+ */
+function knownIdOfHangul(folded: string): string | undefined {
+  if (folded.includes('향료')) return 'fragrance';
+  if (/^(변성|무수|발효|식물성|곡물|에틸|sd|에스디)?(알코올|에탄올(?!아민|아미드))/.test(folded)) return 'ethanol';
+  if (/파라벤/.test(folded)) return 'parabens';
+  if (/^세라(?:마이|미)드/.test(folded)) return 'ceramides';
+  // 「적색202호」：韓国の色素の番号は日本の番号と同じ体系。日本の別表に無い番号は、評価しない
+  const dye = /^([적황청녹자등갈흑])색(\d+)호/.exec(folded);
+  const found = dye && tarDyeOf(`${HANGUL_DYE_COLORS[dye[1]]}色${dye[2]}号`);
+  return found ? dyeIngredientId(found) : undefined;
+}
+const HANGUL_DYE_COLORS: Record<string, string> = { 적: '赤', 황: '黄', 청: '青', 녹: '緑', 자: '紫', 등: '橙', 갈: '褐', 흑: '黒' };
+
 function matchKnownIngredient(rawName: string): KnownIngredient | undefined {
-  // 英語・韓国語の名前は、日本語の表示名にそろえてから照合する（「향료」も「香料」として）
-  const norm = ingredientMatchKey(rawName);
+  const norm = normalizeIngredientName(rawName);
   if (!norm) return undefined;
   const { entries } = knownNameIndex();
 
   // 1. 完全一致（成分名・英語名・別名のどれか。辞書の順で最初の成分）
   const exact = knownIngredientByName(norm);
   if (exact) return exact;
+
+  // 1a. 英語・韓国語の名前で、対訳のあるものは日本の表示名称で照合する（どの言語でも同じ結果にする）
+  const nameJa = japaneseNameFor(norm);
+  if (nameJa) return matchKnownIngredient(nameJa);
+  if (hasHangul(norm)) {
+    const id = knownIdOfHangul(foldHangulSpelling(norm));
+    if (id) return KNOWN_INGREDIENTS.find((i) => i.id === id);
+  }
 
   // 1b. 簡略名と成分名の違い（POE/ポリオキシエチレン、Na/ナトリウム、2K/ジカリウム 等）を除けば完全一致
   const abbreviated = abbreviateIngredientName(norm);
@@ -251,10 +275,22 @@ function differsByOneInside(longer: string, shorter: string): boolean {
 
 export { isPlaceholderIngredient };
 
+/**
+ * 製品どうしで同じ成分かを比べるためのキー（言語によらない）：成分DBの項目 → 対訳の成分 → 正規化した名前の順。
+ * 対訳の ID には「inci:」を付け、成分DBの ID・正規化した名前と重ならないようにする
+ */
+export function ingredientIdentity(rawName: string): string {
+  const known = findMatchingKnownIngredient(rawName);
+  if (known) return known.id;
+  const norm = normalizeIngredientName(rawName);
+  const canonical = canonicalIngredientByName(norm);
+  return canonical ? `inci:${canonical.id}` : norm;
+}
+
 /** これより少ない成分の一覧は、どれも成分DBで分かる成分か水のときだけ全成分とみなす */
 const MIN_CREDIBLE_ITEMS = 3;
 /** 水（成分DBには無いが、いちばん多い基剤。「水、グリセリン」の2成分の製品もある） */
-const WATER = /^(?:水|精製水|純水)$/;
+const WATER = /^(?:水|精製水|純水|water|aqua|정제수)$/i;
 
 /**
  * 何が入っていて何が入っていないかを示せる成分の一覧か（docs/plans/ingredient-list-trust.md「Step 1」）。
@@ -267,7 +303,7 @@ export function hasCredibleList(product: Pick<Product, 'ingredients' | 'activeIn
   if (items.length === 0 || items.some((i) => typeof i !== 'string' || isPlaceholderIngredient(i))) return false;
   return (
     items.length >= MIN_CREDIBLE_ITEMS ||
-    (items as string[]).every((i) => WATER.test(ingredientMatchKey(i)) || findMatchingKnownIngredient(i) !== undefined)
+    (items as string[]).every((i) => WATER.test(i.trim()) || findMatchingKnownIngredient(i) !== undefined)
   );
 }
 

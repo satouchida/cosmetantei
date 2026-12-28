@@ -8,10 +8,10 @@ import { TIMEOUT_MESSAGE } from '@/lib/client/chat-request';
 
 /**
  * 成分DBとルールで評価できない成分があり、まだ AI に評価を頼んでいない分析か。
- * 入力・撮影した成分表示は AI にまとめて送らないので頼まない（1成分ずつ「AIでさらに詳しく調べる」で調べられる）
+ * 入力・撮影した成分表示も頼む（サーバーが件数を絞り、結果を保存しない。src/lib/services/ai-analysis.ts）
  */
 function needsAIEvaluation(a: ProductAnalysisResult): boolean {
-  return a.riskCounts.unknown > 0 && !a.aiEvaluation && !a.isEstimatedFromMarketplaces && !isUserLabelProduct(a.product) && !isShopListingProduct(a.product);
+  return a.riskCounts.unknown > 0 && !a.aiEvaluation && !a.isEstimatedFromMarketplaces && !isShopListingProduct(a.product);
 }
 
 /** 1回目で評価できなかったとき、もう1回頼むまでの時間（見つけたばかりの製品が、ほかのサーバーに届くのを待つ） */
@@ -53,7 +53,8 @@ export async function fetchAIAnalysis(a: ProductAnalysisResult): Promise<AIFetch
       return { result: null, retry: false, error, rejected: true };
     }
     const result = res.ok ? ((await res.json())?.result as ProductAnalysisResult | undefined) : undefined;
-    return result?.aiEvaluation ? { result, retry: false } : { result: null, retry: true };
+    // 入力した成分表示の結果は保存されず、頼み直すと同じ費用がまたかかるので、自動では頼み直さない
+    return result?.aiEvaluation ? { result, retry: false } : { result: null, retry: !isUserLabelProduct(a.product) };
   } catch (err) {
     // 時間切れは、もう一度待たせない（カードの「もう一度調べる」で頼み直せる）
     return isTimeout(err) ? { result: null, retry: false, error: TIMEOUT_MESSAGE } : { result: null, retry: true };
