@@ -94,7 +94,14 @@ export function makeupWordIn(name: string): string | undefined {
   const word = MAKEUP_WORDS.exec(n)?.[0];
   if (!word) return undefined;
   // フェイスパウダーはどれも1つの種類で探す（「フィニッシュパウダー」「UVパウダー」→ フェイスパウダー）
-  return FACE_POWDER.test(word) ? 'フェイスパウダー' : word.toLowerCase();
+  if (FACE_POWDER.test(word)) return 'フェイスパウダー';
+  // お店の検索・種類の判定は日本語の語で（「Silk Primer」→ 化粧下地）
+  return /^primer$/i.test(word) ? '化粧下地' : word.toLowerCase();
+}
+
+/** 化粧下地を言う語（「化粧下地」「下地」「メイクアップベース」「コントロールカラー」「プライマー」） */
+export function isPrimerWord(word: string): boolean {
+  return /下地|メイクアップベース|コントロールカラー|プライマー|\bprimer\b/i.test(word.normalize('NFKC'));
 }
 
 /** メイク用品・髪の物の語を含むか（「フェイスパウダー」「チーク」）。ほかの種類の語かは見ない */

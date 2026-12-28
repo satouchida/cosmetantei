@@ -7057,7 +7057,7 @@ test('158. Two lists: 肌荒れしたコスメ and 使えるコスメ (what is s
   const { dispatchQuickReply } = await import('../../src/components/chat/quick-reply-dispatch');
   const calls: string[] = [];
   const record = (name: string) => () => void calls.push(name);
-  dispatchQuickReply('🔄 リセットする', { id: 'm1', role: 'assistant', content: '', timestamp: 0 }, {
+  dispatchQuickReply('🔄 リセットする', { id: 'm1', role: 'assistant', content: '' }, {
     openScanner: record('openScanner'),
     openLabelInput: record('openLabelInput'),
     isBusy: () => false,
@@ -7275,7 +7275,7 @@ test('162. Quick replies: what each kind of button does (the dispatcher, called 
   const { PICK_FROM_CARDS_HINT } = await import('../../src/components/chat/quick-replies');
   const { WAIT_MESSAGE, RETRY_LABEL, ONCE_PER_MESSAGE_LABELS } = await import('../../src/components/chat/chat-helpers');
   const product = verifiedProduct({ id: 't162', name: 'T162 化粧水' });
-  const plain = { id: 'm1', role: 'assistant', content: '', timestamp: 0 } as Message;
+  const plain = { id: 'm1', role: 'assistant', content: '' } as Message;
   const analyzed = { ...plain, id: 'm2', singleAnalysis: { product } } as unknown as Message;
 
   /** ボタンを押し、呼ばれた処理を順に返す */

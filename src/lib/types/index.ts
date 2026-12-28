@@ -89,10 +89,10 @@ export interface Product {
   labelFormat?: number;
   /** 英語（INCI 名）の全成分表示を日本語の名前に訳したときの元の一覧（ingredient-translate） */
   ingredientsEn?: string[];
-  fullIngredientsRaw?: string;
   descriptionJa?: string;
   fragranceFree?: boolean;
   alcoholFree?: boolean; // エタノールフリー
+  uvAbsorberFree?: boolean; // 紫外線吸収剤フリー（紫外線散乱剤は入っていてもよい）
   amazonSearchUrl?: string; // Amazonアフィリエイトリンク
   isEstimatedFromMarketplaces?: boolean; // Amazon/Sephora/Olive Young/Rakuten等のオンライン情報から補完
   ingredientSource?: IngredientSource;
@@ -320,7 +320,6 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  timestamp: number;
   productSuggestions?: Product[];
   /** productSuggestions が、原因成分を含まない代わりの商品 */
   suggestionKind?: 'alternatives';

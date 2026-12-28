@@ -37,7 +37,8 @@ export const MessageList: React.FC<MessageListProps> = ({
     {/* Messages Scroll Area */}
     {/* relative は ScrollRegion が付与：読み上げ用の sr-only（position: absolute）をこの中に収める。無いとページ全体が伸び、
         カードにフォーカスしたときにチャットではなくページがスクロールして画面が空になる */}
-    <ScrollRegion aria-label="会話の履歴" className="flex-1 overscroll-contain px-3 py-4 sm:p-6 space-y-4">
+    {/* min-h：お知らせが長くても会話が読めなくならない高さ（足りない分は main がスクロールする） */}
+    <ScrollRegion aria-label="会話の履歴" className="flex-1 min-h-19 overscroll-contain px-3 py-4 sm:p-6 space-y-4">
       {messages.map((msg, index) => {
         const isLatestResult = index === messages.length - 1 && msg.role === 'assistant' && hasResultCard(msg);
         return (

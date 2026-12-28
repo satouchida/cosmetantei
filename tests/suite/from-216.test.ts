@@ -1987,7 +1987,7 @@ test('259. The first reply for a new product shows what the research found: when
     const { searchAgainOf } = await import('../../src/components/chat/chat-helpers');
     const sent: string[] = [];
     const handlers = { isBusy: () => false, isUsed: () => false, markUsed: () => {}, sendMessage: (text: string) => void sent.push(text), appendLocalExchange: (_l: string, reply: string) => void sent.push(`local:${reply}`) };
-    const message = { id: 'm259', role: 'assistant', content: '', timestamp: 0, ...searchAgainOf({ reply: 'x', searchAgain: 'イハダ テスト259バーム' }) } as Parameters<typeof dispatchQuickReply>[1];
+    const message = { id: 'm259', role: 'assistant', content: '', ...searchAgainOf({ reply: 'x', searchAgain: 'イハダ テスト259バーム' }) } as Parameters<typeof dispatchQuickReply>[1];
     dispatchQuickReply(SEARCH_AGAIN_LABEL, message, handlers as unknown as Parameters<typeof dispatchQuickReply>[2]);
     dispatchQuickReply(SEARCH_AGAIN_LABEL, { ...message, searchAgain: undefined }, handlers as unknown as Parameters<typeof dispatchQuickReply>[2]);
     assert.deepStrictEqual(sent, ['イハダ テスト259バーム', 'local:もう一度調べる商品名が見つかりませんでした。商品名を入力し直してください。']);

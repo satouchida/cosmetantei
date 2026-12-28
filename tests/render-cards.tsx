@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { AmazonAlternativeCard } from '../src/components/chat/AmazonAlternativeCard';
 import { DifferentialResultCard } from '../src/components/chat/DifferentialResultCard';
 import { IngredientAnalysisCard } from '../src/components/chat/IngredientAnalysisCard';
 import { ProductSuggestionCard } from '../src/components/chat/ProductSuggestionCard';
@@ -15,7 +16,8 @@ const adds = { onAddToBad: noop, onAddToUsable: noop };
 
 export type CardRequest =
   | { card: 'differential'; props: Pick<React.ComponentProps<typeof DifferentialResultCard>, 'result'> }
-  | { card: 'analysis'; props: Pick<React.ComponentProps<typeof IngredientAnalysisCard>, 'analysis'> }
+  | { card: 'analysis'; props: Pick<React.ComponentProps<typeof IngredientAnalysisCard>, 'analysis'>; canFindAlternatives?: boolean }
+  | { card: 'alternative'; props: Pick<React.ComponentProps<typeof AmazonAlternativeCard>, 'products'> }
   | { card: 'suggestion'; props: Pick<React.ComponentProps<typeof ProductSuggestionCard>, 'products'> };
 
 function element(r: CardRequest): React.ReactElement {
@@ -23,7 +25,16 @@ function element(r: CardRequest): React.ReactElement {
     case 'differential':
       return <DifferentialResultCard {...r.props} onExportImage={noop} />;
     case 'analysis':
-      return <IngredientAnalysisCard {...r.props} onAddToBadRoutine={noop} onAddToUsableRoutine={noop} onFindAlternatives={noop} />;
+      return (
+        <IngredientAnalysisCard
+          {...r.props}
+          onAddToBadRoutine={noop}
+          onAddToUsableRoutine={noop}
+          onFindAlternatives={r.canFindAlternatives ? noop : undefined}
+        />
+      );
+    case 'alternative':
+      return <AmazonAlternativeCard {...r.props} />;
     case 'suggestion':
       return <ProductSuggestionCard {...r.props} {...adds} onSelectToAnalyze={noop} />;
   }
