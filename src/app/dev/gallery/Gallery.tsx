@@ -431,7 +431,6 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
         <Bubble>
           <AmazonAlternativeCard
             products={[curel, ihada, longJapanese, { ...cautionedAlternative, cautionIngredients: ['ラベンダー油'] }]}
-            avoidedIngredients={['メチルイソチアゾリノン']}
             onPriceLookup={() => {}}
           />
         </Bubble>

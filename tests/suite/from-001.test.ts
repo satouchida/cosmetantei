@@ -2521,7 +2521,7 @@ async function labelProduct(text: string, name = 'テスト'): Promise<Product> 
   return built.product;
 }
 
-test('340. Canonical names: every Japanese, INCI and Korean name of an ingredient gives the same identity and rating, and no name is listed twice', async () => {
+test('345. Canonical names: every Japanese, INCI and Korean name of an ingredient gives the same identity and rating, and no name is listed twice', async () => {
   const { parseCanon } = await import('../../src/lib/analyzer/canonical-ingredient');
   const { INGREDIENT_CANON } = await import('../../src/lib/data/ingredient-canon');
   const { ingredientIdentity } = await import('../../src/lib/analyzer/ingredient-match');
@@ -2555,7 +2555,7 @@ test('340. Canonical names: every Japanese, INCI and Korean name of an ingredien
   assert.notStrictEqual(ingredientIdentity('카보머 (Dimethicone)'), ingredientIdentity('カルボマー'));
 });
 
-test('341. Korean labels: headings, names with spaces, Hangul rules, and shared ingredients across languages', async () => {
+test('346. Korean labels: headings, names with spaces, Hangul rules, and shared ingredients across languages', async () => {
   const { parseIngredientLabel } = await import('../../src/lib/analyzer/label-parser');
   const { productFromLabel } = await import('../../src/lib/services/label-reader');
   const { getOrGenerateIngredientExplanation } = await import('../../src/lib/services/dynamic-ingredient-service');
@@ -2612,6 +2612,11 @@ test('341. Korean labels: headings, names with spaces, Hangul rules, and shared 
   ];
   for (const [name, risk] of byForm) assert.strictEqual(level(name), risk, name);
   assert.strictEqual((await labelProduct('정제수, 글리세린, 에칠알코올')).alcoholFree, false);
+  // 韓国の日焼け止めに「紫外線吸収剤フリー」と出さない（成分DBに無い吸収剤も）。散乱剤だけなら出す
+  for (const filter of ['호모살레이트', '에틸헥실메톡시신나메이트', '벤조페논-4', '메틸렌비스-벤조트라이아졸릴테트라메틸부틸페놀', '테레프탈릴리덴다이캠퍼설포닉애씨드', '에틸헥실트라이아존']) {
+    assert.strictEqual((await labelProduct(`정제수, 글리세린, ${filter}`)).uvAbsorberFree, false, filter);
+  }
+  assert.strictEqual((await labelProduct('정제수, 글리세린, 징크옥사이드, 티타늄다이옥사이드')).uvAbsorberFree, true);
   // 代わりの商品の確認：韓国語の原因候補を、日本語の名前で含む製品は通さない
   const { alternativeGateReason } = await import('../../src/lib/analyzer/alternative-gate');
   const gate = alternativeGateReason([{ nameJa: '클로페네신', nameEn: '클로페네신' }]);
@@ -2633,7 +2638,7 @@ test('341. Korean labels: headings, names with spaces, Hangul rules, and shared 
   assert.deepStrictEqual(merged.culprits.map((c) => c.foundInProducts), [['A', 'B']]);
 });
 
-test('342. AI fallback for typed labels: session, rate limit, spend cap and item cap apply, and nothing is written to the shared caches', async () => {
+test('347. AI fallback for typed labels: session, rate limit, spend cap and item cap apply, and nothing is written to the shared caches', async () => {
   const { POST } = await import('../../src/app/api/analyze/route');
   const { NextRequest } = await import('next/server');
   const { MAX_LABEL_EVALUATIONS_PER_REQUEST: CAP, evaluateUnknownIngredients } = await import('../../src/lib/services/dynamic-ingredient-service');

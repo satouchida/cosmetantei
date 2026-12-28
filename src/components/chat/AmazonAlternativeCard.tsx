@@ -17,7 +17,6 @@ import { CautionIngredientsNote } from './CautionIngredientsNote';
 
 interface AmazonAlternativeCardProps {
   products: Product[];
-  avoidedIngredients?: string[];
   /** 楽天・Yahoo! などの価格を調べる（チャットの「楽天・Yahoo!の価格一覧を見る」と同じ） */
   onPriceLookup?: (product: Product) => void;
   busy?: boolean;
@@ -115,6 +114,9 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
                   )}
                   {p.alcoholFree && (
                     <span className={badge('neutral')}>アルコールフリー</span>
+                  )}
+                  {p.uvAbsorberFree && (
+                    <span className={badge('neutral')}>紫外線吸収剤フリー</span>
                   )}
                 </div>
                 <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />

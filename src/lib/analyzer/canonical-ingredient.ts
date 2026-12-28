@@ -11,7 +11,7 @@ export interface CanonicalIngredient {
   names: string[];
 }
 
-/** 対訳の表を読む（1行の形が違えば例外。テスト 340 が全行を読む） */
+/** 対訳の表を読む（1行の形が違えば例外。テスト 345 が全行を読む） */
 export function parseCanon(table: string): CanonicalIngredient[] {
   return table
     .split('\n')
