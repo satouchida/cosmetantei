@@ -12,7 +12,7 @@ import { withFreeOfFlags } from '../analyzer/free-of';
 import { isGeminiConfigured } from './gemini-client';
 import { isAcceptedBrand, judgeBrands } from './brand-check';
 import { translateEnglishLabels } from './ingredient-translate';
-import { mayRememberFailure } from '../server/usage';
+import { currentRefusalCount, markRefused, mayRememberFailure } from '../server/usage';
 import { logSourceTrust, mayShareWebProduct } from '../data/trusted-sites';
 import { logSourceAgreement } from './source-agreement';
 import { isSiteReadable } from './site-readers';
@@ -212,6 +212,83 @@ async function registerProducts(products: Product[], { fresh }: { fresh: boolean
   return registered;
 }
 
+// ---------- 同時に来た同じ調べものを1つにまとめる ----------
+
+interface Flight {
+  startedAt: number;
+  /** refused: 始めた人の上限などで、断られた呼び出しがあった（空の結果でも「見つからない」とは言えない） */
+  done: Promise<{ value: unknown; refused: boolean }>;
+}
+
+/** このアイソレートでいま動いている調べもの（終わったら消す。結果のキャッシュではない） */
+const inFlight = new Map<string, Flight>();
+
+/** テスト用：動いている調べものの記録を消す */
+export function clearInFlightResearchForTests(): void {
+  inFlight.clear();
+}
+
+/** task が ms までに終わればその結果、終わらなければ undefined（task は止めない） */
+async function waitUpTo<T>(task: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([task, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 同じキーの調べものが動いていれば、その結果を待つ（費用は始めた人の1回分だけ）。無ければ自分で始める。
+ * joined: ほかの要求の結果を受け取った（呼び出し側は、共有してよい製品だけを返す）
+ * - 始めた人の要求が打ち切られると、Promise は終わらないままになりうる。RUNNING_MAX_AGE_MS を過ぎたら待つのをやめて調べ直す
+ * - 始めた人が自分の上限で断られて空だったときは、待っていた人が自分の予算で調べる（1回だけ）
+ * isEmpty: 待っていた人に渡せるものが無い結果か
+ */
+export async function singleFlight<T>(
+  key: string,
+  work: () => Promise<T>,
+  isEmpty: (value: T) => boolean
+): Promise<{ value: T; joined: boolean }> {
+  let refusedFlights = 0;
+  for (;;) {
+    const current = inFlight.get(key);
+    const remaining = current ? current.startedAt + RUNNING_MAX_AGE_MS - Date.now() : 0;
+    if (!current || remaining <= 0) break;
+    const outcome = await waitUpTo(current.done, remaining);
+    if (!outcome) continue;
+    const value = outcome.value as T;
+    if (!outcome.refused || !isEmpty(value)) return { value, joined: true };
+    // 2回続けて断られたら、始めた人だけの上限ではない。待っている人が1人ずつ順に試し続けないように、ここでやめる
+    // （断られた印を付けて、呼び出し側が「見つからない」を全員分に保存しないようにする）
+    if (++refusedFlights >= 2) {
+      markRefused();
+      return { value, joined: true };
+    }
+  }
+
+  const run = async (): Promise<{ value: T; refused: boolean }> => {
+    try {
+      // この調べものの間に断られた分だけを見る（その前のお店の API などが断られただけなら、結果はそのまま使える）
+      const before = currentRefusalCount();
+      const value = await work();
+      return { value, refused: currentRefusalCount() > before };
+    } finally {
+      // 期限を過ぎて置き換えられた後なら、新しい方を消さない
+      if (inFlight.get(key) === flight) inFlight.delete(key);
+    }
+  };
+  const done = run();
+  const flight: Flight = { startedAt: Date.now(), done };
+  inFlight.set(key, flight);
+  // 始めた人が待つのをやめて返答しても、待っているほかの要求のために続ける（失敗は下の await で伝わる）
+  void runAfterResponse(done.catch(() => undefined));
+  return { value: (await done).value, joined: false };
+}
+
 // ---------- T1: 商品の調査 ----------
 
 /** 商品の調べものの結果のキャッシュのキー（v2: 医薬部外品の有効成分・「他 n成分」を読み取るようにした） */
@@ -243,16 +320,39 @@ export async function researchProducts(
   const cached = await cacheGetJSON<Product[]>(cacheKey);
   // 調べ直しを頼まれたときは、全成分が1つも無かった結果のキャッシュを使わない。
   // 同じ検索語では RETRY_COOLDOWN_SECONDS に1回まで（何度押しても、有料の調べものは増えない）
-  let usable = !!cached;
-  if (cached && retryEmpty && !hasAnyIngredients(cached) && !(await cacheGetJSON<boolean>(`${cacheKey}:retry`))) {
-    await cachePutJSON(`${cacheKey}:retry`, true, RETRY_COOLDOWN_SECONDS);
-    usable = false;
-  }
-  const shared = cached && usable ? sharedCached(cached) : null;
+  // 印は調べものの中で付ける（researchAndMark）。印があっても、その調べ直しがまだ動いていれば、一緒に結果を待つ
+  const retrying =
+    !!cached &&
+    retryEmpty &&
+    !hasAnyIngredients(cached) &&
+    (!(await cacheGetJSON<boolean>(`${cacheKey}:retry`)) || inFlight.has(cacheKey));
+  const shared = cached && !retrying ? sharedCached(cached) : null;
   if (shared) return registerProducts(await translateCachedLabels(cacheKey, shared, limit), { fresh: false });
   if (await cacheGetJSON<boolean>(`${cacheKey}:fail`)) return [];
   if (await cacheGetJSON<boolean>(`${cacheKey}:untrusted`)) return [];
 
+  const { value: found, joined } = await singleFlight(
+    cacheKey,
+    () => researchAndMark(productQuery, cacheKey, limit, retrying),
+    (r) => !r.products.some(mayShareWebProduct)
+  );
+  if (!joined) return found.products.slice(0, limit);
+  // ほかの人が始めた調べものの結果：信頼しないサイトの製品は、始めた本人にだけ返す（キャッシュから返すときと同じ）。
+  // 始めた人が登録していない製品があるときだけ、新しい製品として登録する
+  const registered = new Set(found.products.slice(0, found.registered));
+  const shareable = found.products.filter(mayShareWebProduct).slice(0, limit);
+  return registerProducts(shareable, { fresh: shareable.some((p) => !registered.has(p)) });
+}
+
+/** 調べた製品の全部と、そのうち登録した件数（先頭から） */
+interface Researched {
+  products: Product[];
+  registered: number;
+}
+
+/** 調べている間の印を付けて researchPages をする */
+async function researchAndMark(productQuery: string, cacheKey: string, limit: number, retrying: boolean): Promise<Researched> {
+  if (retrying) await cachePutJSON(`${cacheKey}:retry`, true, RETRY_COOLDOWN_SECONDS);
   // 調べている間の印（返答の後も続く調べものを、同じ検索語の次の要求がもう一度払って調べないように。isResearchRunning）
   // 値は始めた時刻（途中で打ち切られて印が消えなかったときも、RUNNING_MAX_AGE_MS を過ぎたら調べていないとみなす）
   await cachePutJSON(`${cacheKey}:running`, Date.now(), RUNNING_TTL_SECONDS);
@@ -281,13 +381,16 @@ export async function isResearchRunning(productQuery: string): Promise<boolean> 
   return typeof since === 'number' && since > 0 && Date.now() - since < RUNNING_MAX_AGE_MS;
 }
 
-/** researchProducts の、ページを調べて保存する部分（キャッシュに無かったとき） */
-async function researchPages(productQuery: string, cacheKey: string, limit: number): Promise<Product[]> {
+/**
+ * researchProducts の、ページを調べて保存する部分（キャッシュに無かったとき）。
+ * 登録するのは limit 件までで、残りも返す（もっと多く頼んだ、待っている要求のため）
+ */
+async function researchPages(productQuery: string, cacheKey: string, limit: number): Promise<Researched> {
   const pages = await searchAndReadProducts(`${productQuery} 全成分`, productQuery, { matchTarget: true });
   // 一時的な失敗（検索・Gemini のエラー等）は「見つからなかった」としてキャッシュしない。しばらく同じ検索をしない印だけ付ける
   if (!pages) {
     await rememberResearchFailure(cacheKey);
-    return [];
+    return { products: [], registered: 0 };
   }
   const candidates = await Promise.all(pages.map(toProduct));
   const real = await keepRealBrands(candidates);
@@ -314,7 +417,9 @@ async function researchPages(productQuery: string, cacheKey: string, limit: numb
     // （少しの間同じ検索をしない。毎日の自動の保存は、見つからなかった14日の印ではなく、短い印にする）
     await rememberResearchFailure(cacheKey);
   }
-  return registerProducts(markUnshared(unique.slice(0, limit)), { fresh: true });
+  const marked = markUnshared(unique);
+  const registered = await registerProducts(marked.slice(0, limit), { fresh: true });
+  return { products: [...registered, ...marked.slice(limit)], registered: registered.length };
 }
 
 // ---------- T3: 代わりの商品の候補 ----------
@@ -334,6 +439,13 @@ export async function researchAlternativeCandidates(query: string, target: strin
   if (shared) return registerProducts(await translateCachedLabels(cacheKey, shared, shared.length), { fresh: false });
   if (await cacheGetJSON<boolean>(`${cacheKey}:fail`)) return [];
 
+  // 返すのは共有してよい製品だけなので、待っていた要求にも同じ結果を返す（配列は別にする）
+  const { value } = await singleFlight(cacheKey, () => researchAlternativePages(query, target, cacheKey), (r) => r.length === 0);
+  return [...value];
+}
+
+/** researchAlternativeCandidates の、ページを調べて保存する部分（キャッシュに無かったとき） */
+async function researchAlternativePages(query: string, target: string, cacheKey: string): Promise<Product[]> {
   const pages = await searchAndReadProducts(query, target);
   if (!pages) {
     await rememberResearchFailure(cacheKey);
@@ -382,6 +494,19 @@ async function searchForBarcode(barcode: string): Promise<WebSearchItem[] | null
 export async function researchBarcode(barcode: string): Promise<Product | null | undefined> {
   if (!isGeminiConfigured() || !/^[0-9]{8,14}$/.test(barcode)) return undefined;
 
+  // 先頭の 0 の有無は同じバーコード
+  const { value, joined } = await singleFlight(
+    `barcode:${barcode.replace(/^0+/, '')}`,
+    () => researchBarcodePages(barcode),
+    (r) => !r || !mayShareWebProduct(r)
+  );
+  // 信頼しないサイトの製品は、始めた本人にだけ返す。見つからなかったのではないので null にしない
+  // （null だと、呼び出し側が全員分の「見つからない」を保存する）
+  return joined && value && !mayShareWebProduct(value) ? undefined : value;
+}
+
+/** researchBarcode の、検索してページを読む部分 */
+async function researchBarcodePages(barcode: string): Promise<Product | null | undefined> {
   // バーコードの数字そのものが書かれた検索結果だけを読む（関係のないページに Gemini のトークンを使わない）
   const items = await searchForBarcode(barcode);
   if (!items) return undefined;

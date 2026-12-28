@@ -5876,3 +5876,188 @@ test('341. the chat area scrolls instead of cutting off its content when the not
     /isTrayVisible && field && document\.activeElement === field\) field\.closest\('form'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/,
   );
 });
+
+test('345. Overlapping web research for the same product, alternative query or barcode runs once per isolate: followers pay nothing, get their own limit, never receive another user\'s untrusted products, and a failed, refused or cut-off research does not block the next one', async () => {
+  const research = await import('../../src/lib/services/web-research');
+  const { withUsageRoute, currentRequestSpendMicros, markRefused, mayRememberFailure } = await import('../../src/lib/server/usage');
+  const { researchProducts, researchAlternativeCandidates, researchBarcode, singleFlight } = research;
+  const originalFetch = globalThis.fetch;
+  const realNow = Date.now;
+  const savedMode = process.env.TRUSTED_SITES_MODE;
+  const list = ['水', 'グリセリン', 'BG', 'スクワラン'];
+  const page = (sourceUrl: string, name: string, extra = {}) => ({ sourceUrl, brand: 'キュレル', name, category: 'toner', ingredients: list, ingredientsFoundOnPage: true, ...extra });
+  const setup = (pages: ReturnType<typeof page>[], title = '') => {
+    const urls = [...new Set(pages.map((p) => p.sourceUrl))];
+    const web = fakeWebSearchAI(() => urls.map((url) => ({ url, title })));
+    const gemini = fakeGeminiPageReader(pages, urls);
+    globalThis.fetch = gemini.fetchFn;
+    return { ...web, prompts: gemini.prompts };
+  };
+  /** 1つの要求として呼び、結果とその要求の費用を返す */
+  const asRequest = <T,>(fn: () => Promise<T>) =>
+    withUsageRoute('test', async () => {
+      const value = await fn();
+      return { value, spent: currentRequestSpendMicros() };
+    })();
+  setGatewayEnv();
+  try {
+    // --- 商品：3つの要求で1回。件数はそれぞれ ---
+    const site = 'https://www.kao.co.jp/curel/t345/';
+    const names = ['テスト345 化粧水 しっとり', 'テスト345 化粧水 さっぱり', 'テスト345 化粧水 とてもしっとり'];
+    const many = setup(names.map((n) => page(site, n)));
+    const [one, all, again] = await withCloudflareEnv({ AI: many.AI }, () =>
+      Promise.all([
+        asRequest(() => researchProducts('キュレル テスト345 化粧水', 1)),
+        asRequest(() => researchProducts('キュレル　テスト３４５ 化粧水', 4)),
+        asRequest(() => researchProducts('キュレル テスト345 化粧水', 2, { retryEmpty: true })),
+      ])
+    );
+    assert.strictEqual(many.searches.length, 1);
+    assert.strictEqual(many.prompts.length, 1);
+    assert.deepStrictEqual([one, all, again].map((r) => r.value.length), [1, 3, 2]);
+    assert.strictEqual([one, all, again].filter((r) => r.spent > 0).length, 1, 'Only the leader reserves spend');
+
+    // --- 全成分の無い結果がキャッシュにあるときの、同時の調べ直し（retryEmpty）も1回 ---
+    const blank = setup([page('https://www.kao.co.jp/curel/t345-blank/', 'テスト345 乳液', { ingredients: [], ingredientsFoundOnPage: false })]);
+    await withCloudflareEnv({ AI: blank.AI }, () => researchProducts('キュレル テスト345 乳液'));
+    assert.strictEqual(blank.searches.length, 1);
+    const filled = setup([page('https://www.kao.co.jp/curel/t345-filled/', 'テスト345 乳液')]);
+    const retries = await withCloudflareEnv({ AI: filled.AI }, () =>
+      Promise.all([1, 2].map(() => researchProducts('キュレル テスト345 乳液', 4, { retryEmpty: true })))
+    );
+    assert.strictEqual(filled.searches.length, 1);
+    for (const r of retries) assert.deepStrictEqual(r[0]?.ingredients, list);
+    // 印が付いた後に来た調べ直しも、動いている調べものの結果を待つ
+    const late = setup([page('https://www.kao.co.jp/curel/t345-late/', 'テスト345 美容液', { ingredients: [], ingredientsFoundOnPage: false })]);
+    await withCloudflareEnv({ AI: late.AI }, () => researchProducts('キュレル テスト345 美容液'));
+    const lateFilled = setup([page('https://www.kao.co.jp/curel/t345-late2/', 'テスト345 美容液')]);
+    const fetchPage = globalThis.fetch;
+    globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+      await new Promise((r) => setTimeout(r, 60));
+      return fetchPage(...args);
+    }) as typeof fetch;
+    const staggered = await withCloudflareEnv({ AI: lateFilled.AI }, () =>
+      Promise.all([0, 30].map(async (ms) => {
+        await new Promise((r) => setTimeout(r, ms));
+        return researchProducts('キュレル テスト345 美容液', 4, { retryEmpty: true });
+      }))
+    );
+    assert.strictEqual(lateFilled.searches.length, 1);
+    for (const r of staggered) assert.deepStrictEqual(r[0]?.ingredients, list);
+
+    // --- 代わりの商品 ---
+    const alt = setup([page('https://www.kao.co.jp/curel/t345-alt/', 'テスト345 代わりの化粧水')]);
+    const alts = await withCloudflareEnv({ AI: alt.AI }, () =>
+      Promise.all([1, 2, 3].map(() => asRequest(() => researchAlternativeCandidates('テスト345 無添加 化粧水', '化粧水'))))
+    );
+    assert.strictEqual(alt.searches.length, 1);
+    assert.strictEqual(alt.prompts.length, 1);
+    assert.strictEqual(alts[0].value.length, 1);
+    for (const a of alts) assert.deepStrictEqual(a.value, alts[0].value);
+    assert.strictEqual(alts.filter((r) => r.spent > 0).length, 1);
+
+    // --- バーコード：先頭の 0 の有無は同じ ---
+    const bar = setup([page('https://www.kao.co.jp/curel/t345-jan/', 'テスト345 バーコード', { barcode: '4900000003391' })], '4900000003391');
+    const codes = await withCloudflareEnv({ AI: bar.AI }, () =>
+      Promise.all(['4900000003391', '04900000003391'].map((c) => asRequest(() => researchBarcode(c))))
+    );
+    assert.strictEqual(bar.searches.length, 1);
+    assert.strictEqual(bar.prompts.length, 1);
+    assert.ok(codes[0].value?.id);
+    assert.strictEqual(codes[1].value?.id, codes[0].value?.id);
+    assert.strictEqual(codes.filter((r) => r.spent > 0).length, 1);
+
+    // --- 信頼しないサイトの製品は、始めた本人だけ ---
+    process.env.TRUSTED_SITES_MODE = 'enforce';
+    const bad = setup([page('https://unknown-shop.example.com/t345', 'テスト345 他店', { barcode: '4900000003384' })], '4900000003384');
+    await withCloudflareEnv({ AI: bad.AI }, async () => {
+      const [mine, theirs] = await Promise.all([researchProducts('キュレル テスト345 他店'), researchProducts('キュレル テスト345 他店')]);
+      assert.deepStrictEqual(mine.map((p) => p.sharedSource), [false]);
+      assert.deepStrictEqual(theirs, []);
+      assert.strictEqual(bad.searches.length, 1);
+      const [myCode, theirCode] = await Promise.all([researchBarcode('4900000003384'), researchBarcode('4900000003384')]);
+      assert.strictEqual(myCode?.sharedSource, false);
+      assert.strictEqual(theirCode, undefined, 'Not null: null would be saved as "not found" for everyone');
+      assert.strictEqual(bad.searches.length, 2);
+    });
+    process.env.TRUSTED_SITES_MODE = savedMode;
+
+    // --- 検索の失敗：まとめて空。終われば、次の要求は調べ直せる ---
+    const failing = fakeWebSearchAI(() => new Error('down'));
+    const failed = await withCloudflareEnv({ AI: failing.AI }, () => Promise.all([researchBarcode('4900000003377'), researchBarcode('4900000003377')]));
+    assert.deepStrictEqual(failed, [undefined, undefined]);
+    assert.strictEqual(failing.searches.length, 2, 'One pipeline: each provider once');
+    const recovered = setup([page('https://www.kao.co.jp/curel/t345-r/', 'テスト345 復旧', { barcode: '4900000003377' })], '4900000003377');
+    assert.ok(await withCloudflareEnv({ AI: recovered.AI }, () => researchBarcode('4900000003377')));
+
+    // --- singleFlight：例外は全員に伝わり、記録は消える ---
+    const never = () => false;
+    let runs = 0;
+    const boom = async () => {
+      runs++;
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('boom');
+    };
+    const settled = await Promise.allSettled([singleFlight('t345:boom', boom, never), singleFlight('t345:boom', boom, never)]);
+    assert.deepStrictEqual(settled.map((r) => r.status), ['rejected', 'rejected']);
+    assert.strictEqual(runs, 1);
+    assert.deepStrictEqual(await singleFlight('t345:boom', async () => 'ok', never), { value: 'ok', joined: false });
+
+    // --- 始めた人が自分の上限で断られて空なら、待っていた人が自分の予算で調べる（待っていた人どうしは1回） ---
+    let retried = 0;
+    const empty = (v: string[]) => v.length === 0;
+    const refusedLeader = withUsageRoute('test', () => singleFlight('t345:refused', async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      markRefused('client');
+      return [] as string[];
+    }, empty))();
+    const follower = () => withUsageRoute('test', () => singleFlight('t345:refused', async () => {
+      retried++;
+      await new Promise((r) => setTimeout(r, 5));
+      return ['found'];
+    }, empty))();
+    const afterRefusal = await Promise.all([refusedLeader, follower(), follower()]);
+    assert.deepStrictEqual(afterRefusal.map((r) => r.value), [[], ['found'], ['found']]);
+    assert.strictEqual(retried, 1);
+
+    // --- 調べる前に断られていただけなら（お店の API など）、空の結果もそのまま使う ---
+    let extra = 0;
+    const earlier = withUsageRoute('test', () => {
+      markRefused();
+      return singleFlight('t345:earlier', async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return [] as string[];
+      }, empty);
+    })();
+    const waiting = singleFlight('t345:earlier', async () => { extra++; return ['x']; }, empty);
+    assert.deepStrictEqual((await Promise.all([earlier, waiting])).map((r) => r.value), [[], []]);
+    assert.strictEqual(extra, 0);
+
+    // --- だれが試しても断られるとき：待っている人が1人ずつ試し続けない。「見つからない」も保存させない ---
+    let attempts = 0;
+    const capped = () => withUsageRoute('test', async () => {
+      await singleFlight('t345:capped', async () => {
+        attempts++;
+        await new Promise((r) => setTimeout(r, 5));
+        markRefused('minute');
+        return [] as string[];
+      }, empty);
+      return mayRememberFailure();
+    })();
+    assert.deepStrictEqual(await Promise.all([1, 2, 3, 4, 5].map(capped)), [false, false, false, false, false]);
+    assert.strictEqual(attempts, 2);
+
+    // --- 打ち切られて終わらない調べもの：待つのは期限まで。その後は調べ直す ---
+    Date.now = () => realNow() - 59_950;
+    void singleFlight('t345:stuck', () => new Promise<string>(() => {}), never);
+    Date.now = realNow;
+    const unstuck = await Promise.all([1, 2].map(() => singleFlight('t345:stuck', () => new Promise<string>((r) => setTimeout(() => r('fresh'), 50)), never)));
+    assert.deepStrictEqual(unstuck.map((r) => r.value), ['fresh', 'fresh']);
+    assert.strictEqual(unstuck.filter((r) => !r.joined).length, 1);
+  } finally {
+    Date.now = realNow;
+    process.env.TRUSTED_SITES_MODE = savedMode;
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+  }
+});
