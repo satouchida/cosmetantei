@@ -47,11 +47,14 @@ function canonIndex(): Map<string, CanonicalIngredient> {
 const HANGUL_THEN_LATIN = /^([^a-z]*[가-힣])([a-z][^가-힣]*)$/;
 const LATIN_THEN_HANGUL = /^([^가-힣]*[a-z.])([가-힣][^a-z]*)$/;
 
-/** 正規化した名前から、言語によらない成分を探す。2つの言語を並べた表記は、どちらも同じ成分のときだけ */
+/** 名前の後ろの配合量（「Niacinamide 4%」「변성알코올(5%)」「20,000ppm」を正規化したもの） */
+const TRAILING_AMOUNT = /[\d.,]{1,10}(?:%|ppm|ppb)$/;
+
+/** 正規化した名前から、言語によらない成分を探す。配合量は除く。2つの言語を並べた表記は、どちらも同じ成分のときだけ */
 export function canonicalIngredientByName(norm: string): CanonicalIngredient | undefined {
   if (!norm) return undefined;
   const byName = canonIndex();
-  const found = byName.get(lookupKey(norm));
+  const found = byName.get(lookupKey(norm)) ?? byName.get(lookupKey(norm.replace(TRAILING_AMOUNT, '')));
   if (found || !hasHangul(norm)) return found;
   const pair = HANGUL_THEN_LATIN.exec(norm) ?? LATIN_THEN_HANGUL.exec(norm);
   if (!pair) return undefined;
@@ -69,4 +72,11 @@ export function japaneseNameFor(norm: string): string | undefined {
   if (JAPANESE.test(norm)) return undefined;
   const found = canonicalIngredientByName(norm);
   return found && normalizeIngredientName(found.nameJa) !== norm ? found.nameJa : undefined;
+}
+
+/** 日本語の名前で書かれた表（化粧品基準・表示指定成分）を引くための、正規化した名前。対訳のある英語・韓国語の名前は日本の表示名称にする */
+export function japaneseKey(rawName: string): string {
+  const norm = normalizeIngredientName(rawName);
+  const nameJa = japaneseNameFor(norm);
+  return nameJa ? normalizeIngredientName(nameJa) : norm;
 }

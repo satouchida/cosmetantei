@@ -2,6 +2,7 @@ import { QUASI_DRUG_LABEL_REFERENCES, WHEAT_LABEL_REFERENCES } from '../data/ing
 import { ProductIdentity } from '../search/product-identity';
 import { getOrGenerateIngredientExplanation } from '../services/dynamic-ingredient-service';
 import { abbreviateIngredientName, isWheatDerivedName, normalizeIngredientName } from '../utils/ingredient-name';
+import { japaneseKey } from './canonical-ingredient';
 import { findStandardEntry, productUseType, standardLabelNotes, standardNote } from './jp-standards';
 import { designatedNote, findDesignatedEntry } from './jp-designated';
 import { COSMETIC_STANDARD_REFERENCE, StandardEntry } from '../data/cosmetic-standards-jp';
@@ -106,7 +107,8 @@ function rateIngredients(product: Product, aiEvaluations?: Map<string, KnownIngr
       matched.riskLevel === 'moderate_irritant' ||
       matched.riskLevel === 'active_caution';
 
-    const norm = normalizeIngredientName(raw);
+    // 化粧品基準は日本語の名前で引く（英語・韓国語の名前は、対訳の表示名称で）
+    const norm = japaneseKey(raw);
     const standardEntry = product.isQuasiDrug ? undefined : findStandardEntry(norm, abbreviateIngredientName(norm));
     const jpStandard = standardEntry ? standardNote(standardEntry, useType) : undefined;
     if (standardEntry && jpStandard) standardFound.push({ rawName: raw, entry: standardEntry, note: jpStandard });

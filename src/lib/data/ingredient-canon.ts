@@ -7,7 +7,7 @@
  * - 韓国語の新旧のつづり（다이/디・글라이콜/글리콜 等）は、照合のときにそろえる（foldHangulSpelling）ので両方は書かない
  * - 広く使われる基剤と、成分DBの成分だけを、一般的な知識から1つずつ書いている。日本化粧品工業会の成分表示名称リストは
  *   写さない（サイトポリシーにより無断の複製・加工ができない。label-parser.ts と同じ）
- * - 同じ名前を2つの行に書かない（テスト 345 で確かめる）
+ * - 同じ名前を2つの行に書かない（テスト 347 で確かめる）
  */
 export const INGREDIENT_CANON = `
 水|精製水 ; Water|Aqua|Eau|Water/Aqua|Aqua/Water|Water/Aqua/Eau|Aqua/Water/Eau|Purified Water|Deionized Water ; 정제수|물|증류수|탈이온수|이온교환수

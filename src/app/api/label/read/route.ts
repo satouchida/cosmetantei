@@ -9,7 +9,7 @@ import { spendLimitMessage } from '@/lib/spend-limit';
 const MAX_LABEL_REQUEST_BYTES = Math.ceil((MAX_LABEL_IMAGE_BYTES * 4) / 3) + 1024;
 
 /**
- * 成分表示の写真を文字に起こす。結果はブラウザでユーザーが確認・修正してから分析する。
+ * 成分表示の写真を文字に起こす（海外の成分表示は日本語にし、元の表記も返す）。結果はブラウザでユーザーが確認・修正してから分析する。
  * 写真と結果は保存しない
  */
 async function handlePost(request: NextRequest) {
@@ -37,7 +37,7 @@ async function handlePost(request: NextRequest) {
   }
 
   const result = await readLabelImage(image);
-  if ('text' in result) return NextResponse.json({ text: result.text });
+  if ('text' in result) return NextResponse.json(result);
   if (result.error === 'not_found') {
     return NextResponse.json(
       { error: '写真から成分表示を見つけられませんでした。成分表示の部分を大きく、明るく写してください。' },

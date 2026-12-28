@@ -76,6 +76,8 @@ export function useLabelReader({ text, name, brand, category, setText, setName, 
   // 最後に選んだ写真（読み取りに失敗したとき「もう一度読み取る」で使う。送ったあとも保存はしない）
   const lastPhotoRef = useRef<File | null>(null);
   const [canRetryPhoto, setCanRetryPhoto] = useState(false);
+  // 日本語にした成分表示の、パッケージの元の表記（見比べるため。分析には送らない）
+  const [originalText, setOriginalText] = useState('');
   // 写真はサーバーで読むので、送る前に利用規約・Cookie の使用への同意を確かめる（ChatContainer の確認画面）
   const ensureConsent = useEnsureConsent();
 
@@ -112,15 +114,27 @@ export function useLabelReader({ text, name, brand, category, setText, setName, 
         body: JSON.stringify({ image: { mimeType: 'image/jpeg', data } }),
         signal: controller.signal,
       }, { timeoutMs: 60_000 });
-      const body = (await res.json().catch(() => null)) as { text?: string; error?: string } | null;
+      const body = (await res.json().catch(() => null)) as {
+        text?: string;
+        originalText?: string;
+        translated?: boolean;
+        countMismatch?: boolean;
+        error?: string;
+      } | null;
       if (controller.signal.aborted) return;
       if (res.ok && body?.text) {
         // 読み取れたら写真は持たない（もう一度読み取る必要は無い）
         lastPhotoRef.current = null;
         setText(body.text.slice(0, MAX_TEXT_LENGTH));
+        // 日本語の成分表示なら空（前の写真の元の表記を残さない）
+        setOriginalText(body.translated && body.originalText ? body.originalText : '');
         setNotice({
           kind: 'info',
-          text: '写真から読み取りました。パッケージと見比べて、違うところがあれば直してから「分析する」を押してください。',
+          text: body.countMismatch
+            ? '海外の成分表示を日本語の成分名にしましたが、成分の数が元の表記と合いません。抜けている成分がないか、下の元の表記やパッケージと見比べて、直してから「分析する」を押してください。'
+            : body.translated
+            ? '海外の成分表示を日本語の成分名にしました。訳が違うことがあるので、パッケージと見比べて、違うところがあれば直してから「分析する」を押してください。'
+            : '写真から読み取りました。パッケージと見比べて、違うところがあれば直してから「分析する」を押してください。',
         });
       } else {
         setNotice({ kind: 'error', text: body?.error || readFailureMessage(res.status) });
@@ -152,7 +166,7 @@ export function useLabelReader({ text, name, brand, category, setText, setName, 
     e.preventDefault();
     if (!text.trim() || isReading) return;
     setNotice(null);
-    const submitted = { text, name, brand, category };
+    const submitted = { text, name, brand, category, originalText };
     const ok = await onSubmit({
       text: text.trim(),
       name: name.trim() || undefined,
@@ -170,6 +184,7 @@ export function useLabelReader({ text, name, brand, category, setText, setName, 
       setNotice(null);
       // 待っている間に開き直して入力し直した内容は消さない
       setText((current) => (current === submitted.text ? '' : current));
+      setOriginalText((current) => (current === submitted.originalText ? '' : current));
       setName((current) => (current === submitted.name ? '' : current));
       setBrand((current) => (current === submitted.brand ? '' : current));
       setCategory((current) => (current === submitted.category ? '' : current));
@@ -180,5 +195,7 @@ export function useLabelReader({ text, name, brand, category, setText, setName, 
     setNotice((prev) => (prev?.kind === 'error' ? null : prev));
   };
 
-  return { isReading, notice, canRetryPhoto, clearError, close, handlePhoto, retryPhoto, submit };
+  const clearOriginalText = () => setOriginalText('');
+
+  return { isReading, notice, canRetryPhoto, originalText, clearOriginalText, clearError, close, handlePhoto, retryPhoto, submit };
 }

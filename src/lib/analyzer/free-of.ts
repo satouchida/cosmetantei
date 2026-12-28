@@ -1,5 +1,6 @@
 import { Product } from '../types';
-import { normalizeIngredientName } from '../utils/ingredient-name';
+import { hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
+import { canonicalIngredientByName } from './canonical-ingredient';
 import { findMatchingKnownIngredient, isPlaceholderIngredient, labelIngredients } from './ingredient-match';
 import { isUvAbsorberName } from './uv-absorber';
 
@@ -12,7 +13,7 @@ export type FreeOfFlags = Pick<Product, 'fragranceFree' | 'alcoholFree' | 'uvAbs
  * 成分DBの項目を変えたのに版を上げていないと知らせる）。label-parser.ts の LABEL_FORMAT と同じ考え方
  * 1: 2026-12-19 一覧に印の版を持たせ始めた
  * 2: 2026-12-28 「紫外線吸収剤フリー」の印（uvAbsorberFree）を足した
- * 3: 2026-12-28 韓国語の名前（「향료」「에탄올」「호모살레이트」）も照合する（それまでは「無香料」などの印が付いた）
+ * 3: 2026-12-28 韓国語の名前（「향료」「에탄올」「호모살레이트」）も照合する（それまでは「無香料」などの印が付いた）。対訳の無い韓国語の名前があれば「含まない」としない
  */
 export const FREE_OF_FORMAT = 3;
 
@@ -38,16 +39,20 @@ export function freeOfFlags(product: Product): FreeOfFlags {
   }
   let hasFragrance = false;
   let hasAlcohol = false;
+  // 韓国語の名前のうち、成分DBにも対訳にも無いもの。香料・アルコール・紫外線吸収剤かもしれないので「含まない」と言わない
+  let hasUnreadName = false;
   let hasUvAbsorber = false;
   for (const { raw } of labelIngredients(product)) {
     hasUvAbsorber ||= isUvAbsorberName(raw);
-    if (!MAY_BE_FRAGRANCE_OR_ALCOHOL.test(normalizeIngredientName(raw))) continue;
+    const norm = normalizeIngredientName(raw);
+    if (!MAY_BE_FRAGRANCE_OR_ALCOHOL.test(norm)) continue;
     const known = findMatchingKnownIngredient(raw);
+    if (!known && hasHangul(norm) && !canonicalIngredientByName(norm)) hasUnreadName = true;
     if (known?.id === 'fragrance') hasFragrance = true;
     if (known?.category === 'drying_alcohol') hasAlcohol = true;
   }
   // 「他 n成分」（名前の書かれていない成分）がある表示では、含まないとは言えない。含むことは分かる
-  const free = (has: boolean) => (has ? false : (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
+  const free = (has: boolean) => (has ? false : hasUnreadName || (product.undisclosedIngredientCount ?? 0) > 0 ? undefined : true);
   return { fragranceFree: free(hasFragrance), alcoholFree: free(hasAlcohol), uvAbsorberFree: free(hasUvAbsorber) };
 }
 
