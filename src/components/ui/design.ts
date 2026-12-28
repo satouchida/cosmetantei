@@ -58,6 +58,17 @@ export const busyLook =
 export const iconButton =
   'w-12 h-12 shrink-0 inline-flex items-center justify-center rounded-full text-ink hover:bg-surface-container active:bg-surface-container-high transition-colors';
 
+// 横に並べるバー（上のバー・登録状況のバー）：文字を 200% にしても切らずに折り返す（WCAG 1.4.4）。
+// 文字は rem で大きくなり、タップ領域・アイコン・すき間は px で決めて大きくしない（文字の場所を残すため）
+/** バーの入れ物：1行に入らなければ、後ろのボタンを次の行へ送る。高さは min-h で決める（h で固定しない） */
+export const wrapBar = 'flex flex-wrap items-center justify-between gap-x-[8px] gap-y-[4px]';
+/** バーの前半（アイコン + 文字）。basis-* と一緒に使う：残りの幅が basis より狭いときだけ、ボタンが次の行へ移る */
+export const wrapBarLead = 'flex items-center gap-[8px] grow min-w-0';
+/** バーの文字：省略記号で切らずに折り返す */
+export const wrapBarText = 'min-w-0 break-keep text-balance [overflow-wrap:anywhere]';
+/** タップ領域の最小：文字の大きさによらず 48px */
+export const touchTarget = 'min-h-[48px] min-w-[48px]';
+
 /** 文中のリンク */
 export const textLink = 'underline underline-offset-2 text-sage-700 hover:text-sage-900';
 

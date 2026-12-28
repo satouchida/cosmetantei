@@ -2286,7 +2286,7 @@ test('62. Label photos: only real JPEG/PNG/WebP within the size limit; Gemini tr
   }
 });
 
-test('340. Foreign labels: Korean headings are stripped, and shared ingredients match across languages', async () => {
+test('345. Foreign labels: Korean headings are stripped, and shared ingredients match across languages', async () => {
   const { parseIngredientLabel } = await import('../../src/lib/analyzer/label-parser');
   const { productFromLabel } = await import('../../src/lib/services/label-reader');
   const { hasCredibleList } = await import('../../src/lib/analyzer/ingredient-match');
@@ -2342,14 +2342,14 @@ test('340. Foreign labels: Korean headings are stripped, and shared ingredients 
     ['변성알코올(5%)', '変性アルコール'], ['나이아신아마이드(20,000ppm)', 'ナイアシンアミド'], ['Niacinamide 4%', 'ナイアシンアミド'], ['정제수(Water)', '水'],
   ]) assert.strictEqual(ingredientMatchKey(name), key);
   const flags = async (text: string) => {
-    const { fragranceFree, alcoholFree } = await label('印', text);
-    return [fragranceFree, alcoholFree];
+    const { fragranceFree, alcoholFree, uvAbsorberFree } = await label('印', text);
+    return [fragranceFree, alcoholFree, uvAbsorberFree];
   };
   for (const alcohol of ['변성알코올(5%)', '에틸알코올', '이소프로필알코올']) {
-    assert.deepStrictEqual(await flags(`정제수, 글리세린, ${alcohol}`), [true, false], alcohol);
+    assert.deepStrictEqual(await flags(`정제수, 글리세린, ${alcohol}`), [true, false, true], alcohol);
   }
-  assert.deepStrictEqual(await flags('정제수, 글리세린, 라벤더오일'), [undefined, undefined]);
-  assert.deepStrictEqual(await flags('정제수, 글리세린, 카보머'), [true, true]);
+  assert.deepStrictEqual(await flags('정제수, 글리세린, 라벤더오일'), [undefined, undefined, undefined]);
+  assert.deepStrictEqual(await flags('정제수, 글리세린, 카보머'), [true, true, true]);
 
   // 名前の全体が一致するときだけ。別の成分と、商品名・文章の正規化は変えない
   assert.strictEqual(ingredientMatchKey('Dimethicone Crosspolymer'), 'dimethiconecrosspolymer');

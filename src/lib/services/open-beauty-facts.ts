@@ -17,6 +17,23 @@ import { firstObfPlainText, obfDescription, obfLabelFields, obfPlainText } from 
 const OBF_TIMEOUT_MS = 4_000;
 
 /**
+ * 検索で受け取る項目（下で読む項目だけ。指定しないと製品ごとに全項目が返り、応答が大きく遅くなる）。
+ * 読む項目を増やすときは、ここにも足す（足さないと undefined になる）
+ */
+const OBF_SEARCH_FIELDS = [
+  'code',
+  'product_name_ja',
+  'product_name',
+  'product_name_en',
+  'brands',
+  'brand',
+  'ingredients_text_ja',
+  'ingredients_text',
+  'generic_name_ja',
+  'generic_name',
+].join(',');
+
+/**
  * 1. Open Beauty Facts API から実在コスメを検索
  */
 export async function searchOpenBeautyFacts(query: string, limit = 4): Promise<Product[]> {
@@ -31,7 +48,7 @@ export async function searchOpenBeautyFacts(query: string, limit = 4): Promise<P
 
     const url = `https://world.openbeautyfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(
       clean
-    )}&search_simple=1&action=process&json=1&page_size=${limit}`;
+    )}&search_simple=1&action=process&json=1&page_size=${limit}&fields=${OBF_SEARCH_FIELDS}`;
 
     const res = await fetch(url, {
       headers: {

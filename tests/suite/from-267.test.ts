@@ -694,7 +694,7 @@ test('274. アルコールフリーの印: every drying alcohol in the ingredien
   const flags = (ingredients: string[]) => freeOfFlags(verifiedProduct({ name: 't274 ローション', category: 'toner', ingredients }));
 
   for (const name of ['イソプロパノール', 'イソプロピルアルコール', 'Isopropyl Alcohol']) {
-    assert.deepStrictEqual(flags(['水', 'BG', name]), { fragranceFree: true, alcoholFree: false }, name);
+    assert.deepStrictEqual(flags(['水', 'BG', name]), { fragranceFree: true, alcoholFree: false, uvAbsorberFree: true }, name);
   }
   // Every name and alias of every drying alcohol in the database clears the badge (a new entry must pass the name filter too)
   const dryingAlcohols = KNOWN_INGREDIENTS.filter((k) => k.category === 'drying_alcohol');
@@ -706,6 +706,7 @@ test('274. アルコールフリーの印: every drying alcohol in the ingredien
   assert.deepStrictEqual(flags(['水', 'セテアリルアルコール', 'ベヘニルアルコール', 'Cetyl Alcohol', 'フェノキシエタノール', 'トリエタノールアミン']), {
     fragranceFree: true,
     alcoholFree: true,
+    uvAbsorberFree: true,
   });
   // An essential oil is not 香料 on the label (無香料 follows the label; test 23 keeps it off alternatives separately)
   assert.strictEqual(flags(['水', 'ラベンダー油']).fragranceFree, true);
@@ -990,7 +991,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
     appendLocalExchange: record('appendLocalExchange'),
     focusInput: record('focusInput'),
   };
-  const welcome = { id: 'welcome-1', role: 'assistant' as const, content: '', timestamp: 0 };
+  const welcome = { id: 'welcome-1', role: 'assistant' as const, content: '' };
   dispatchQuickReply(RUN_SAMPLE_LABEL, welcome, handlers);
   assert.deepStrictEqual(calls, [`sample:${RUN_SAMPLE_LABEL}`]);
   calls.length = 0;
@@ -2219,7 +2220,7 @@ test('306. the search box is read aloud with the words it shows, and the header 
   // ヘッダーのボタン：比較リストの帯・引き出しと同じアイコン。☰（Menu）は使わない
   const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
   assert.ok(header.includes("import { ClipboardList, FileText, ScanBarcode } from 'lucide-react';"));
-  assert.ok(header.includes('<ClipboardList className="w-6 h-6" aria-hidden />'));
+  assert.ok(header.includes('<ClipboardList className="w-[24px] h-[24px]" aria-hidden />'));
   assert.ok(!/\bMenu\b/.test(header.replace(/\/\*[\s\S]*?\*\//g, '')));
   for (const f of ['src/components/chat/RoutineSummaryBar.tsx', 'src/components/routine/RoutineSidebar.tsx']) {
     assert.ok(readFileSync(f, 'utf8').includes('<ClipboardList'), f);
@@ -3092,6 +3093,56 @@ test('323. Open Beauty Facts fields are checked before they are saved or shown, 
   }
 });
 
+test('340. Open Beauty Facts requests ask only for the fields the code reads (fields=): name search and barcode lookup each send their full list, and every product field they read is in it, so a newly read field cannot be silently missing from the response', async () => {
+  const { searchOpenBeautyFacts } = await import('../../src/lib/services/open-beauty-facts');
+  const { fetchObfProduct } = await import('../../src/lib/services/search-barcode-service');
+  const common = ['product_name_ja', 'product_name', 'product_name_en', 'generic_name_ja', 'generic_name', 'brands', 'brand', 'ingredients_text_ja', 'ingredients_text'];
+  const searchFields = [...common, 'code'].sort();
+  const productFields = [...common, 'ingredients', 'image_front_url', 'image_url'].sort();
+
+  // コードが読んだ項目の名前を集める製品（JSON にすると集められないので、json() でそのまま渡す）
+  const recordReads = (product: Record<string, unknown>, reads: Set<string>) =>
+    new Proxy(product, {
+      get(target, key, receiver) {
+        if (typeof key === 'string') reads.add(key);
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const searchReads = new Set<string>();
+  const productReads = new Set<string>();
+  // 名前とブランドのほかは空：「||」の後ろの項目も読まれる
+  const product = { product_name_en: 'T340 Lotion', brand: 'T340' };
+  const requests: URL[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.hostname !== 'world.openbeautyfacts.org') return new Response('unexpected', { status: 500 });
+    requests.push(url);
+    const body = url.pathname === '/cgi/search.pl'
+      ? { products: [recordReads(product, searchReads)] }
+      : { status: 1, product: recordReads(product, productReads) };
+    return { ok: true, status: 200, json: async () => body } as unknown as Response;
+  }) as typeof fetch;
+  try {
+    assert.strictEqual((await searchOpenBeautyFacts('T340 化粧水', 3))[0]?.name, 'T340 Lotion');
+    assert.strictEqual((await fetchObfProduct('4900000003401'))?.name, 'T340 Lotion');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepStrictEqual(requests.map((u) => u.pathname), ['/cgi/search.pl', '/api/v2/product/4900000003401.json']);
+  const [search, barcode] = requests;
+  assert.deepStrictEqual(search.searchParams.get('fields')?.split(',').sort(), searchFields);
+  assert.deepStrictEqual(barcode.searchParams.get('fields')?.split(',').sort(), productFields);
+  // ほかの検索の条件はそのまま
+  assert.strictEqual(search.searchParams.get('search_terms'), 'T340 化粧水');
+  assert.strictEqual(search.searchParams.get('page_size'), '3');
+  assert.strictEqual(search.searchParams.get('json'), '1');
+  // 読む項目と、頼む項目が同じ
+  assert.deepStrictEqual([...searchReads].sort(), searchFields);
+  assert.deepStrictEqual([...productReads].sort(), productFields);
+});
+
 test('321. Trusted sites fail closed: production sets TRUSTED_SITES_MODE = "enforce", and with the variable unset a page from a site outside the list stays with the requester (sharedSource: false). It is never written to the shared research cache (webfacts:v2) or the verified-product index (verified-products:v2), and it is read in its own Gemini batch, apart from an official page (owner 2026-12-21)', async () => {
   const fs = await import('node:fs');
   // 本番の設定（[vars]）は enforce。shadow・off に戻すときは、ここを直す（緊急の切り戻し）
@@ -3686,13 +3737,18 @@ test('315. Saved products load in one indexed pass, and entries saved with the c
   }
 
   // --- 4. The version follows the names it depends on ---
-  const relevant = KNOWN_INGREDIENTS.filter((k) => k.id === 'fragrance' || k.category === 'drying_alcohol').map((k) => [k.id, k.category, k.nameJa, k.aliases]);
+  const relevant = KNOWN_INGREDIENTS.filter((k) => k.id === 'fragrance' || k.category === 'drying_alcohol' || k.category === 'uv_filter').map((k) => [k.id, k.category, k.nameJa, k.aliases]);
   const nameFilter = /const MAY_BE_FRAGRANCE_OR_ALCOHOL =\s*(\/.*\/);/.exec(readFileSync('src/lib/analyzer/free-of.ts', 'utf8'))?.[1];
   assert.ok(nameFilter);
+  const { COSMETIC_STANDARD } = await import('../../src/lib/data/cosmetic-standards-jp');
+  const uvStandard = COSMETIC_STANDARD.filter((e) => e.table.startsWith('別表第4')).map((e) => [e.nameJa, e.names]);
+  const uvSource = readFileSync('src/lib/analyzer/uv-absorber.ts', 'utf8');
+  const uvFilters = ['MAY_BE_UV_ABSORBER', 'OTHER_UV_ABSORBER'].map((name) => new RegExp(`const ${name} =\\s*(\\/.*\\/);`).exec(uvSource)?.[1]);
+  assert.ok(uvFilters.every(Boolean));
   assert.deepStrictEqual(
-    [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter])).digest('hex')],
-    [2, 'ceade2adc3bcdc9e767d9ba4d72e7e71b10c87c98b8ca67efb580cac5dcbd108'],
-    'The fragrance / drying-alcohol entries or the name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
+    [FREE_OF_FORMAT, createHash('sha256').update(asJson([relevant, nameFilter, uvStandard, uvFilters])).digest('hex')],
+    [3, '2372b15953307bb660caa7beebf76d943ce4c894ac6a2693a7cbcd1e42afe926'],
+    'The fragrance / drying-alcohol / UV-absorber entries or a name filter changed: raise FREE_OF_FORMAT in src/lib/analyzer/free-of.ts (saved flags are then checked again) and update both values here'
   );
 });
 
@@ -5238,7 +5294,7 @@ test('328. Products with no known ingredients (an empty list, or only the placeh
     priceLookup: noop, researchProduct: noop, resetLists: noop, runSample: noop, focusInput: noop,
     appendLocalExchange: (_label: string, reply: string) => void replies.push(reply),
   };
-  const bubble = { id: 't328', role: 'assistant' as const, content: '', timestamp: 0, singleAnalysis: analyzeProduct(placeholder) };
+  const bubble = { id: 't328', role: 'assistant' as const, content: '', singleAnalysis: analyzeProduct(placeholder) };
   dispatchQuickReply('🚨 このアイテムで肌荒れした（原因をさがす）', bubble, handlers);
   dispatchQuickReply('✅ 使えている（リストに追加）', bubble, handlers);
   assert.deepStrictEqual(replies, []);
@@ -5622,7 +5678,7 @@ test('338. Samples never mix with the visitor\'s own products: the first own pro
   const sampleResult = performDifferentialAnalysis(sampleBad, [...SAMPLE_USABLE]);
   const ownResult = performDifferentialAnalysis([own], [saved]);
   const bubble = (differentialAnalysis: typeof sampleResult, sample?: true) =>
-    ({ id: 'm', role: 'assistant' as const, content: '', timestamp: 0, differentialAnalysis, ...(sample && { sample }) });
+    ({ id: 'm', role: 'assistant' as const, content: '', differentialAnalysis, ...(sample && { sample }) });
 
   // 1. 画面のリスト（hook を別のプロセスで実際に動かす。tests/drive-routine-lists.tsx）
   const { execFileSync } = await import('node:child_process');
@@ -5742,7 +5798,7 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   const read = (path: string) => readFileSync(path, 'utf8');
 
   // hasResultCard identifies every structured result card and excludes plain text / errors
-  const base = { id: 'm1', role: 'assistant' as const, content: 'text', timestamp: 1 };
+  const base = { id: 'm1', role: 'assistant' as const, content: 'text' };
   assert.strictEqual(hasResultCard(base), false);
   assert.strictEqual(hasResultCard({ ...base, isError: true }), false);
   assert.strictEqual(hasResultCard({ ...base, productSuggestions: [verifiedProduct({})] }), true);
@@ -5756,7 +5812,7 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   assert.match(chat, /const reduceMotion = window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches;/);
   assert.match(chat, /const behavior: ScrollBehavior = reduceMotion \? 'auto' : 'smooth';/);
   assert.match(chat, /if \(!isLoading && last\?\.role === 'assistant' && hasResultCard\(last\) && latestResultRef\.current\) \{\s*latestResultRef\.current\.scrollIntoView\(\{ behavior, block: 'start' \}\);/);
-  assert.match(chat, /messagesEndRef\.current\?\.scrollIntoView\(\{ behavior \}\);/, 'clamped to the very bottom (block: end stops above the padding)');
+  assert.match(chat, /const list = messagesEndRef\.current\?\.parentElement;\s*list\?\.scrollTo\(\{ top: list\.scrollHeight, behavior \}\);/, 'clamped to the very bottom (block: end stops above the padding)');
 
   const messageList = read('src/components/chat/MessageList.tsx');
   assert.match(messageList, /const isLatestResult = index === messages\.length - 1 && msg\.role === 'assistant' && hasResultCard\(msg\);/);
@@ -5785,4 +5841,38 @@ test('339. Tall structured result cards anchor to top on scroll, and ?q= campaig
   // Unconsented visitors still trigger zero typeahead network calls
   const typeahead = read('src/components/chat/useTypeahead.ts');
   assert.match(typeahead, /if \(!trimmed \|\| consented !== true\) return;/);
+});
+
+test('340. the header and the summary bar wrap instead of clipping at 200% text size, with tap targets fixed in px (WCAG 1.4.4)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { wrapBar, wrapBarText, touchTarget } = await import('../../src/components/ui/design');
+  assert.match(wrapBar, /\bflex-wrap\b/);
+  assert.match(wrapBarText, /\[overflow-wrap:anywhere\]/);
+  assert.doesNotMatch(wrapBarText, /truncate|whitespace-nowrap/);
+  // rem で決めると、文字 200% でアイコンだけのボタンが 96px になり、文字の場所がなくなる
+  assert.equal(touchTarget, 'min-h-[48px] min-w-[48px]');
+  for (const f of ['src/components/chat/ChatHeader.tsx', 'src/components/chat/RoutineSummaryBar.tsx']) {
+    const source = readFileSync(f, 'utf8');
+    assert.doesNotMatch(source, /\btruncate\b/, f);
+    for (const token of ['${wrapBar} ', '${wrapBarLead} basis-', '${wrapBarText}', '${touchTarget} ']) assert.ok(source.includes(token), `${f}: ${token}`);
+  }
+  const headerSource = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
+  // ヘッダーの3つのボタンすべて
+  assert.equal(headerSource.split('${touchTarget}').length - 1, 3);
+  assert.doesNotMatch(headerSource, /\bmin-[hw]-12\b/);
+  assert.ok(headerSource.includes('w-[36px] h-[36px]'));
+  assert.ok(readFileSync('src/components/chat/RoutineSummaryBar.tsx', 'utf8').includes('w-[32px] h-[32px]'));
+  // 高さは固定しない（折り返した行が切れる）
+  assert.match(headerSource, /<header [^>]*\bmin-h-\[56px\]/);
+});
+
+test('341. the chat area scrolls instead of cutting off its content when the notice or the candidates do not fit', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync('src/components/chat/ChatContainer.tsx', 'utf8'), /<main [^>]*\brelative\b[^>]*\boverflow-y-auto\b/);
+  assert.match(readFileSync('src/components/chat/MessageList.tsx', 'utf8'), /aria-label="会話の履歴" className="[^"]*\bmin-h-19\b/);
+  // 候補が開いて入力欄が押し出されたら、入力中のときだけ見える位置へ戻す
+  assert.match(
+    readFileSync('src/components/chat/ChatInputBar.tsx', 'utf8'),
+    /isTrayVisible && field && document\.activeElement === field\) field\.closest\('form'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/,
+  );
 });

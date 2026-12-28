@@ -8,6 +8,7 @@ import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient } from '../analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '../analyzer/alternative-gate';
+import { UV_ABSORBERS, UV_SCATTERERS } from '../analyzer/uv-absorber';
 import {
   DifferentialAnalysisResult,
   IngredientCategory,
@@ -299,17 +300,14 @@ export interface IngredientGroupWord {
   label?: string;
 }
 
-/**
- * 紫外線散乱剤（酸化チタン・酸化亜鉛）。成分DBでは紫外線吸収剤と同じ uv_filter だが、「ノンケミカル」の日焼け止めに使う。
- * 「紫外線吸収剤不使用」「ノンケミカル」で避けるのは、それ以外の uv_filter（docs/plans/shop-search-reach.md「Step 2」）
- */
-const UV_SCATTERERS = ['titanium_dioxide', 'zinc_oxide'];
+/** 紫外線吸収剤のまとまりの名前（返答・「〇〇が入っていないコスメを探す」のボタン） */
+export const UV_ABSORBER_LABEL = '紫外線吸収剤';
 
 export const INGREDIENT_GROUP_WORDS: readonly IngredientGroupWord[] = [
   { word: 'アルコール', category: 'drying_alcohol' },
-  { word: '紫外線吸収剤', category: 'uv_filter', except: UV_SCATTERERS, label: '紫外線吸収剤' },
+  { word: '紫外線吸収剤', category: 'uv_filter', except: UV_SCATTERERS, label: UV_ABSORBER_LABEL },
   // 「ケミカル」だけでは意味が広い（「ケミカルピーリング」は語の途中なので当たらない）
-  { word: 'ケミカル', category: 'uv_filter', except: UV_SCATTERERS, negatedOnly: true, label: '紫外線吸収剤' },
+  { word: 'ケミカル', category: 'uv_filter', except: UV_SCATTERERS, negatedOnly: true, label: UV_ABSORBER_LABEL },
 ];
 
 /** その成分が、まとまりの言い方の指す成分か */
@@ -333,25 +331,33 @@ export function coveredIngredientGroups(ids: readonly string[]): { label: string
 
 /**
  * 文章（NFKC・小文字）の start〜end にある、まとまりの言い方が1つの語か。語の途中（前がカタカナ・漢字、後がカタカナ）なら null。
- * 語なら、含まないという意味（「無アルコール」「ノンアルコール」「アルコールフリー」「アルコール不使用」）かを返す
+ * 語なら、含まないという意味（「無アルコール」「ノンアルコール」「アルコールフリー」「アルコール不使用」）かを返す。
+ * wordStarts：空白を消す前の語の始まりの位置（「化粧下地 紫外線吸収剤フリー」の「紫外線吸収剤」は語の途中ではない）
  */
-export function standaloneGroupWord(text: string, start: number, end: number): { negated: boolean } | null {
+export function standaloneGroupWord(
+  text: string,
+  start: number,
+  end: number,
+  wordStarts?: ReadonlySet<number>
+): { negated: boolean } | null {
   const before = text[start - 1] ?? '';
   const non = text.slice(Math.max(0, start - 2), start) === 'ノン';
   const free = text.startsWith('フリー', end);
-  if (before !== '無' && !non && (KATAKANA.test(before) || KANJI.test(before))) return null;
-  if (KATAKANA.test(text[end] ?? '') && !free) return null;
+  // 「セチル アルコール」「高級 アルコール」は、空白があっても高級アルコールなどの名前
+  if (text.startsWith('アルコール', start) && /(?:[チリニジ]ル|レイル|高級)$/.test(text.slice(0, start))) return null;
+  if (before !== '無' && !non && !wordStarts?.has(start) && (KATAKANA.test(before) || KANJI.test(before))) return null;
+  if (KATAKANA.test(text[end] ?? '') && !free && !wordStarts?.has(end)) return null;
   return { negated: before === '無' || non || free || text.startsWith('不使用', end) };
 }
 
 /** 文章の中の、まとまりを指す言い方（1つの語のものだけ）。含まないという意味の言い方は includeNegated のときだけ */
-function groupWordHits(norm: string, includeNegated: boolean) {
+function groupWordHits(norm: string, starts: ReadonlySet<number>, includeNegated: boolean) {
   const hits: { item: KnownIngredient; start: number; end: number; inAscii: boolean }[] = [];
   for (const group of INGREDIENT_GROUP_WORDS) {
     const { word } = group;
     for (let start = norm.indexOf(word); start >= 0; start = norm.indexOf(word, start + 1)) {
       const end = start + word.length;
-      const found = standaloneGroupWord(norm, start, end);
+      const found = standaloneGroupWord(norm, start, end, starts);
       if (!found || (!includeNegated && found.negated) || (group.negatedOnly && !found.negated)) continue;
       for (const item of KNOWN_INGREDIENTS) if (inIngredientGroup(group, item)) hits.push({ item, start, end, inAscii: false });
     }
@@ -378,9 +384,10 @@ function normalizedWords(text: string): { norm: string; starts: Set<number> } {
  * 「ジプロピレングリコール」の中の「プロピレングリコール」、「セテアリルアルコール」の中の
  * 「アルコール」を拾わないよう、カタカナ語はカタカナの途中では一致させない。
  * 「無香料」「パラベン不使用」は含まないという意味なので、既定では拾わない。
- * 代わりの商品探しでは、含まないでほしい成分として拾う（includeNegated）
+ * 代わりの商品探しでは、含まないでほしい成分として拾う（includeNegated）。
+ * includeGroups が false なら、まとまりの言い方（「紫外線吸収剤」）の成分は拾わず、名前の書かれた成分だけ
  */
-export function findIngredientsInText(text: string, { includeNegated = false } = {}): KnownIngredient[] {
+export function findIngredientsInText(text: string, { includeNegated = false, includeGroups = true } = {}): KnownIngredient[] {
   const { norm, starts } = normalizedWords(text);
   const ascii = text.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
   const hits: { item: KnownIngredient; start: number; end: number; inAscii: boolean }[] = [];
@@ -438,7 +445,7 @@ export function findIngredientsInText(text: string, { includeNegated = false } =
   }
   // まとまりの言い方（「アルコール」）は、成分の名前と重ならないところだけ。同じところの成分はまとめて入れる
   const named = [...accepted];
-  for (const hit of groupWordHits(norm, includeNegated)) {
+  for (const hit of includeGroups ? groupWordHits(norm, starts, includeNegated) : []) {
     const overlaps = named.some((a) => !a.inAscii && a.start < hit.end && hit.start < a.end);
     if (!overlaps && !accepted.some((a) => a.item.id === hit.item.id)) accepted.push(hit);
   }
@@ -453,12 +460,67 @@ export function findIngredientsInText(text: string, { includeNegated = false } =
 const NO_ANSWER_REPLY =
   '成分の解説を用意できませんでした。成分名（例:「フェノキシエタノール」）を入力するか、商品のカードから成分ごとの説明をご覧ください。';
 
+/** 紫外線吸収剤・紫外線散乱剤のまとまりの説明（Gemini が使えないとき・渡すデータ） */
+const UV_GROUPS = {
+  absorbers: {
+    label: UV_ABSORBER_LABEL,
+    about: '紫外線を吸収して熱などのエネルギーに変え、肌に届く紫外線を減らす成分のまとまりです。人によっては刺激やかぶれの原因になることがあります。',
+    items: UV_ABSORBERS,
+  },
+  scatterers: {
+    label: '紫外線散乱剤',
+    about: '紫外線を反射・散乱させて、肌に届く紫外線を減らす成分のまとまりです。紫外線吸収剤とは別の成分で、一般に刺激の報告は少ないといわれます。',
+    items: KNOWN_INGREDIENTS.filter((k) => UV_SCATTERERS.includes(k.id)),
+  },
+} as const;
+const NON_CHEMICAL_NOTE = '「ノンケミカル」は、紫外線吸収剤を使わず、紫外線散乱剤で紫外線を防ぐ日焼け止めなどを指す言い方です。';
+
+/**
+ * 文章が、紫外線吸収剤・紫外線散乱剤のまとまり（「紫外線吸収剤とは」「ノンケミカルとは」）のことを言うか。
+ * 個々の成分の名前（「オキシベンゾンは紫外線吸収剤？」）があれば、その成分の質問なので null
+ */
+export function askedUvGroups(text: string): { groups: (typeof UV_GROUPS)[keyof typeof UV_GROUPS][]; nonChemical: boolean } | null {
+  const t = text.normalize('NFKC').replace(/\s+/g, '');
+  const nonChemical = /ノンケミカル|ケミカルフリー/.test(t);
+  const groups = [
+    ...(nonChemical || t.includes('紫外線吸収剤') ? [UV_GROUPS.absorbers] : []),
+    ...(nonChemical || t.includes('紫外線散乱剤') ? [UV_GROUPS.scatterers] : []),
+  ];
+  if (groups.length === 0) return null;
+  const named = findIngredientsInText(text, { includeGroups: false });
+  return named.some((k) => k.category === 'uv_filter') ? null : { groups, nonChemical };
+}
+
+/**
+ * 紫外線吸収剤・紫外線散乱剤のまとまりの質問への返答。成分の数の上限（MAX_QUESTION_INGREDIENTS）で一部だけを説明して、
+ * ほかを黙って落とさないよう、まとまりとして説明し、成分の名前は決まった文ですべて並べる
+ */
+async function answerUvGroupQuestion(question: string, asked: NonNullable<ReturnType<typeof askedUvGroups>>): Promise<string> {
+  const others = findIngredientsInText(question, { includeGroups: false });
+  const fallback = [
+    ...(asked.nonChemical ? [NON_CHEMICAL_NOTE] : []),
+    ...asked.groups.map((g) => `「${g.label}」は、${g.about}`),
+    ...others.map((i) => `「${i.nameJa}」${i.reasonJa}`),
+  ].join('\n\n');
+  const prompt = [
+    '次の成分のまとまりについて、まとまりとしての働きと敏感肌で気をつけたい点を説明してください。成分名の一覧は別に表示するので、並べないでください。',
+    ...(asked.nonChemical ? [NON_CHEMICAL_NOTE] : []),
+    JSON.stringify(asked.groups.map((g) => ({ group: g.label, about: g.about, ingredients: g.items.map((i) => i.nameJa) })), null, 1),
+    ...(others.length > 0 ? [`次の成分も説明してください:\n${JSON.stringify(others.map(ingredientFacts), null, 1)}`] : []),
+  ].join('\n');
+  const reply = await cachedShortReply('ingredient-reply:v1', INGREDIENT_ANSWER_TTL_SECONDS, INGREDIENT_SYSTEM_PROMPT, prompt, fallback);
+  const lists = asked.groups.map((g) => `このアプリで確かめている主な${g.label}（${g.items.length}成分）：${g.items.map((i) => i.nameJa).join('、')}`);
+  return [reply, ...lists].join('\n\n');
+}
+
 /**
  * 成分の質問への返答（T5）。
  * 既知DBの成分が文中にあれば、その成分の一般的な解説を返す（質問文は渡さず、成分の組み合わせでキャッシュを共有する）。
  * 無ければ質問文を渡して一般的な成分知識だけを答えさせる
  */
 export async function answerIngredientQuestion(question: string): Promise<string> {
+  const uvGroups = askedUvGroups(question);
+  if (uvGroups) return answerUvGroupQuestion(question, uvGroups);
   const items = findIngredientsInText(question);
   if (items.length > 0) {
     const fallback = items.map((i) => `「${i.nameJa}」${i.reasonJa}`).join('\n\n');

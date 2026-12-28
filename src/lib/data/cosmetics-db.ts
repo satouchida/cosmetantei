@@ -104,7 +104,7 @@ function withCacheFields(input: Product): Product {
 }
 
 /**
- * キャッシュ・一覧に入れる形。無香料・アルコールフリーの印は全成分から付け直す（印を持たずに保存された Web のページ・
+ * キャッシュ・一覧に入れる形。無香料・アルコールフリー・紫外線吸収剤フリーの印は全成分から付け直す（印を持たずに保存された Web のページ・
  * お店の製品にも付く。印が違って渡された製品も直す）
  */
 function cacheReady(input: Product): Product {
@@ -183,7 +183,7 @@ export interface VerifiedEntry {
   /** 一覧に入れた（調べ直して取り直した）日時（ミリ秒） */
   savedAt: number;
   /**
-   * product の無香料・アルコールフリーの印を付けた版（FREE_OF_FORMAT）。今の版なら、読み込むときに付け直さない。
+   * product の無香料・アルコールフリー・紫外線吸収剤フリーの印を付けた版（FREE_OF_FORMAT）。今の版なら、読み込むときに付け直さない。
    * 2026-12-19 より前に書いた項目には無い（読み込むときに付け直す。書き直すか、30日で入れ替わる）
    */
   freeOfFormat?: number;
@@ -193,7 +193,7 @@ const isFlag = (v: unknown): boolean => v === undefined || typeof v === 'boolean
 
 /** 項目の製品が、今の版で付けた印を持つか（付け直さずに使ってよいか） */
 function hasCurrentFreeOfFlags(e: VerifiedEntry): boolean {
-  return e.freeOfFormat === FREE_OF_FORMAT && isFlag(e.product.fragranceFree) && isFlag(e.product.alcoholFree);
+  return e.freeOfFormat === FREE_OF_FORMAT && isFlag(e.product.fragranceFree) && isFlag(e.product.alcoholFree) && isFlag(e.product.uvAbsorberFree);
 }
 
 /** このアイソレートが知っている、一覧の製品の savedAt（期限が切れた製品をメモリのキャッシュから外すため） */

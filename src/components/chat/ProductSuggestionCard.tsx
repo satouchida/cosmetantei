@@ -159,6 +159,9 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
                   {p.alcoholFree && (
                     <span className={badge('neutral')}>アルコールフリー</span>
                   )}
+                  {p.uvAbsorberFree && (
+                    <span className={badge('neutral')}>紫外線吸収剤フリー</span>
+                  )}
                 </div>
 
                 {sizeOptions.length > 1 && (
