@@ -197,7 +197,7 @@ export interface ProductAnalysisResult {
   dataSourceDisclaimer?: string;
   /** 未評価の成分を AI で評価し直した結果（もう一度 AI に頼まない） */
   aiEvaluation?: { evaluatedCount: number };
-  /** 比較リストとの照合（入力した成分表示だけ。比べるリストが無ければ付けない） */
+  /** 比較リストとの照合（1つの製品の分析すべて。比べるリストが無ければ付けない） */
   routineCheck?: RoutineCheckResult;
 }
 

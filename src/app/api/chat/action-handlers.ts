@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { searchCosmeticsLive } from '@/lib/services/live-cosmetics-service';
 import { lookupByBarcode, BARCODE_PATTERN } from '@/lib/services/search-barcode-service';
-import { analyzeProduct } from '@/lib/analyzer/ingredient-analyzer';
+import { analyzeWithRoutine } from '@/lib/analyzer/routine-analysis';
 import { isPlaceholderIngredient } from '@/lib/analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '@/lib/analyzer/alternative-gate';
-import { checkAgainstRoutine, checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
+import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
 import { AlternativeCategory, productCategory } from '@/lib/analyzer/product-category';
 import { splitCulprits } from '@/lib/culprit-groups';
 import { Product } from '@/lib/types';
@@ -48,7 +48,7 @@ function singleAnalysisReplies(product: Product, more: string): string[] {
 }
 
 /** 1. バーコード指定または数字直接入力の場合 */
-export async function barcodeReply({ action, barcode, userText, registered }: ChatContext) {
+export async function barcodeReply({ action, barcode, userText, routine, registered }: ChatContext) {
   const cleanNumeric = userText.replace(/[\s\-_]/g, '');
   const cleanBarcode = (barcode || '').replace(/[\s\-_]/g, '');
   const targetBarcode =
@@ -69,7 +69,7 @@ export async function barcodeReply({ action, barcode, userText, registered }: Ch
   }
 
   // 結果はカードに出るので、返答は定型のまとめ（Gemini は使わない）
-  const analysis = analyzeProduct(product, undefined, registered);
+  const analysis = analyzeWithRoutine(product, { routine, registered });
   return NextResponse.json({
     reply: summarizeProductAnalysis(analysis, targetBarcode),
     singleAnalysis: analysis,
@@ -97,11 +97,8 @@ export async function labelReply({ action, label, routine, registered }: ChatCon
       quickReplies: ['📝 成分表示を入力する'],
     });
   }
-  const routineCheck = checkAgainstRoutine(built.product, routine);
-  const analyzed = analyzeProduct(built.product, undefined, registered);
-  // 比較リストの原因候補を含む商品は、代わりに勧めない（カードの上で、その成分を原因候補と伝えている）
-  const safeAlternatives = analyzed.safeAlternatives?.filter((p) => !checkAgainstRoutine(p, routine)?.matchedCulprits.length);
-  const analysis = { ...analyzed, ...(safeAlternatives && { safeAlternatives }), ...(routineCheck && { routineCheck }) };
+  const analysis = analyzeWithRoutine(built.product, { routine, registered });
+  const { safeAlternatives } = analysis;
   // 分析カードの「同じ種類で…探す」と同じ条件（刺激になりやすい成分があり、種類が分かり、注意の無い代わりの商品が3件に満たない）
   const canFindAlternatives =
     !!safeAlternatives && safeAlternatives.filter((p) => !p.cautionIngredients?.length).length < 3 && !!productCategory(built.product);
@@ -118,9 +115,9 @@ export async function labelReply({ action, label, routine, registered }: ChatCon
 }
 
 /** 2. 単一製品解析指定の場合 */
-export async function singleProductReply({ action, selectedProduct, registered }: ChatContext) {
+export async function singleProductReply({ action, selectedProduct, routine, registered }: ChatContext) {
   if (!(action === 'analyze_single' && selectedProduct)) return null;
-  const analysis = analyzeProduct(selectedProduct, undefined, registered);
+  const analysis = analyzeWithRoutine(selectedProduct, { routine, registered });
   return NextResponse.json({
     reply: summarizeProductAnalysis(analysis),
     singleAnalysis: analysis,
@@ -132,7 +129,7 @@ export async function singleProductReply({ action, selectedProduct, registered }
  * 2-2. 成分が分からなかった製品を、ブランド名と商品名で Web で調べ直す（ボタン操作。有料・予算内）。
  *      前に調べて全成分が無かった結果のキャッシュは使わない。全成分が見つかった製品だけを候補に出す
  */
-export async function researchProductReply({ action, selectedProduct, registered }: ChatContext) {
+export async function researchProductReply({ action, selectedProduct, routine, registered }: ChatContext) {
   if (!(action === 'research_product' && selectedProduct)) return null;
   // 入力した成分表示は Web では調べない（ボタンも出さない）
   if (isUserLabelProduct(selectedProduct)) {
@@ -143,7 +140,7 @@ export async function researchProductReply({ action, selectedProduct, registered
   }
   // 別の人が調べて、サーバーにもう全成分がある製品なら、その分析を返す
   if (!hasNoIngredients(selectedProduct)) {
-    const analysis = analyzeProduct(selectedProduct, undefined, registered);
+    const analysis = analyzeWithRoutine(selectedProduct, { routine, registered });
     return NextResponse.json({
       reply: summarizeProductAnalysis(analysis),
       singleAnalysis: analysis,
@@ -176,7 +173,7 @@ export async function researchProductReply({ action, selectedProduct, registered
  *     見つからなければ商品名で：検索語はブランド名と、飾りを外した商品名だけ。保存済みの製品に無ければ
  *     Web リサーチ（有料・予算内）
  */
-export async function lookupProductReply({ action, selectedProduct, registered }: ChatContext) {
+export async function lookupProductReply({ action, selectedProduct, routine, registered }: ChatContext) {
   if (!(action === 'lookup_product' && selectedProduct && selectedProduct.id.startsWith('shop_'))) return null;
   // バーコードは、数字を入力したときと同じ照合（個人の文章ではない）。お店に確かめる前に調べてよい
   // （送られた製品の barcode 欄は検証していないので、文字列のときだけ使う）
@@ -187,7 +184,7 @@ export async function lookupProductReply({ action, selectedProduct, registered }
   // 全成分の無い結果（Open Beauty Facts に JAN だけある）は使わず、商品名で調べる
   const byBarcode = fromBarcode && !hasNoIngredients(fromBarcode) ? fromBarcode : null;
   if (byBarcode) {
-    const analysis = analyzeProduct(byBarcode, undefined, registered);
+    const analysis = analyzeWithRoutine(byBarcode, { routine, registered });
     return NextResponse.json({
       reply: summarizeProductAnalysis(analysis, shopBarcode),
       singleAnalysis: analysis,

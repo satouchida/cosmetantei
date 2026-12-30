@@ -6188,3 +6188,190 @@ test('346. Label scans: checked against the saved lists, with an optional catego
   );
   assert.deepStrictEqual(asked, ['label_scanned']);
 });
+
+test('368. Every single-product analysis (barcode, label, catalog, re-search, shop card) is checked against the saved lists, and its alternatives leave out the narrowed culprits', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { POST } = await import('../../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  type Analysis = import('../../src/lib/types').ProductAnalysisResult;
+  let ip = 1;
+  const post = async (body: unknown): Promise<Analysis> => {
+    const res = await POST(
+      new NextRequest('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${ip++}` },
+        body: JSON.stringify(body),
+      })
+    );
+    assert.strictEqual(res.status, 200);
+    const { singleAnalysis } = await res.json();
+    assert.ok(singleAnalysis, JSON.stringify(body));
+    return singleAnalysis;
+  };
+
+  const barcode = '4900000036800';
+  const culprit = 'ナゾ成分T368';
+  const ingredients = ['水', 'エタノール', '香料', 'サリチル酸', culprit];
+  const checked = verifiedProduct({ id: 'obf_t368', name: 'T368 化粧水', category: 'toner', barcode, ingredients });
+  const clean = verifiedProduct({ id: 'obf_t368clean', name: 'T368 しっとり化粧水', category: 'toner' });
+  const withCulprit = verifiedProduct({ id: 'obf_t368culprit', name: 'T368 さっぱり化粧水', category: 'toner', ingredients: ['水', 'グリセリン', culprit] });
+  const listed = (id: string, name: string, list: string[]) => verifiedProduct({ id, name, category: 'toner', ingredients: list, ingredientSource: 'user_label' });
+  const bad = listed('label_t368bad', '肌荒れ化粧水', ['水', 'エタノール', culprit]);
+  const safe = listed('label_t368safe', '使える化粧水', ['水', 'エタノール']);
+  const current = listed('label_t368retinol', 'レチノール美容液', ['水', 'レチノール']);
+  const routine = { badProducts: [bad], safeProducts: [safe], currentlyUsing: [current] };
+  const emptyRoutine = { badProducts: [], safeProducts: [], currentlyUsing: [] };
+
+  const flows: Record<string, object> = {
+    barcode_lookup: { action: 'barcode_lookup', barcode },
+    'typed barcode': { message: barcode },
+    analyze_label: { action: 'analyze_label', label: { text: ingredients.join('、'), category: 'toner' } },
+    analyze_single: { action: 'analyze_single', selectedProduct: checked },
+    // ブラウザの製品には成分が無いが、サーバーにはもう全成分がある
+    research_product: { action: 'research_product', selectedProduct: { ...checked, ingredients: [] } },
+    lookup_product: { action: 'lookup_product', selectedProduct: { ...checked, id: 'shop_rakuten_t368', ingredients: [] } },
+  };
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return new Response('{}', { status: 503 });
+  }) as typeof fetch;
+  const pool = [withCulprit, clean, checked];
+  COSMETICS_DATABASE.unshift(...pool);
+  try {
+    for (const [flow, body] of Object.entries(flows)) {
+      const ids = (analysis: Analysis) => analysis.safeAlternatives?.map((p) => p.id) ?? [];
+      // リストが無い・空：照合を付けず、代わりの商品も絞らない
+      const plain = await post(body);
+      assert.ok(!('routineCheck' in plain), `${flow}: no lists, no check`);
+      assert.ok(ids(plain).includes(withCulprit.id) && ids(plain).includes(clean.id), `${flow}: ${ids(plain)}`);
+      assert.deepStrictEqual(await post({ ...body, routine: emptyRoutine }), plain, `${flow}: empty lists change nothing`);
+
+      // リストがある：原因候補・今使っているコスメとの組み合わせを伝え、原因候補を含む商品だけを代わりから外す
+      const analysis = await post({ ...body, routine });
+      const check = analysis.routineCheck;
+      assert.ok(check, `${flow}: routineCheck`);
+      assert.deepStrictEqual(check.matchedCulprits, [{ nameJa: culprit, foundInProducts: ['肌荒れ化粧水'] }], flow);
+      assert.strictEqual(check.registeredAsBad, false, flow);
+      assert.ok(check.pairFindings.some((f) => f.id === 'retinoid_with_salicylic'), flow);
+      assert.deepStrictEqual(ids(analysis), ids(plain).filter((id) => id !== withCulprit.id), flow);
+
+      // この製品そのものが「肌荒れしたコスメ」にある
+      const own = await post({ ...body, routine: { ...emptyRoutine, badProducts: [plain.product] } });
+      assert.strictEqual(own.routineCheck?.registeredAsBad, true, flow);
+    }
+    assert.deepStrictEqual(calls, [], 'No external calls');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const p of pool) COSMETICS_DATABASE.splice(COSMETICS_DATABASE.indexOf(p), 1);
+  }
+
+  // ブラウザ：1つの製品を調べる操作は、どれも比較リストを送り、返ってきた分析をカードに出す
+  const chat = readFileSync('src/components/chat/useChatRequests.ts', 'utf8');
+  for (const action of ['barcode_lookup', 'analyze_label', 'analyze_single', 'research_product', 'lookup_product']) {
+    const [, sent, shown] = chat.match(new RegExp(`\\{ action: '${action}',([^}]*)\\},\\s*\\(\\w+\\) => pickReply\\(\\w+, \\[([^\\]]*)\\]`)) ?? [];
+    assert.match(sent ?? '', /\broutine\b/, `${action} sends the lists`);
+    assert.match(shown ?? '', /'singleAnalysis'/, `${action} shows the analysis`);
+  }
+});
+
+test('369. The AI re-analysis of a card keeps the saved-list check and the culprit-free alternatives; the lists are neither sent to Gemini nor cached', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { POST } = await import('../../src/app/api/analyze/route');
+  const { NextRequest } = await import('next/server');
+  const { fetchAIAnalysis } = await import('../../src/components/chat/useAIAnalysis');
+  const { giveConsent, resetConsentForTests } = await import('../../src/lib/consent');
+  const { resetSpendCap } = await import('../../src/lib/server/spend-cap');
+  type Analysis = import('../../src/lib/types').ProductAnalysisResult;
+  const culprit = 'ナゾ成分T369';
+  const ingredients = ['水', 'エタノール', '香料', 'サリチル酸', culprit];
+  const checked = verifiedProduct({ id: 'obf_t369', name: 'T369 化粧水', category: 'toner', ingredients });
+  const clean = verifiedProduct({ id: 'obf_t369clean', name: 'T369 しっとり化粧水', category: 'toner' });
+  // AI は原因候補を「刺激になりにくい」と評価するので、比較リストが無ければ代わりの商品に残る
+  const withCulprit = verifiedProduct({ id: 'obf_t369culprit', name: 'T369 さっぱり化粧水', category: 'toner', ingredients: ['水', 'グリセリン', culprit] });
+  const listed = (id: string, name: string, list: string[]) => verifiedProduct({ id, name, category: 'toner', ingredients: list, ingredientSource: 'user_label' });
+  const routine = {
+    badProducts: [listed('label_t369bad', 'T369肌荒れ化粧水', ['水', 'エタノール', culprit])],
+    safeProducts: [listed('label_t369safe', 'T369使える化粧水', ['水', 'エタノール'])],
+    currentlyUsing: [listed('label_t369retinol', 'T369レチノール美容液', ['水', 'レチノール'])],
+  };
+  const originalFetch = globalThis.fetch;
+  const browser = fakeBrowser();
+  const kv = new Map<string, unknown>();
+  const APP_CACHE = {
+    async get(key: string) { return kv.get(key) ?? null; },
+    async put(key: string, value: string) { kv.set(key, JSON.parse(value)); },
+  };
+  const prompts: string[] = [];
+  const evaluation = { isCosmeticIngredient: true, nameJa: culprit, nameEn: 'Test', category: 'other', riskLevel: 'safe', reasonJa: '刺激の報告は少ない成分です。', sensitiveSkinAdviceJa: '様子を見て使ってください。', evidenceJa: 'パッチテストの報告' };
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    prompts.push(String(init?.body));
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(evaluation) }] }, finishReason: 'STOP' }] });
+  }) as typeof fetch;
+  let ip = 1;
+  const post = (body: unknown) =>
+    withCloudflareEnv({ APP_CACHE }, () =>
+      POST(
+        new NextRequest('http://localhost/api/analyze', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': `192.0.2.${ip++}` },
+          body: JSON.stringify(body),
+        })
+      )
+    );
+  const pool = [withCulprit, clean, checked];
+  COSMETICS_DATABASE.unshift(...pool);
+  setGatewayEnv();
+  resetSpendCap();
+  try {
+    const analyzed = async (body: object): Promise<Analysis> => {
+      const res = await post({ product: checked, ...body });
+      assert.strictEqual(res.status, 200);
+      return (await res.json()).result;
+    };
+    const ids = (a: Analysis) => a.safeAlternatives?.map((p) => p.id) ?? [];
+    for (const aiEvaluate of [true, false]) {
+      const checkedResult = await analyzed({ aiEvaluate, routine });
+      const plain = await analyzed({ aiEvaluate });
+      assert.strictEqual(!!plain.aiEvaluation, aiEvaluate);
+      assert.strictEqual(!!checkedResult.aiEvaluation, aiEvaluate);
+      assert.deepStrictEqual(checkedResult.routineCheck?.matchedCulprits, [{ nameJa: culprit, foundInProducts: ['T369肌荒れ化粧水'] }]);
+      assert.ok(checkedResult.routineCheck?.pairFindings.some((f) => f.id === 'retinoid_with_salicylic'));
+      // 前の要求の比較リストは、次の要求に残らない
+      assert.ok(!('routineCheck' in plain));
+      assert.ok(ids(plain).includes(withCulprit.id), String(ids(plain)));
+      assert.deepStrictEqual(ids(checkedResult), ids(plain).filter((id) => id !== withCulprit.id));
+    }
+    assert.ok(prompts.length > 0, 'Gemini rated the unknown ingredient');
+    for (const kept of [...prompts, JSON.stringify([...kv])]) assert.ok(!/T369(肌荒れ|使える|レチノール)/.test(kept), 'No list product leaves the request');
+    assert.strictEqual((await post({ product: checked, aiEvaluate: true, routine: { badProducts: 'x' } })).status, 400);
+
+    // ブラウザ：AI の評価を頼むときに比較リストを送る（無ければ付けない）
+    browser.install();
+    resetConsentForTests();
+    giveConsent();
+    const bodies: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ result: null });
+    }) as typeof fetch;
+    const card = analyzeProduct(checked);
+    await fetchAIAnalysis(card, routine);
+    await fetchAIAnalysis(card, null);
+    assert.deepStrictEqual(bodies.map((b) => b.routine), [routine, undefined]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGatewayEnv();
+    resetSpendCap();
+    browser.uninstall();
+    resetConsentForTests();
+    for (const p of pool) COSMETICS_DATABASE.splice(COSMETICS_DATABASE.indexOf(p), 1);
+  }
+  // 画面：比較リストを読む関数が、会話からカードまでつながっている
+  const read = (name: string) => readFileSync(`src/components/chat/${name}`, 'utf8');
+  assert.ok(read('useChatRequests.ts').includes('const getRoutine = useCallback(() => routineRef.current, []);'));
+  assert.match(read('ChatContainer.tsx'), /actions=\{\{[\s\S]*?\bgetRoutine,[\s\S]*?\}\}/);
+  assert.ok(read('MessageBubble.tsx').includes('getRoutine={getRoutine}'));
+  assert.ok(read('IngredientAnalysisCard.tsx').includes('useAIAnalysis(initialAnalysis, cardRef, getRoutine)'));
+});
