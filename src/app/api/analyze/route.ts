@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { analyzeProduct } from '@/lib/analyzer/ingredient-analyzer';
 import { performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
 import { hydrateVerifiedProducts } from '@/lib/data/cosmetics-db';
-import { isValidProduct, isValidProductList } from '@/lib/server/validation';
-import { resolveClientProduct, resolveClientProducts } from '@/lib/server/client-products';
+import { isValidProduct, isValidProductList, isValidRoutine } from '@/lib/server/validation';
+import { resolveClientProduct, resolveClientProducts, resolveClientRoutine } from '@/lib/server/client-products';
 import { getClientIp, isRateLimited, RATE_LIMIT_MESSAGE_JA } from '@/lib/server/rate-limit';
 import { apiRoute, readJsonBody, requirePaidSession, TOO_LARGE } from '@/lib/server/api-route';
 import { analyzeProductWithAI } from '@/lib/services/ai-analysis';
+import { registeredProducts } from '@/lib/services/alternatives-service';
+import { withRoutineCheck } from '@/lib/services/routine-analysis';
 import { isUserLabelProduct } from '@/lib/product-source';
 import { currentSpendLimit } from '@/lib/server/usage';
 import { spendLimitMessage } from '@/lib/spend-limit';
@@ -23,19 +25,22 @@ async function handlePost(request: NextRequest) {
     const body = await readJsonBody(request, MAX_ANALYZE_BODY_BYTES);
     if (body === TOO_LARGE) return NextResponse.json({ error: '製品データが大きすぎます' }, { status: 413 });
     if (!body || typeof body !== 'object') return NextResponse.json({ error: '製品データの形式が正しくありません' }, { status: 400 });
-    const { product, badProducts, safeProducts, aiEvaluate } = body as {
+    const { product, badProducts, safeProducts, aiEvaluate, routine: sentRoutine } = body as {
       product?: unknown;
       badProducts?: unknown;
       safeProducts?: unknown;
       /** 未評価の成分を AI で評価する（Gemini を呼ぶので AI の回数制限も使う） */
       aiEvaluate?: unknown;
+      /** 比較リスト（任意。aiEvaluate のときだけ使う）。照合と代わりの商品の絞り込みだけに使い、Gemini には送らない */
+      routine?: unknown;
     };
 
     // 入力の形式・サイズを検証（成分数×既知DBの計算量になるため上限を設ける）
     if (
       (product !== undefined && !isValidProduct(product)) ||
       (badProducts !== undefined && !isValidProductList(badProducts)) ||
-      (safeProducts !== undefined && !isValidProductList(safeProducts))
+      (safeProducts !== undefined && !isValidProductList(safeProducts)) ||
+      (sentRoutine !== undefined && !isValidRoutine(sentRoutine))
     ) {
       return NextResponse.json({ error: '製品データの形式が正しくありません' }, { status: 400 });
     }
@@ -61,7 +66,10 @@ async function handlePost(request: NextRequest) {
       if ((fromServer || fromLabel) && (await isRateLimited('ai', getClientIp(request.headers)))) {
         return NextResponse.json({ error: RATE_LIMIT_MESSAGE_JA }, { status: 429 });
       }
-      const result = await analyzeProductWithAI(resolved, { fromServer });
+      const routine = sentRoutine && (await resolveClientRoutine(sentRoutine));
+      const analyzed = await analyzeProductWithAI(resolved, { fromServer, registered: registeredProducts(routine) });
+      // AI の評価で危険度と代わりの商品が変わるので、照合と絞り込みはそのあとで行う
+      const result = withRoutineCheck(analyzed, routine);
       // 入力した成分表示を1つも評価できず、上限で断られていたら、その理由を返す（頼み直しても同じ）
       const limit = fromLabel && !result.aiEvaluation ? currentSpendLimit() : null;
       if (limit) return NextResponse.json({ error: spendLimitMessage(limit) }, { status: 429 });

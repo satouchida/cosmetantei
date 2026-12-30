@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useContext, useRef } from 'react';
 import { Product, ProductAnalysisResult } from '@/lib/types';
 import { Search } from 'lucide-react';
 import { AmazonAlternativeCard } from './AmazonAlternativeCard';
@@ -9,6 +9,7 @@ import { useUnregisteredProducts } from './RegisteredProducts';
 import { MedicalNotice } from './MedicalNotice';
 import { IngredientDetailPanel } from './IngredientDetailPanel';
 import { useAIAnalysis } from './useAIAnalysis';
+import { CurrentRoutineContext } from './CurrentRoutine';
 import type { AutoAlternatives } from '@/lib/client/auto-alternatives';
 import { useAutoAlternatives } from './useAutoAlternatives';
 import { useIngredientExplanation } from './useIngredientExplanation';
@@ -68,7 +69,8 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
   // カード（「もう一度調べる」を押したとき、ボタンが消えるのでここへフォーカスを移す）
   const cardRef = useRef<HTMLDivElement | null>(null);
   // 未評価の成分の AI の評価（useAIAnalysis.ts）。届いたら analysis が差し替わる
-  const { analysis, aiStatus, aiError, aiRejected, aiEvaluation, retryAIAnalysis } = useAIAnalysis(initialAnalysis, cardRef);
+  const currentRoutine = useContext(CurrentRoutineContext);
+  const { analysis, aiStatus, aiError, aiRejected, aiEvaluation, retryAIAnalysis } = useAIAnalysis(initialAnalysis, cardRef, currentRoutine);
   // 代わりの商品のうち、比較リストに登録していないもの（カードに出る数。RegisteredProducts.tsx）
   const shownAlternatives = useUnregisteredProducts(analysis.safeAlternatives ?? []);
   // 代わりの商品が1つも無いときに、自動で探したお店の商品（登録した製品は除く）

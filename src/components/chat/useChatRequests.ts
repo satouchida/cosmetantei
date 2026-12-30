@@ -287,6 +287,9 @@ export function useChatRequests(deps: ChatRequestDeps) {
    */
   const autoFindAlternatives = useCallback((product: Product) => fetchAutoAlternatives(product, routineRef.current), []);
 
+  /** いまの比較リスト（分析カードの AI の評価が送る。CurrentRoutine.ts） */
+  const currentRoutine = useCallback(() => routineRef.current, []);
+
   /** 分析した商品の販売価格を調べる（サーバーはブランド名と商品名だけで検索する） */
   const handlePriceLookup = async (label: string, product: Product) => {
     await runChatAction(
@@ -467,6 +470,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     handleSelectProductToAnalyze,
     handleFindAlternatives,
     autoFindAlternatives,
+    currentRoutine,
     handleAlternativePriceLookup,
     handleQuickReply,
     handleRunDifferential,

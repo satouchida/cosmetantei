@@ -56,14 +56,17 @@ export const AIStatusNotices: React.FC<AIStatusNoticesProps> = ({
     </div>
     {/* 完了の読み上げは、見えない別の枠で（上の枠に入れると、空でなくなって余白ができる） */}
     <div role="status" className="sr-only">
-      {aiEvaluation && `AIで${aiEvaluation.evaluatedCount}成分を評価し、結果に反映しました。`}
+      {aiEvaluation &&
+        (aiEvaluation.evaluatedCount > 0
+          ? `AIで${aiEvaluation.evaluatedCount}成分を評価し、結果に反映しました。`
+          : 'AIで評価できた成分はありませんでした。')}
     </div>
     {/* 「AIでさらに詳しく調べる」の開始・完了の読み上げ（いつも置いておく） */}
     <div role="status" className="sr-only">
       {explainStatus}
     </div>
     {/* 変わらない案内は、読み上げの枠の外に置く（描き直すたびに読み上げない） */}
-    {isUserLabelProduct(analysis.product) && analysis.aiEvaluation && analysis.riskCounts.unknown > 0 && (
+    {isUserLabelProduct(analysis.product) && (aiEvaluation ?? analysis.aiEvaluation) && analysis.riskCounts.unknown > 0 && (
       <p className={panel('neutral', 'small')}>
         入力した成分表示は、一部の成分だけをまとめてAIで調べ、その結果は保存しません。未評価の成分は、タップすると1つずつAIで調べられます。
       </p>

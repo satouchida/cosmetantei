@@ -4,7 +4,7 @@ import { lookupByBarcode, BARCODE_PATTERN } from '@/lib/services/search-barcode-
 import { analyzeProduct } from '@/lib/analyzer/ingredient-analyzer';
 import { isPlaceholderIngredient } from '@/lib/analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '@/lib/analyzer/alternative-gate';
-import { checkAgainstRoutine, checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
+import { checkCurrentUse, performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
 import { AlternativeCategory, productCategory } from '@/lib/analyzer/product-category';
 import { splitCulprits } from '@/lib/culprit-groups';
 import { Product } from '@/lib/types';
@@ -15,6 +15,7 @@ import { getClientIp } from '@/lib/server/rate-limit';
 import { resolveClientProduct } from '@/lib/server/client-products';
 import { COSMETICS_DATABASE, hydrateVerifiedProducts } from '@/lib/data/cosmetics-db';
 import { productFromLabel } from '@/lib/services/label-reader';
+import { withRoutineCheck } from '@/lib/services/routine-analysis';
 import { brandLineup, shopProductQuery } from '@/lib/services/shop-lineup';
 import { buildBrandIndex, findBrand } from '@/lib/services/brand-suggest';
 import { currentSpendLimit } from '@/lib/server/usage';
@@ -97,11 +98,8 @@ export async function labelReply({ action, label, routine, registered }: ChatCon
       quickReplies: ['📝 成分表示を入力する'],
     });
   }
-  const routineCheck = checkAgainstRoutine(built.product, routine);
-  const analyzed = analyzeProduct(built.product, undefined, registered);
-  // 比較リストの原因候補を含む商品は、代わりに勧めない（カードの上で、その成分を原因候補と伝えている）
-  const safeAlternatives = analyzed.safeAlternatives?.filter((p) => !checkAgainstRoutine(p, routine)?.matchedCulprits.length);
-  const analysis = { ...analyzed, ...(safeAlternatives && { safeAlternatives }), ...(routineCheck && { routineCheck }) };
+  const analysis = withRoutineCheck(analyzeProduct(built.product, undefined, registered), routine);
+  const { safeAlternatives } = analysis;
   // 分析カードの「同じ種類で…探す」と同じ条件（刺激になりやすい成分があり、種類が分かり、注意の無い代わりの商品が3件に満たない）
   const canFindAlternatives =
     !!safeAlternatives && safeAlternatives.filter((p) => !p.cautionIngredients?.length).length < 3 && !!productCategory(built.product);

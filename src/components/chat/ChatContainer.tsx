@@ -14,6 +14,7 @@ import {
 import { ConsentGateContext, useConsentGate } from '@/components/legal/useConsentGate';
 import { getConsentServerSnapshot, hasConsented, subscribeConsent } from '@/lib/consent';
 import { readCampaignLink, withoutCampaignParams } from '@/lib/campaign-link';
+import { CurrentRoutineContext } from './CurrentRoutine';
 import { RegisteredProductsContext } from './RegisteredProducts';
 import { useRoutineLists } from './useRoutineLists';
 import { useRoutineTransfer } from './useRoutineTransfer';
@@ -200,6 +201,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     handleSelectProductToAnalyze,
     handleFindAlternatives,
     autoFindAlternatives,
+    currentRoutine,
     handleAlternativePriceLookup,
     handleQuickReply,
     handleRunDifferential,
@@ -346,6 +348,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
 
   return (
     <ConsentGateContext.Provider value={ensureConsent}>
+    <CurrentRoutineContext.Provider value={currentRoutine}>
     <RegisteredProductsContext.Provider value={registeredProducts}>
     <div onClickCapture={gateShopLink} onAuxClickCapture={gateShopLink} className="flex flex-col h-dvh bg-surface text-ink font-sans">
       {/* 利用規約・プライバシーポリシーと Cookie の使用への同意の確認画面（押した操作の前に開く。useConsentGate.tsx） */}
@@ -517,6 +520,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
       />
     </div>
     </RegisteredProductsContext.Provider>
+    </CurrentRoutineContext.Provider>
     </ConsentGateContext.Provider>
   );
 };

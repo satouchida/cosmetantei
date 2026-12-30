@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type RefObject } from 'react';
-import { ProductAnalysisResult } from '@/lib/types';
+import { ProductAnalysisResult, UserRoutineState } from '@/lib/types';
 import { AI_NEEDS_COOKIES_MESSAGE, apiFetch, sessionCookieUnavailable } from '@/lib/client/api-fetch';
 import { isShopListingProduct, isUserLabelProduct } from '@/lib/product-source';
 import { TIMEOUT_MESSAGE } from '@/lib/client/chat-request';
@@ -32,17 +32,21 @@ type AIOutcome = { result: ProductAnalysisResult | null; error?: string; rejecte
 /** Cookie を持てないブラウザへの答え（頼まない。「もう一度調べる」も出さない） */
 const NEEDS_COOKIES: AIFetch = { result: null, retry: false, error: AI_NEEDS_COOKIES_MESSAGE, rejected: true };
 
-/** 1回頼む（テストからも呼ぶ） */
-export async function fetchAIAnalysis(a: ProductAnalysisResult): Promise<AIFetch> {
+/**
+ * 1回頼む（テストからも呼ぶ）。routine: いまの比較リスト。照合の付く分析（入力・撮影した成分表示）のときだけ送り、
+ * サーバーが評価のあとの分析でも照合と代わりの商品の絞り込みをする
+ */
+export async function fetchAIAnalysis(a: ProductAnalysisResult, routine: UserRoutineState | null = null): Promise<AIFetch> {
   // Cookie を持てないブラウザは、確認を出して失敗させずに、使えないことを先に伝える
   if (sessionCookieUnavailable()) return NEEDS_COOKIES;
+  const sendsRoutine = routine && (a.routineCheck || isUserLabelProduct(a.product));
   try {
     const res = await apiFetch(
       '/api/analyze',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ product: a.product, aiEvaluate: true }),
+        body: JSON.stringify({ product: a.product, aiEvaluate: true, ...(sendsRoutine && { routine }) }),
       },
       { timeoutMs: AI_REQUEST_TIMEOUT_MS }
     );
@@ -66,14 +70,14 @@ export async function fetchAIAnalysis(a: ProductAnalysisResult): Promise<AIFetch
  * 評価できなかったら（5xx・通信の失敗・評価の無い応答）、少し待ってもう1回だけ頼む。それでもだめなら null
  */
 const aiRequests = new WeakMap<ProductAnalysisResult, Promise<AIOutcome>>();
-function requestAIAnalysis(a: ProductAnalysisResult): Promise<AIOutcome> {
+function requestAIAnalysis(a: ProductAnalysisResult, currentRoutine: () => UserRoutineState | null): Promise<AIOutcome> {
   let request = aiRequests.get(a);
   if (!request) {
     request = (async () => {
-      const first = await fetchAIAnalysis(a);
+      const first = await fetchAIAnalysis(a, currentRoutine());
       if (first.result || !first.retry) return { result: first.result, error: first.error, rejected: first.rejected };
       await new Promise((resolve) => setTimeout(resolve, AI_RETRY_DELAY_MS));
-      const second = await fetchAIAnalysis(a);
+      const second = await fetchAIAnalysis(a, currentRoutine());
       return { result: second.result, error: second.error, rejected: second.rejected };
     })();
     aiRequests.set(a, request);
@@ -84,8 +88,13 @@ function requestAIAnalysis(a: ProductAnalysisResult): Promise<AIOutcome> {
 /**
  * 未評価の成分の AI の評価（表示のあとで頼み、届いたら分析を差し替える）と、その頼み直し。
  * cardRef: カード（「もう一度調べる」を押したとき、ボタンが消えるのでここへフォーカスを移す）
+ * currentRoutine: いまの比較リストを返す関数（CurrentRoutine.ts。同じ関数を渡し続ける）
  */
-export function useAIAnalysis(initialAnalysis: ProductAnalysisResult, cardRef: RefObject<HTMLDivElement | null>) {
+export function useAIAnalysis(
+  initialAnalysis: ProductAnalysisResult,
+  cardRef: RefObject<HTMLDivElement | null>,
+  currentRoutine: () => UserRoutineState | null
+) {
   // 「もう一度調べる」を押した回数（AI の評価を頼み直す）
   const [aiAttempt, setAiAttempt] = useState(0);
   // 結果は頼んだときの分析とひも付け、別の分析が渡されたら古い結果は使わない
@@ -96,20 +105,21 @@ export function useAIAnalysis(initialAnalysis: ProductAnalysisResult, cardRef: R
     rejected?: boolean;
   } | null>(null);
   const settled = ai?.source === initialAnalysis ? ai : null;
-  const analysis = settled?.result ?? initialAnalysis;
+  // 1つも評価できなかったら、表示中の分析をそのまま使う（照合・代わりの商品を変えない）
+  const analysis = settled?.result?.aiEvaluation?.evaluatedCount ? settled.result : initialAnalysis;
   const aiStatus: 'idle' | 'loading' | 'failed' =
     !needsAIEvaluation(initialAnalysis) || settled?.result ? 'idle' : settled ? 'failed' : 'loading';
 
   useEffect(() => {
     if (!needsAIEvaluation(initialAnalysis)) return;
     let cancelled = false;
-    requestAIAnalysis(initialAnalysis).then(({ result, error, rejected }) => {
+    requestAIAnalysis(initialAnalysis, currentRoutine).then(({ result, error, rejected }) => {
       if (!cancelled) setAi({ source: initialAnalysis, result, error, rejected });
     });
     return () => {
       cancelled = true;
     };
-  }, [initialAnalysis, aiAttempt]);
+  }, [initialAnalysis, aiAttempt, currentRoutine]);
 
   /** AI の評価を頼み直す（失敗・時間切れのあと） */
   const retryAIAnalysis = () => {
