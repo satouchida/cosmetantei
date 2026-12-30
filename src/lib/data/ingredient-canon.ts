@@ -44,8 +44,11 @@ PG|プロピレングリコール ; Propylene Glycol ; 프로필렌글라이콜
 ラベンダー油 ; Lavandula Angustifolia (Lavender) Oil|Lavandula Angustifolia Oil|Lavender Oil ; 라벤더오일|라벤더꽃오일
 ティーツリー葉油 ; Melaleuca Alternifolia (Tea Tree) Leaf Oil|Melaleuca Alternifolia Leaf Oil|Tea Tree Oil|Tea Tree Leaf Oil ; 티트리잎오일|티트리오일
 オレンジ果皮油 ; Citrus Aurantium Dulcis (Orange) Peel Oil|Citrus Aurantium Dulcis Peel Oil|Orange Peel Oil ; 오렌지껍질오일|오렌지오일
-レモン果皮油 ; Citrus Limon (Lemon) Peel Oil|Citrus Limon Peel Oil|Lemon Peel Oil ; 레몬껍질오일|레몬오일
+レモン果皮油 ; Citrus Limon (Lemon) Peel Oil|Citrus Limon Peel Oil|Lemon Peel Oil|Citrus Medica Limonum (Lemon) Peel Oil|Citrus Medica Limonum Peel Oil ; 레몬껍질오일|레몬오일
 ベルガモット果皮油 ; Citrus Aurantium Bergamia (Bergamot) Peel Oil|Citrus Aurantium Bergamia Peel Oil|Bergamot Peel Oil ; 베르가모트껍질오일|베르가모트오일|베르가못오일
+ベルガモット果実油 ; Citrus Aurantium Bergamia (Bergamot) Fruit Oil|Citrus Aurantium Bergamia Fruit Oil|Bergamot Fruit Oil ; 베르가모트열매오일
+マンダリンオレンジ果皮油 ; Citrus Nobilis (Mandarin Orange) Peel Oil|Citrus Nobilis Peel Oil|Mandarin Orange Peel Oil ; 만다린오렌지껍질오일
+ビターオレンジ果皮油 ; Citrus Aurantium Amara (Bitter Orange) Peel Oil|Citrus Aurantium Amara Peel Oil|Bitter Orange Peel Oil ; 비터오렌지껍질오일
 グレープフルーツ果皮油 ; Citrus Paradisi (Grapefruit) Peel Oil|Citrus Grandis (Grapefruit) Peel Oil|Grapefruit Peel Oil ; 자몽껍질오일|자몽오일
 ローズマリー葉油 ; Rosmarinus Officinalis (Rosemary) Leaf Oil|Rosmarinus Officinalis Leaf Oil|Rosemary Leaf Oil ; 로즈마리잎오일|로즈마리오일
 ユーカリ葉油 ; Eucalyptus Globulus Leaf Oil ; 유칼립투스잎오일|유칼립투스오일
@@ -164,6 +167,8 @@ PEG-60水添ヒマシ油 ; PEG-60 Hydrogenated Castor Oil ; PEG-60하이드로�
 ホホバ種子油 ; Simmondsia Chinensis (Jojoba) Seed Oil|Simmondsia Chinensis Seed Oil|Jojoba Oil|Jojoba Seed Oil ; 호호바씨오일|호호바오일
 オリーブ果実油|オリーブ油 ; Olea Europaea (Olive) Fruit Oil|Olea Europaea Fruit Oil|Olive Oil|Olive Fruit Oil ; 올리브오일|올리브열매오일
 ヒマワリ種子油 ; Helianthus Annuus (Sunflower) Seed Oil|Helianthus Annuus Seed Oil|Sunflower Seed Oil ; 해바라기씨오일|해바라기오일
+ヒマワリ種子油不けん化物 ; Helianthus Annuus (Sunflower) Seed Oil Unsaponifiables|Helianthus Annuus Seed Oil Unsaponifiables|Sunflower Seed Oil Unsaponifiables ; 해바라기씨오일불검화물
+アーモンド油|スイートアーモンド油 ; Prunus Amygdalus Dulcis (Sweet Almond) Oil|Prunus Amygdalus Dulcis Oil|Sweet Almond Oil ; 스위트아몬드오일
 アルガニアスピノサ核油 ; Argania Spinosa Kernel Oil|Argan Oil ; 아르가니아커넬오일|아르간커넬오일|아르간트리커넬오일
 マカデミア種子油 ; Macadamia Ternifolia Seed Oil|Macadamia Integrifolia Seed Oil|Macadamia Seed Oil ; 마카다미아씨오일
 ヤシ油 ; Cocos Nucifera (Coconut) Oil|Cocos Nucifera Oil|Coconut Oil ; 코코넛오일|코코넛야자오일
