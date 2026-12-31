@@ -8,16 +8,19 @@ import { canonicalIngredientByName } from './canonical-ingredient';
 
 /** 植物の部位。「Flower/Leaf/Stem」のように「/」でつなぐこともある */
 const PART =
-  '(?:Seed|Peel|Fruit|Leaf|Flower|Root|Kernel|Bark|Stem|Wood|Bud|Bran|Germ|Nut|Rhizome|Branch|Twig|Needle|Cone|Berry|Pulp|Sprout|Herb|Shell|Husk|Skin|Bulb|Tuber|Sap|Pollen|Petal|Callus|Cell|Shoot|Hull|Rind|Meristem|Aerial|Parts?|Whole|Plant)';
+  '(?:Seed|Peel|Fruit|Leaf|Flower|Root|Kernel|Bark|Stem|Wood|Bud|Bran|Germ|Nut|Rhizome|Branch|Twig|Needle|Cone|Berry|Pulp|Sprout|Herb|Shell|Husk|Skin|Bulb|Tuber|Sap|Pollen|Petal|Callus|Cell|Shoot|Hull|Rind|Meristem|Aerial|Parts?|Whole|Plant|Pericarp|Fruiting|Body|Flowering|Tops?|Essential)';
 /** 植物からできたもの。1成分の名前はこの語で終わる */
 const FORM =
   '(?:Oil|Extract|Butter|Water|Juice|Wax|Powder|Unsaponifiables|Ferment|Filtrate|Lysate|Sterols|Protein|Starch|Flour|Meal|Resin|Gum|Distillate|Culture|Glycerides|Esters)';
 const DESCRIPTOR = `(?:${PART}(?:/${PART})*|${FORM})`;
 const DESCRIPTOR_WORD = new RegExp(`^${DESCRIPTOR}$`, 'i');
 
-/** 「属 種（変種・「var. 〜」）（英語の通称） 部位… 形」：「Citrus Aurantium Bergamia (Bergamot) Fruit Oil」 */
+/** 「Lactobacillus/Glycine Soja (Soybean) Seed Extract Ferment Filtrate」のように、植物の名前の前に付く発酵の菌 */
+const FERMENT_PREFIX = '(?:Lactobacillus|Saccharomyces|Bacillus|Bifida|Leuconostoc|Aspergillus)/';
+
+/** 「属 種（変種・「var. 〜」）（英語の通称） 部位… 形」：「Citrus Aurantium Bergamia (Bergamot) Fruit Oil」。雑種は種名の前に「×」が付く */
 const BOTANICAL_NAME = new RegExp(
-  `^(?:(?:Hydrolyzed|Hydrogenated|Organic) )?([a-z.-]+(?: [a-z.-]+){1,2}(?: var\\.? [a-z.-]+)?)(?: ?\\([^()]*\\))?(?: ${DESCRIPTOR})* ${FORM}(?: ?\\([^()]*\\))?$`,
+  `^(?:(?:Hydrolyzed|Hydrogenated|Organic) )?(?:${FERMENT_PREFIX})?([a-z.-]+(?: ×)?(?: [a-z.-]+){1,2}(?: var\\.? [a-z.-]+)?)(?: ?\\([^()]*\\))?(?: ${DESCRIPTOR})* ${FORM}(?: ?\\([^()]*\\))?$`,
   'i'
 );
 /** 属名には無い、化学の名前の語尾と塩の名前。種名は「Pogostemon Cablin」のように同じ語尾があるので見ない（「Adenosine Vitis Vinifera (Grape) Seed Oil」は2成分） */
@@ -25,17 +28,20 @@ const CHEMICAL_WORD =
   /(?:ine|in|ol|ate|ide|one|ose|ane|ene|yl|acid|gum|polymer|paraben)$|^(?:sodium|potassium|calcium|magnesium|disodium|ammonium)$/i;
 
 /** 化学の語尾が無い、属名ではない成分名（「Honey Citrus Limon (Lemon) Fruit Extract」は2成分） */
-const NOT_GENUS = /^(?:collagen|honey|propolis|caviar|pullulan|phytosterols|ceramides|peptides)$/i;
+const NOT_GENUS = /^(?:collagen|honey|propolis|caviar|pullulan|phytosterols|ceramides|peptides|placenta|chitosan|(?:beta-)?glucan|dextran)$/i;
 
 /** これ以上の語が並び、1つの植物の名前の形でもない項目は、一覧とみなす */
 const MAX_NAME_WORDS = 6;
 
-/** 前後の語とつながって別の成分名になる語（「Silica Dimethicone Silylate」「Dimethicone PEG-8 Beeswax」）。単独の成分として数えない */
-const JOINS_PREVIOUS = /^(?:Silylate|(?:Cross|Co)polymer)$/i;
+/** 前後の語とつながって別の成分名になる語（「Silica Dimethicone Silylate」「Dimethicone PEG-8 Beeswax」「Sunflower Seed Oil Sorbitol Esters」）。単独の成分として数えない */
+const JOINS_PREVIOUS = /^(?:Silylate|Esters|(?:Cross|Co)polymer)$/i;
 const JOINS_NEXT = /^(?:PEG|PPG|Polyglyceryl)-\d+$/i;
 
 /** 対訳の英語の名前の語の数の上限（いちばん長いもので7語ほど。「/」を空けて書く表記の分も見る） */
 const MAX_CANON_WORDS = 12;
+
+/** 対訳の名前が2つ並ぶが、1成分の名前 */
+const COMPOUND_NAME = /^Dimethiconol (?:Arginine|Beeswax)$/i;
 
 const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 
@@ -74,6 +80,7 @@ function isBotanicalName(item: string): boolean {
 export function looksLikeLatinList(item: string): boolean {
   // 括弧の中は言い換え（「Alcohol Denat. (SD Alcohol 40-B)」）なので、数えない
   const words = wordsOf(item.replace(/\([^()]*\)/g, ' '));
+  if (COMPOUND_NAME.test(words.join(' '))) return false;
   if (canonicalNamesIn(words).size >= 2) return true;
   // 「〜Oil」「〜Extract」の後に別の名前が続き、また「〜Oil」「〜Extract」で終われば一覧（韓国語の「〜추출물」と同じ考え方）
   const endings = words.filter((w, i) => i > 0 && /^(?:Oil|Extract)$/i.test(w) && !DESCRIPTOR_WORD.test(words[i + 1] ?? '')).length;

@@ -27,6 +27,12 @@ const UNLISTED = [
   'Achillea Millefolium (Yarrow) Aerial Part Extract',
   'Cucumis Melo Var. Cantalupensis Fruit Extract',
   'Argania Spinosa (Argan) Sprout Cell Culture',
+  'Ganoderma Lucidum (Mushroom) Fruiting Body Extract',
+  'Lavandula Angustifolia (Lavender) Flowering Top Extract',
+  'Citrus Aurantium Bergamia (Bergamot) Fruit Essential Oil',
+  'Citrus Aurantium Dulcis (Orange) Pericarp Extract',
+  'Lactobacillus/Glycine Soja (Soybean) Seed Extract Ferment Filtrate',
+  'Mentha × Piperita (Peppermint) Leaf Extract',
 ];
 
 test('370. English INCI lists: a long botanical name is one ingredient, in English and in mixed Japanese lists', async () => {
@@ -40,6 +46,7 @@ test('370. English INCI lists: a long botanical name is one ingredient, in Engli
     'Silica Dimethicone Silylate', 'Dimethicone PEG-8 Beeswax', 'SD Alcohol 40-B (Alcohol Denat.)', 'Water (Aqua)',
     'Glycine Soja (Soybean) Seed Water', 'Rosa Damascena Flower Water Extract', 'Titanium Dioxide (CI 77891)',
     'Green Tea Water', 'TEA TREE LEAF WATER',
+    'Dimethiconol Arginine', 'Dimethiconol Beeswax', 'Sunflower Seed Oil Sorbitol Esters',
   ]) assert.deepStrictEqual(await ingredientsOf(`Glycerin, ${name}`), ['Glycerin', name]);
 });
 
@@ -53,6 +60,10 @@ test('371. English INCI lists: space-separated names are refused, alone and insi
     'Glycerin Rosa Canina (Rose Hip) Fruit Oil',
     'Honey Citrus Limon (Lemon) Fruit Extract',
     'Adenosine Vitis Vinifera (Grape) Seed Oil',
+    'Chitosan Camellia Sinensis (Green Tea) Leaf Extract',
+    'Placenta Citrus Limon (Lemon) Fruit Extract',
+    'Glycerin Ganoderma Lucidum (Mushroom) Fruiting Body Extract',
+    'Glycerin Dimethiconol Beeswax',
     'Helianthus Annuus (Sunflower) Vitis Vinifera (Grape) Seed Oil',
     'Punica Granatum Extract Zingiber Officinale Extract',
     'Adenosine Resveratrol Ubiquinone Biotin Ferulate Bakuchiol',
