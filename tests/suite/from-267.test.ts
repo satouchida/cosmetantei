@@ -6374,4 +6374,19 @@ test('369. The AI re-analysis of a card keeps the saved-list check and the culpr
   assert.match(read('ChatContainer.tsx'), /actions=\{\{[\s\S]*?\bgetRoutine,[\s\S]*?\}\}/);
   assert.ok(read('MessageBubble.tsx').includes('getRoutine={getRoutine}'));
   assert.ok(read('IngredientAnalysisCard.tsx').includes('useAIAnalysis(initialAnalysis, cardRef, getRoutine)'));
+
+  // 読み上げ：1つも評価できなかったら「0成分を評価し、反映しました」とは言わない
+  const { execFileSync } = await import('node:child_process');
+  const analysis = analyzeProduct(checked);
+  const notices: import('../render-cards').CardRequest[] = [2, 0, undefined].map((evaluatedCount) => ({
+    card: 'aiStatus',
+    props: { analysis, aiStatus: 'idle', ...(evaluatedCount !== undefined && { aiEvaluation: { evaluatedCount } }) },
+  }));
+  const [rated, none, pending] = JSON.parse(
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(notices), encoding: 'utf8' })
+  ) as string[];
+  assert.ok(rated.includes('AIで2成分を評価し、結果に反映しました。'));
+  assert.ok(none.includes('<div role="status" class="sr-only">AIで評価できた成分はありませんでした。</div>'));
+  assert.ok(!none.includes('反映しました'));
+  assert.ok(!pending.includes('AIで'));
 });
