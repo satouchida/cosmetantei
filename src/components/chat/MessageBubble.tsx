@@ -14,6 +14,7 @@ import { splitQuickReplyIcon } from './quick-replies';
 import { QUICK_REPLY_ICON_COMPONENTS } from './quick-reply-icons';
 import { hasResultCard } from './chat-helpers';
 import type { AutoAlternatives } from '@/lib/client/auto-alternatives';
+import type { GetRoutine } from './useAIAnalysis';
 
 /** 吹き出しの中のカードとボタンが呼ぶ処理 */
 export interface MessageActions {
@@ -23,6 +24,8 @@ export interface MessageActions {
   onFindAlternatives: (product: Product) => void;
   /** 代わりの商品の無いカードが自動で探す（分析ごとに1回） */
   onAutoFindAlternatives: (product: Product) => Promise<AutoAlternatives>;
+  /** 比較リスト（AI の評価で分析し直すときに照合する） */
+  getRoutine: GetRoutine;
   onPriceLookup: (product: Product) => void;
   onExportImage: () => void;
   onQuickReply: (label: string, sourceMessage: ChatMessage) => void;
@@ -45,6 +48,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onAddToUsable,
   onFindAlternatives,
   onAutoFindAlternatives,
+  getRoutine,
   onPriceLookup,
   onExportImage,
   onQuickReply,
@@ -103,6 +107,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             onAddToUsableRoutine={() => onAddToUsable(msg.singleAnalysis!.product)}
             onFindAlternatives={() => void onFindAlternatives(msg.singleAnalysis!.product)}
             onAutoFindAlternatives={onAutoFindAlternatives}
+            getRoutine={getRoutine}
             onSelectToAnalyze={onSelectToAnalyze}
             onAddAlternativeToBad={onAddToBad}
             onAddAlternativeToUsable={onAddToUsable}

@@ -56,7 +56,10 @@ export const AIStatusNotices: React.FC<AIStatusNoticesProps> = ({
     </div>
     {/* 完了の読み上げは、見えない別の枠で（上の枠に入れると、空でなくなって余白ができる） */}
     <div role="status" className="sr-only">
-      {aiEvaluation && `AIで${aiEvaluation.evaluatedCount}成分を評価し、結果に反映しました。`}
+      {aiEvaluation &&
+        (aiEvaluation.evaluatedCount > 0
+          ? `AIで${aiEvaluation.evaluatedCount}成分を評価し、結果に反映しました。`
+          : 'AIで評価できた成分はありませんでした。')}
     </div>
     {/* 「AIでさらに詳しく調べる」の開始・完了の読み上げ（いつも置いておく） */}
     <div role="status" className="sr-only">

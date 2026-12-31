@@ -246,23 +246,26 @@ export function useChatRequests(deps: ChatRequestDeps) {
 
   /**
    * お店の商品検索の製品の成分を調べる。サーバーは JAN コードがあればまずバーコードで調べ（見つかれば分析）、
-   * 無ければ・見つからなければ商品名で調べて、見つかった製品を候補として出す
+   * 無ければ・見つからなければ商品名で調べて、見つかった製品を候補として出す。分析を比較リストと照合するため、リストを送る
    */
   const lookupShopProduct = async (product: Product) => {
     await runChatAction(
       `「${product.name}」の成分を詳しく知りたい`,
-      { action: 'lookup_product', selectedProduct: product },
+      { action: 'lookup_product', selectedProduct: product, routine },
       (data) => pickReply(data, ['singleAnalysis', 'productSuggestions', 'quickReplies']),
       { loadingText: 'Webで成分を調べています（1分ほどかかることがあります）...' }
     );
   };
 
-  /** 成分が分からなかった商品を、ブランド名と商品名で Web で調べ直す。全成分が見つかった製品を候補として出す */
+  /**
+   * 成分が分からなかった商品を、ブランド名と商品名で Web で調べ直す。全成分が見つかった製品を候補として出す。
+   * サーバーにもう全成分がある製品なら、比較リストと照合した分析が返る
+   */
   const handleResearchProduct = async (label: string, product: Product) => {
     await runChatAction(
       label,
-      { action: 'research_product', selectedProduct: product },
-      (data) => pickReply(data, ['productSuggestions', 'quickReplies']),
+      { action: 'research_product', selectedProduct: product, routine },
+      (data) => pickReply(data, ['singleAnalysis', 'productSuggestions', 'quickReplies']),
       { loadingText: 'Webで成分を調べています（1分ほどかかることがあります）...' }
     );
   };
@@ -286,6 +289,9 @@ export function useChatRequests(deps: ChatRequestDeps) {
    * 比較リストの原因候補も避けるため、そのときのリストを送る
    */
   const autoFindAlternatives = useCallback((product: Product) => fetchAutoAlternatives(product, routineRef.current), []);
+
+  /** いまの比較リスト（分析カードが AI の評価を頼むときに、照合のため送る） */
+  const getRoutine = useCallback(() => routineRef.current, []);
 
   /** 分析した商品の販売価格を調べる（サーバーはブランド名と商品名だけで検索する） */
   const handlePriceLookup = async (label: string, product: Product) => {
@@ -467,6 +473,7 @@ export function useChatRequests(deps: ChatRequestDeps) {
     handleSelectProductToAnalyze,
     handleFindAlternatives,
     autoFindAlternatives,
+    getRoutine,
     handleAlternativePriceLookup,
     handleQuickReply,
     handleRunDifferential,
