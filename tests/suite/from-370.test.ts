@@ -29,7 +29,7 @@ const UNLISTED = [
   'Argania Spinosa (Argan) Sprout Cell Culture',
 ];
 
-test('368. English INCI lists: a long botanical name is one ingredient, in English and in mixed Japanese lists', async () => {
+test('370. English INCI lists: a long botanical name is one ingredient, in English and in mixed Japanese lists', async () => {
   for (const name of UNLISTED) {
     assert.ok(name.split(' ').length >= 6, name);
     assert.deepStrictEqual(await ingredientsOf(`Water, Glycerin, ${name}, Tocopherol`), ['Water', 'Glycerin', name, 'Tocopherol']);
@@ -43,7 +43,7 @@ test('368. English INCI lists: a long botanical name is one ingredient, in Engli
   ]) assert.deepStrictEqual(await ingredientsOf(`Glycerin, ${name}`), ['Glycerin', name]);
 });
 
-test('369. English INCI lists: space-separated names are refused, alone and inside a list', async () => {
+test('371. English INCI lists: space-separated names are refused, alone and inside a list', async () => {
   for (const run of [
     'Water Glycerin Squalane Tocopherol Carbomer Trehalose',
     'Water Glycerin Fragrance',
@@ -63,7 +63,7 @@ test('369. English INCI lists: space-separated names are refused, alone and insi
   }
 });
 
-test('370. Botanical oils: long INCI names get the Japanese name and its rating', async () => {
+test('372. Botanical oils: long INCI names get the Japanese name and its rating', async () => {
   const citrus = ['essential_oil', 'high_irritant'];
   const safe = ['barrier_support', 'safe'];
   for (const [inci, ja, rating] of [
