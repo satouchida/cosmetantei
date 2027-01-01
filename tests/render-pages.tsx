@@ -1,5 +1,5 @@
 /**
- * 静的なページとホーム画面への追加の案内を描いて HTML にする（tests/suite の test 373〜376 が別のプロセスで動かす。
+ * 静的なページとホーム画面への追加の案内を描いて HTML にする（tests/suite の test 378〜381 が別のプロセスで動かす。
  * 理由は render-cards.tsx と同じ）。標準出力：RenderedPages（JSON）
  */
 import React from 'react';

@@ -20,7 +20,7 @@ const visibleText = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g,
 const jsonLdOf = (html: string): Record<string, unknown>[] =>
   [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 
-test('373. Ingredient pages: every curated ingredient has a complete static page with no affiliate link or banned claim', async () => {
+test('378. Ingredient pages: every curated ingredient has a complete static page with no affiliate link or banned claim', async () => {
   const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
   const { hasProhibitedClaim } = await import('../../src/lib/wording');
   const { AFFILIATE_DISCLOSURE, formatLegalDate, SITE_URL } = await import('../../src/lib/site');
@@ -70,7 +70,7 @@ test('373. Ingredient pages: every curated ingredient has a complete static page
   assert.strictEqual((termSet.hasDefinedTerm as unknown[]).length, KNOWN_INGREDIENTS.length);
 });
 
-test('374. Sitemap, /about and llms.txt: every public page listed, real dates, compliant wording', async () => {
+test('379. Sitemap, /about and llms.txt: every public page listed, real dates, compliant wording', async () => {
   const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
   const { hasProhibitedClaim } = await import('../../src/lib/wording');
   const { AFFILIATE_DISCLOSURE, SITE_URL } = await import('../../src/lib/site');
@@ -99,7 +99,7 @@ test('374. Sitemap, /about and llms.txt: every public page listed, real dates, c
   for (const path of ['/', '/about', '/ingredients', '/terms', '/privacy', '/ingredients/phenoxyethanol']) assert.ok(linked.includes(SITE_URL + path), path);
 });
 
-test('375. Home page: crawlable overview and FAQ, and the FAQ structured data says exactly what the page shows', async () => {
+test('380. Home page: crawlable overview and FAQ, and the FAQ structured data says exactly what the page shows', async () => {
   const { hasProhibitedClaim } = await import('../../src/lib/wording');
   const { HOME_FAQ } = await import('../../src/lib/home-faq');
   const { serializeJsonLd } = await import('../../src/lib/structured-data');
@@ -120,7 +120,7 @@ test('375. Home page: crawlable overview and FAQ, and the FAQ structured data sa
   assert.strictEqual(serializeJsonLd({ a: '</script>' }), '{"a":"\\u003c/script>"}');
 });
 
-test('376. Install banner: only after a comparison or an added product, never in standalone, nothing stored before consent', async () => {
+test('381. Install banner: only after a comparison or an added product, never in standalone, nothing stored before consent', async () => {
   const stored = new Map<string, string>();
   const names = ['window', 'navigator', 'localStorage'] as const;
   const before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
