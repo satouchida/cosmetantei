@@ -1,4 +1,5 @@
 import type { AlternativeCategory, SubKind } from '../analyzer/product-category';
+import type { KnownIngredient } from '../types';
 
 /**
  * 下位の種類で使い方が違い、混ぜて勧められない種類と、その選び方のボタン（docs/plans/subkind-from-page.md「Step 2」）。
@@ -16,4 +17,22 @@ export const SUB_KIND_CHOICE_LABELS: readonly string[] = Object.values(SUB_KIND_
 /** その種類で、下位の種類が分からないときに選んでもらうか */
 export function needsSubKindChoice(category: AlternativeCategory | undefined, subKind: SubKind | undefined): boolean {
   return !!category && !subKind && !!SUB_KIND_CHOICES[category];
+}
+
+/** 種類を指定しない成分だけの依頼で選んでもらう主な種類（CATEGORY_LABELS_JA の表記と同じ） */
+export const CATEGORY_CHOICE_LABELS = ['化粧水', '美容液', 'クリーム', '洗顔料', '日焼け止め'] as const;
+
+/**
+ * 成分の解説のあとや種類選びのボタンで使う成分名。最初の名前だけ
+ * （「メチルイソチアゾリノン (MI/MIT)」→「メチルイソチアゾリノン」、「ツボクサエキス / マデカッソシド」→「ツボクサエキス」）
+ */
+export function buttonIngredientName(item: Pick<KnownIngredient, 'nameJa'>): string {
+  return item.nameJa.split(/[（(/／]/)[0].trim();
+}
+
+/** 種類が分からない成分だけの依頼で出す、種類つきのクイック返信ボタン */
+export function categoryChoiceQuickReplies(known: readonly Pick<KnownIngredient, 'nameJa'>[]): string[] {
+  const name = [...new Set(known.map(buttonIngredientName).filter(Boolean))].slice(0, 2).join('と');
+  if (!name) return [];
+  return CATEGORY_CHOICE_LABELS.map((kind) => `🔍 ${name}が入っていない${kind}を探す`);
 }

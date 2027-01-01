@@ -37,7 +37,7 @@ import { isGeminiConfigured } from './gemini-client';
 import { isSameProduct, ProductIdentity, registeredMatcher } from '../search/product-identity';
 import { buildBrandIndex, SEED_INDEX, textHasBrand } from './brand-suggest';
 import { COSMETICS_DATABASE } from '../data/cosmetics-db';
-import { needsSubKindChoice, SUB_KIND_CHOICES } from './subkind-choice';
+import { categoryChoiceQuickReplies, needsSubKindChoice, SUB_KIND_CHOICES } from './subkind-choice';
 import { isKnownBrand } from '../display-brand';
 
 /**
@@ -77,6 +77,11 @@ export interface AlternativeRequest {
    * 混ぜて勧めないよう探さず、選んでもらう（subkind-choice.ts）
    */
   subKindChoice?: boolean;
+  /**
+   * 成分だけの依頼で種類が指定されておらず、比較リストからも種類が決まらない。
+   * お店検索を飛ばして有料の Web 調査に進まないよう、主な種類を選んでもらう
+   */
+  categoryChoice?: boolean;
   /** 候補から除く製品の ID（分析した製品・比較リストに登録した製品） */
   excludeIds: string[];
   /**
@@ -406,6 +411,9 @@ export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'
     }
     // お店の商品名に多い言い方（docs/plans/mineral-oil-avoid-request.md「Step 2」）
     else if (k.id === 'mineral_oil') terms.add('鉱物油フリー');
+    else if (k.id === 'parabens') terms.add('パラベンフリー');
+    else if (k.id === 'phenoxyethanol') terms.add('フェノキシエタノールフリー');
+    else if (k.category === 'preservative') terms.add('防腐剤フリー');
   }
   return [...terms].slice(0, 2);
 }
@@ -570,7 +578,7 @@ export async function findAlternatives(
     });
     return { ...result, shopCheck: shopLog && shopCheckSummary(shopLog) };
   };
-  if (req.unknownKind || req.subKindChoice || (background && !req.category)) return done({ products: [], researched: false, credits: [] }, 'none');
+  if (req.unknownKind || req.subKindChoice || req.categoryChoice || (background && !req.category)) return done({ products: [], researched: false, credits: [] }, 'none');
   // 鉱物油を避けるとき、名前で決まらない炭化水素（イソパラフィン等）の AI の判定を、確かめる前に取ってくる
   // （確認は判定が「鉱物油でない」名前だけを通す。docs/plans/mineral-oil-avoid-request.md「Step 4」）
   const oilJudge = !background && avoidedIngredients(req.avoid).ids.has('mineral_oil') ? mineralOilJudge() : undefined;
@@ -915,7 +923,19 @@ export function fitsRequestedKind(req: AlternativeRequest, product: Product): bo
 
 function requestFromTextOrRoutine(text: string, routine: UserRoutineState | undefined): AlternativeRequest | null {
   const fromText = alternativeRequestFromText(text);
-  if (fromText && fromText.known.length > 0) return fromText;
+  if (fromText && fromText.known.length > 0) {
+    if (!fromText.category && !fromText.askedItem) {
+      const badCategory = routine ? mostCommonCategory(routine.badProducts) : undefined;
+      const sourceProducts = badCategory && routine ? routine.badProducts : registeredProducts(routine);
+      const category = badCategory ?? mostCommonCategory(sourceProducts);
+      if (category) {
+        const subKind = mostCommonSubKind(sourceProducts, category);
+        return { ...fromText, category, ...(subKind && { subKind }) };
+      }
+      return { ...fromText, categoryChoice: true };
+    }
+    return fromText;
+  }
   const fromRoutine = alternativeRequestFromRoutine(routine);
   if (fromRoutine) {
     // 文章で種類を指定されたら、下位の種類も文章から（「ハンドクリームで探して」）
@@ -988,10 +1008,12 @@ function shortfallParagraphs({ checked, readable, rejected, otherKind, unrated, 
 export function alternativeQuickReplies(
   products: readonly Product[],
   shopCheck: ShopCheckSummary | null | undefined,
-  req?: Pick<AlternativeRequest, 'category' | 'subKindChoice'>
+  req?: Pick<AlternativeRequest, 'category' | 'subKindChoice' | 'categoryChoice'> & Partial<Pick<AlternativeRequest, 'known'>>
 ): string[] {
   // 下位の種類を選んでもらうときは、その選び方のボタン
   if (req?.subKindChoice && req.category) return [...(SUB_KIND_CHOICES[req.category] ?? []), '🔍 別のコスメを調べる'];
+  // 種類が分からない成分だけの依頼は、主な種類のボタン（避けたい成分を残して種類つき検索へ進む）
+  if (req?.categoryChoice && req.known?.length) return [...categoryChoiceQuickReplies(req.known), '🔍 別のコスメを調べる'];
   return [...(explainsShortfall(products.length, shopCheck) ? [LABEL_INPUT_REPLY] : []), '🔍 別のコスメを調べる', '📸 バーコードをスキャンする'];
 }
 
@@ -1026,6 +1048,10 @@ export function summarizeAlternatives(req: AlternativeRequest, products: Product
   if (req.subKindChoice && req.category) {
     const choices = (SUB_KIND_CHOICES[req.category] ?? []).map((c) => c.replace(/^💡\s*|で探す$/g, ''));
     return `肌荒れしたコスメが${choices.join('・')}のどれか分からないため、まだ探していません。使い方の違う物を勧めないよう、下のボタンから探す物を選んでください（原因候補の成分は、選んだ物でも避けます）。`;
+  }
+  if (req.categoryChoice) {
+    const target = names.length > 0 ? `「${names.join('、')}」${more ? 'などの成分' : ''}を含まないコスメ` : 'コスメ';
+    return `${target}をどの種類で探しますか？下のボタンから探す種類を選んでください。`;
   }
   const form = req.profile?.form;
   const hasForm = (p: Product) => formProfile(p.name, req.category).form === form;
