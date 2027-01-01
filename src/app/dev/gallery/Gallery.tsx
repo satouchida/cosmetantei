@@ -42,6 +42,7 @@ import {
   salicylicToner,
   shopProducts,
   cautionedAlternative,
+  partlySponsoredAlternative,
 } from '@/lib/dev/gallery-fixtures';
 
 export interface GalleryResults {
@@ -239,7 +240,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => (
         <Bubble>
           <ProductSuggestionCard
-            products={[...shopProducts.slice(0, 3), cautionedAlternative]}
+            products={[...shopProducts.slice(0, 3), partlySponsoredAlternative, cautionedAlternative]}
             isAlternatives
             credits={['rakuten', 'yahoo']}
             {...cardHandlers}

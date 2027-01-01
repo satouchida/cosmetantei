@@ -2216,7 +2216,8 @@ test('192. A shop card reads out and searches Amazon with the cleaned name, not 
   assert.match(card, /const spokenName = isAlternatives \? `\$\{label\.brand\} \$\{label\.name\}`(\.trim\(\))? : p\.name;/);
   // 販売ページ・Yahoo!ショッピング・Amazon・Qoo10・@cosme・Yahoo!ショッピングの検索のリンク（docs/plans/alternatives-live-review-2026-11-23.md
   // 「Step 6」、docs/plans/yahoo-search-link.md、test 299）
-  assert.strictEqual((card.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 6);
+  // 販売ページと Yahoo!ショッピングの出品は同じボタンの部品
+  assert.strictEqual((card.match(/（\{spokenName\}、新しいタブで開く）/g) ?? []).length, 5);
   assert.strictEqual((card.match(/aria-label=\{`[^`]*（\$\{spokenName\}）`\}/g) ?? []).length, 3);
   assert.doesNotMatch(card, /sr-only">（\{p\.name\}|aria-label=\{`[^`]*\$\{p\.name\}/);
 });
@@ -3058,8 +3059,8 @@ test('211. A 楽天 card gets a link to the same item on Yahoo!ショッピン�
   // カード：両方あるときは店の名前のボタン、Yahoo! だけ https を確かめて出す。共有するリストには入れない
   const { readFileSync } = await import('node:fs');
   const card = readFileSync('src/components/chat/ProductSuggestionCard.tsx', 'utf8');
-  assert.match(card, /showableShopLink\(p\.yahooLink\) \? '楽天市場で見る' : '販売ページを見る'/);
-  assert.match(card, /\{showableShopLink\(p\.yahooLink\) && \(/);
+  assert.match(card, /yahooLink \? '楽天市場で見る' : '販売ページを見る'/);
+  assert.match(card, /const yahooLink = isAlternatives && showableShopLink\(p\.yahooLink\) \? p\.yahooLink : null;/);
   assert.match(card, /Yahoo!ショッピングで見る/);
   // 端末に保存するとき・書き出すときは、お店のその時だけの情報（価格・販売ページ・Yahoo! の出品）を外す
   const { parseUsable, serializeUsable, withoutShopData } = await import('../../src/lib/usable-products');
@@ -3237,8 +3238,10 @@ test('215. Alternative cards get a 「Yahoo!ショッピングで探す」 searc
     const src = read(file);
     assert.match(src, /const yahooSearchUrl = (?:isAlternatives \? )?buildYahooAffiliateUrl\(p\.brand, p\.name\)/, file);
     assert.match(src, /\{yahooSearchUrl && \(\s*<a\s+href=\{yahooSearchUrl\}\s*target="_blank"\s*rel="[^"]*sponsored[^"]*"/, file);
-    assert.ok(src.includes('「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。'), `${file}: search-results note`);
-    assert.ok(/PR：[^\n]*「Yahoo!ショッピングで探す」のリンクから購入されると/.test(src), `${file}: the PR note names the link`);
+    // 注意書きの名前は、出しているリンクから作る（描いた HTML は test 376 で確かめる）
+    assert.ok(src.includes("yahooSearchUrl && 'Yahoo!ショッピングで探す'"), `${file}: the notes name the link`);
+    assert.match(src, /※\{quotedLabels\(\w+\)\}は商品名での検索結果のページを開きます。/, `${file}: search-results note`);
+    assert.match(src, /PR：\{sponsoredLabels\(\w+\)\}のリンクから購入されると/, `${file}: the PR note`);
   }
   // プライバシーポリシー：バリューコマースの利用目的に Yahoo!ショッピングの検索結果のページ（同意の版は据え置き、最終改定日だけ）
   assert.ok(read('src/app/privacy/page.tsx').includes('Yahoo!ショッピングの販売ページ・検索結果のページおよびQoo10の検索結果のページの提示'));

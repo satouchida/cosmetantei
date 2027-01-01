@@ -10,6 +10,7 @@ import { AIStatusNotices } from '../src/components/chat/AIStatusNotices';
 import { AmazonAlternativeCard } from '../src/components/chat/AmazonAlternativeCard';
 import { DifferentialResultCard } from '../src/components/chat/DifferentialResultCard';
 import { IngredientAnalysisCard } from '../src/components/chat/IngredientAnalysisCard';
+import { PriceResultCard } from '../src/components/chat/PriceResultCard';
 import { ProductSuggestionCard } from '../src/components/chat/ProductSuggestionCard';
 
 const noop = () => {};
@@ -20,6 +21,7 @@ export type CardRequest =
   | { card: 'analysis'; props: Pick<React.ComponentProps<typeof IngredientAnalysisCard>, 'analysis'>; canFindAlternatives?: boolean }
   | { card: 'aiStatus'; props: Pick<React.ComponentProps<typeof AIStatusNotices>, 'analysis' | 'aiStatus' | 'aiEvaluation'> }
   | { card: 'alternative'; props: Pick<React.ComponentProps<typeof AmazonAlternativeCard>, 'products'> }
+  | { card: 'price'; props: React.ComponentProps<typeof PriceResultCard> }
   | { card: 'suggestion'; props: Pick<React.ComponentProps<typeof ProductSuggestionCard>, 'products' | 'isAlternatives' | 'credits'> };
 
 function element(r: CardRequest): React.ReactElement {
@@ -39,6 +41,8 @@ function element(r: CardRequest): React.ReactElement {
       return <AIStatusNotices {...r.props} retryAIAnalysis={noop} explainStatus="" />;
     case 'alternative':
       return <AmazonAlternativeCard {...r.props} />;
+    case 'price':
+      return <PriceResultCard {...r.props} />;
     case 'suggestion':
       return <ProductSuggestionCard {...r.props} {...adds} onSelectToAnalyze={noop} />;
   }
