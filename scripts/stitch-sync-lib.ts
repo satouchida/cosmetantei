@@ -4,10 +4,25 @@
  * - 利用者の文章は送らない。もともとログ・利用量の記録に入れていない（src/lib/server/usage.ts）が、
  *   ログの文言は念のため、URL のクエリ・長い数字（バーコードなど）・メールアドレスを伏せ、長さを切る
  */
-import { geminiPrice, tokenCostMicros, WEB_SEARCH_COST_MICROS, workersAiCostMicros } from '../src/lib/server/prices';
+import { geminiPrice, geminiPriceSchedule, tokenCostMicros, WEB_SEARCH_COST_MICROS, workersAiCostMicros } from '../src/lib/server/prices';
 
-export type StreamId = 'usage' | 'spend' | 'errors' | 'gate';
-export const STREAM_IDS: readonly StreamId[] = ['usage', 'spend', 'errors', 'gate'];
+export type StreamId = 'usage' | 'spend' | 'errors' | 'gate' | 'config';
+export const STREAM_IDS: readonly StreamId[] = ['usage', 'spend', 'errors', 'gate', 'config'];
+
+/** wrangler.toml [vars] から同期する、秘密ではない運用設定の鍵 */
+export const GOVERNANCE_CONFIG_VARS = [
+  'GEMINI_MODEL',
+  'SPEND_BUDGET_USD',
+  'SPEND_PER_CLIENT_USD',
+  'SPEND_PER_NEW_SESSION_USD',
+  'SPEND_PER_REQUEST_USD',
+  'TRUSTED_SITES_MODE',
+  'CHAT_GATE_MODE',
+  'SEARCH_FILTER_MODE',
+  'BRAND_SECOND_OPINION',
+] as const;
+
+export type GovernanceConfigVar = (typeof GOVERNANCE_CONFIG_VARS)[number];
 
 /** context の annotations。送り直すとき、同じ流れの context をこれで見つけて上書きする */
 export const APP_ANNOTATION = 'cosmetantei';
@@ -341,6 +356,59 @@ export function evalSetSummary(name: string, jsonl: string) {
   return { name, groups, items, labels, ...(invalid ? { invalid_lines: invalid } : {}) };
 }
 
+/** wrangler.toml の [vars] セクションにある KEY = "value" の行を読む */
+export function parseWranglerVars(toml: string): Record<string, string> {
+  const vars: Record<string, string> = {};
+  let inVars = false;
+  for (const line of toml.split(/\r?\n/)) {
+    const section = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);
+    if (section) {
+      inVars = section[1].trim() === 'vars';
+      continue;
+    }
+    if (!inVars) continue;
+    const kv = line.match(/^\s*([A-Z0-9_]+)\s*=\s*"([^"]*)"\s*(?:#.*)?$/);
+    if (kv) vars[kv[1]] = kv[2];
+  }
+  return vars;
+}
+
+/**
+ * config の流れの data：wrangler.toml [vars] の運用設定（モデル・予算上限・機能フラグ）と、
+ * src/lib/server/prices.ts の現在および今後の単価段階（秘密情報は含めない）
+ */
+export function configSnapshot(vars: Record<string, string | undefined>, now: number) {
+  const picked = {} as Record<GovernanceConfigVar, string | null>;
+  const missingVars: GovernanceConfigVar[] = [];
+  for (const key of GOVERNANCE_CONFIG_VARS) {
+    const raw = vars[key]?.trim();
+    if (raw) {
+      picked[key] = raw;
+    } else {
+      picked[key] = null;
+      missingVars.push(key);
+    }
+  }
+  const model = picked.GEMINI_MODEL;
+  const schedule = model ? geminiPriceSchedule(model, now) : null;
+  return {
+    as_of: new Date(now).toISOString(),
+    model,
+    pricing: schedule
+      ? {
+          model: schedule.model,
+          known: schedule.known,
+          unit: 'usd_per_1m_tokens',
+          active: schedule.active,
+          upcoming: schedule.upcoming,
+        }
+      : null,
+    spend_budget: parseBudget(picked.SPEND_BUDGET_USD ?? undefined),
+    vars: picked,
+    missing_vars: missingVars,
+  };
+}
+
 /**
  * data を MAX_DATA_BYTES に収める。長い配列（rows・groups・hosts・checks）の後ろから削り、truncated に削った数を残す
  */
@@ -406,6 +474,14 @@ export const STREAM_META: Record<StreamId, { dataSource: string; description: st
       'plus the size and label counts of the labelled evaluation sets in tests/evals.',
     schema:
       '{generated_at, gate:{verdict, pass, complete, exit_code, commit, base, duration_ms, review_required, checks:[{id, pass, metric, value, error, duration_ms}]}, eval_sets:[{name, groups, items, labels:{<label>: item count}}]}',
+  },
+  config: {
+    dataSource: 'cosmetantei production config (wrangler.toml + prices.ts)',
+    description:
+      'Non-secret production governance configuration from wrangler.toml [vars] (active Gemini model, spend caps, feature-flag modes) ' +
+      'and the active and upcoming Gemini pricing steps from src/lib/server/prices.ts (USD per 1M tokens).',
+    schema:
+      '{generated_at, as_of, model, pricing:{model, known, unit, active:{date, input, cachedInput, output}, upcoming:[{date, input, cachedInput, output}]}|null, spend_budget:{day, month}|null, vars:{GEMINI_MODEL, SPEND_BUDGET_USD, SPEND_PER_CLIENT_USD, SPEND_PER_NEW_SESSION_USD, SPEND_PER_REQUEST_USD, TRUSTED_SITES_MODE, CHAT_GATE_MODE, SEARCH_FILTER_MODE, BRAND_SECOND_OPINION}, missing_vars:string[]}',
   },
 };
 

@@ -905,12 +905,145 @@ test('279. A safe single-product analysis gets a PR section to find the product 
   assert.ok(!/valuecommerce|<img/.test(links));
   const note = (src: string) => src.match(/PR：「Amazonで詳細・価格を見る」[^<]*<br \/>\s*※[^<]*/)?.[0].replace(/\s+/g, ' ');
   assert.ok(note(links));
-  assert.strictEqual(note(links), note(read('src/components/chat/AmazonAlternativeCard.tsx')));
+  // 代わりの商品のカードの文は、出しているリンクの名前から作るので、描いて比べる
+  const { execFileSync } = await import('node:child_process');
+  const [altHtml] = JSON.parse(
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify([{ card: 'alternative', props: { products: [ihada] } }]), encoding: 'utf8' })
+  ) as string[];
+  const compact = (text: string | undefined) => text?.replace(/\s+/g, '');
+  assert.strictEqual(compact(note(links)), compact(note(altHtml.replaceAll('<br/>', '<br />'))));
   assert.ok(!links.includes('style={{'));
 
   // 見本の画面（/dev/gallery）に、刺激になりやすい成分なしの分析がある
   assert.ok(read('src/app/dev/gallery/page.tsx').includes('analysisSafe: analyzeProduct(ihada)'));
   assert.match(read('src/app/dev/gallery/Gallery.tsx'), /analysis=\{r\.analysisSafe\}[\s\S]{0,200}onPriceLookup=\{noop\}/);
+});
+
+test('377. A safe-rated product that matches a routine culprit, or is registered as bad, gets no shop links: it gets culprit-free alternatives of its kind, the shop search when there are none, and the label quick reply; without a conflict nothing changes', async () => {
+  const { showsShopLinks } = await import('../../src/lib/analysis-shop-links');
+  const { analyzeWithRoutine } = await import('../../src/lib/analyzer/routine-analysis');
+  const { wantsAutoAlternatives } = await import('../../src/lib/client/auto-alternatives');
+  const { POST } = await import('../../src/app/api/chat/route');
+  const { NextRequest } = await import('next/server');
+  const { execFileSync } = await import('node:child_process');
+  type ProductAnalysisResult = import('../../src/lib/types').ProductAnalysisResult;
+  const render = (analyses: ProductAnalysisResult[]): string[] => {
+    const requests: import('../render-cards').CardRequest[] = analyses.map((analysis) => ({ card: 'analysis', props: { analysis }, canFindAlternatives: true }));
+    return JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
+  };
+  const SHOP_LINKS = '販売ページ・<wbr/>価格を探す';
+  const FIND_BUTTON = '同じ種類で原因候補の成分を含まない商品を探す';
+  const QUICK_REPLY = '💡 同じ種類で代わりの商品を探す';
+
+  const toner = (id: string, ingredients: string[], more: Partial<Product> = {}) =>
+    verifiedProduct({ id: `obf_t373_${id}`, name: `T373${id} 化粧水`, brand: 'T373', category: 'toner', ingredients, ...more });
+  const PHENOXY = ['水', 'グリセリン', 'フェノキシエタノール'];
+  const scanned = toner('scanned', PHENOXY);
+  const bad = toner('bad', ['水', 'BG', 'フェノキシエタノール']);
+  const usable = toner('usable', ['水', 'BG']);
+  const current = toner('current', ['水', 'スクワラン']);
+  const clean = toner('clean', ['水', 'グリセリン']);
+  const culprit = toner('culprit', PHENOXY);
+  const cream = verifiedProduct({ id: 'obf_t373_cream', name: 'T373 クリーム', brand: 'T373' });
+  const routine = { badProducts: [bad], safeProducts: [usable, current], currentlyUsing: [current] };
+  // このテストの製品だけから選ぶ
+  const others = COSMETICS_DATABASE.splice(0, COSMETICS_DATABASE.length, scanned, bad, usable, current, clean, culprit, cream);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('{}', { status: 503 })) as typeof fetch;
+  try {
+    const ids = (analysis: ProductAnalysisResult) => analysis.safeAlternatives?.map((p) => p.id);
+
+    // 原因候補を含む：総合判定は変えずに、販売ページのリンクを出さない。代わりは、原因候補を含まず登録していない同じ種類の製品だけ
+    const matched = analyzeWithRoutine(scanned, { routine });
+    assert.strictEqual(matched.overallRiskLevel, 'safe');
+    assert.deepStrictEqual(matched.routineCheck?.matchedCulprits.map((c) => c.nameJa), ['フェノキシエタノール']);
+    assert.strictEqual(showsShopLinks(matched), false);
+    assert.deepStrictEqual(ids(matched), [clean.id]);
+    assert.strictEqual(wantsAutoAlternatives(matched), false, 'A saved alternative is enough');
+
+    // 肌荒れしたコスメに登録した製品そのもの（ほかに登録が無く、原因候補の一致も無い）
+    const registered = analyzeWithRoutine(scanned, { routine: { badProducts: [scanned], safeProducts: [], currentlyUsing: [] } });
+    assert.strictEqual(registered.routineCheck?.registeredAsBad, true);
+    assert.deepStrictEqual(registered.routineCheck?.matchedCulprits, []);
+    assert.strictEqual(showsShopLinks(registered), false);
+    assert.deepStrictEqual(new Set(ids(registered)), new Set([clean.id, usable.id, current.id]));
+
+    // 避ける成分が1つも無い肌荒れしたコスメ：販売ページのリンクも、代わりの商品・お店の検索・ボタンも出さない
+    const gentle = analyzeWithRoutine(clean, { routine: { badProducts: [clean], safeProducts: [], currentlyUsing: [] } });
+    assert.strictEqual(gentle.routineCheck?.registeredAsBad, true);
+    assert.strictEqual(showsShopLinks(gentle), false);
+    assert.strictEqual(gentle.safeAlternatives, undefined);
+    assert.strictEqual(wantsAutoAlternatives(gentle), false);
+    // 比較リストに原因候補があれば、それを避けて出す
+    assert.deepStrictEqual(ids(analyzeWithRoutine(clean, { routine: { ...routine, badProducts: [clean, bad] } })), []);
+
+    // この製品に無い原因候補（比較リストだけにある）も避ける
+    const wider = { badProducts: [toner('bad2', [...PHENOXY, 'エタノール'])], safeProducts: [], currentlyUsing: [] };
+    const ethanol = toner('ethanol', ['水', 'エタノール']);
+    const pool = COSMETICS_DATABASE.splice(0, COSMETICS_DATABASE.length, scanned, ethanol);
+    assert.deepStrictEqual(ids(analyzeWithRoutine(scanned, { routine })), [ethanol.id], 'Offered when not a culprit');
+    assert.deepStrictEqual(ids(analyzeWithRoutine(scanned, { routine: wider })), []);
+    COSMETICS_DATABASE.splice(0, COSMETICS_DATABASE.length, ...pool);
+
+    // registered だけで渡された製品も出さない。評価できた成分が少ない製品も、原因候補を含めば代わりを出す
+    assert.deepStrictEqual(ids(analyzeWithRoutine(scanned, { routine, registered: [clean] })), []);
+    const unrated = analyzeWithRoutine(toner('unrated', ['フェノキシエタノール', 'ナゾ成分A', 'ナゾ成分B', 'ナゾ成分C', 'ナゾ成分D']), { routine });
+    assert.strictEqual(unrated.overallRiskLevel, 'insufficient_data');
+    assert.deepStrictEqual(ids(unrated), [clean.id]);
+
+    // ぶつからない製品（リストが無い・一致が無い・組み合わせの注意だけ）は今まで通り
+    const plain = analyzeWithRoutine(scanned, {});
+    const unmatched = analyzeWithRoutine(clean, { routine });
+    assert.ok(unmatched.routineCheck, 'Compared with the lists');
+    // 組み合わせの注意の出る成分は総合判定も上げるので、注意だけの分析は手で作る
+    const pair = { id: 'fragrance_overlap' as const, titleJa: '', textJa: '', products: [], ingredients: [], sources: [] };
+    const pairOnly = { ...unmatched, routineCheck: { ...unmatched.routineCheck, pairFindings: [pair] } };
+    for (const analysis of [plain, unmatched, pairOnly]) {
+      assert.strictEqual(analysis.overallRiskLevel, 'safe');
+      assert.strictEqual(showsShopLinks(analysis), true);
+      assert.strictEqual(analysis.safeAlternatives, undefined);
+      assert.strictEqual(wantsAutoAlternatives(analysis), false);
+    }
+
+    // 保存済みの製品に代わりが無ければ、自動でお店を探す。種類が分からなければ空（自動では探さない。メイク用品の語があればボタン）
+    const foundation = verifiedProduct({ id: 'obf_t373_fd', name: 'T373 ファンデーション', brand: 'T373', category: 'foundation', ingredients: PHENOXY });
+    const none = analyzeWithRoutine(foundation, { routine });
+    assert.deepStrictEqual(none.safeAlternatives, []);
+    assert.strictEqual(wantsAutoAlternatives(none), true);
+    const primer = analyzeWithRoutine({ ...foundation, id: 'obf_t373_primer', name: 'T373 化粧下地', category: 'other' }, { routine });
+    assert.deepStrictEqual(primer.safeAlternatives, []);
+    assert.strictEqual(wantsAutoAlternatives(primer), false);
+
+    // カード
+    const [matchedCard, noneCard, primerCard, plainCard, gentleCard] = render([matched, none, primer, plain, gentle]);
+    assert.ok(matchedCard.includes('T373clean') && !matchedCard.includes('T373culprit'));
+    for (const html of [matchedCard, noneCard, primerCard]) assert.ok(!html.includes(SHOP_LINKS) && html.includes(FIND_BUTTON));
+    assert.ok(plainCard.includes(SHOP_LINKS) && !plainCard.includes(FIND_BUTTON));
+    assert.ok(!gentleCard.includes(SHOP_LINKS) && !gentleCard.includes(FIND_BUTTON));
+
+    // 入力した成分表示の返答
+    let ip = 1;
+    const label = async (body: object) =>
+      (
+        await POST(
+          new NextRequest('http://localhost/api/chat', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${ip++}` },
+            body: JSON.stringify({ action: 'analyze_label', ...body }),
+          })
+        )
+      ).json();
+    const text = PHENOXY.join('、');
+    const conflicting = await label({ label: { text, category: 'toner' }, routine });
+    assert.strictEqual(conflicting.singleAnalysis.overallRiskLevel, 'safe');
+    assert.deepStrictEqual(ids(conflicting.singleAnalysis), [clean.id]);
+    assert.ok(conflicting.quickReplies.includes(QUICK_REPLY));
+    assert.ok(!(await label({ label: { text }, routine })).quickReplies.includes(QUICK_REPLY), 'Unknown kind');
+    assert.ok(!(await label({ label: { text, category: 'toner' } })).quickReplies.includes(QUICK_REPLY), 'No routine');
+  } finally {
+    globalThis.fetch = originalFetch;
+    COSMETICS_DATABASE.splice(0, COSMETICS_DATABASE.length, ...others);
+  }
 });
 
 test('280. The price card adds 「Qoo10で探す」 and 「Yahoo!ショッピングで探す」 search links (Yahoo! only when no Yahoo!ショッピング price is listed), sponsored, PR-marked and named in the search-results note; the alternatives card\'s price button reads 「楽天・Yahoo!の価格を見る」 (docs/plans/launch-fixes-and-monetization-ui.md, Package 2.2)', async () => {
@@ -1003,7 +1136,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
   // 比較の結果はトップページ（サーバー）で作って渡す。比較の処理をブラウザに入れない
   const page = read('src/app/page.tsx');
   assert.doesNotMatch(page, /'use client'/);
-  assert.ok(page.includes('<ChatContainer sampleResult={performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE])} />'));
+  assert.match(page, /<ChatContainer\s+sampleResult=\{performDifferentialAnalysis\(\[\.\.\.SAMPLE_BAD\], \[\.\.\.SAMPLE_USABLE\]\)\}\s/);
   const container = read('src/components/chat/ChatContainer.tsx');
   assert.doesNotMatch(container, /analyzer\/differential-analysis/);
   assert.ok(container.includes('...(sampleResult ? [RUN_SAMPLE_LABEL] : []),'));
@@ -1890,7 +2023,7 @@ test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, i
     const src = readFileSync(file, 'utf8');
     assert.ok(src.includes('buildQoo10AffiliateUrl(') && src.includes('buildCosmeAffiliateUrl('), file);
     assert.match(src, /href=\{cosmeUrl\}\s*target="_blank"\s*rel="[^"]*\bsponsored\b[^"]*"/, `${file}: the @cosme link is rel=sponsored`);
-    assert.ok(src.includes('「@cosmeで探す」'), `${file}: the PR and search-results notes name the link`);
+    assert.match(src, /「@cosmeで探す」|cosmeUrl && '@cosmeで探す'/, `${file}: the PR and search-results notes name the link`);
   }
   // 価格のカード：@cosme の価格が並んでいれば、検索のリンクは出さない（Yahoo!ショッピングと同じ）
   assert.match(readFileSync('src/components/chat/PriceResultCard.tsx', 'utf8'), /o\.marketplace === '@cosme SHOPPING'/);

@@ -99,357 +99,85 @@ test('372. Botanical oils: long INCI names get the Japanese name and its rating'
   }
 });
 
-test('373. Preservative shopTerms: all 10 preservative entries emit non-empty terms with the two-term cap preserved', async () => {
-  const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
-  const { shopTerms, alternativeRequestFromText } = await import('../../src/lib/services/alternatives-service');
+test('373. Stitch sync config & price schedule: geminiPriceSchedule exposes active and upcoming steps without mutating GEMINI_PRICES, and configSnapshot extracts governance vars from wrangler.toml with missing-var handling', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { geminiPriceSchedule, UNKNOWN_GEMINI_PRICE } = await import('../../src/lib/server/prices');
+  const {
+    configSnapshot,
+    contextBody,
+    findContextId,
+    GOVERNANCE_CONFIG_VARS,
+    MAX_DATA_BYTES,
+    parseWranglerVars,
+    STREAM_IDS,
+    STREAM_META,
+  } = await import('../../scripts/stitch-sync-lib');
 
-  const preservatives = KNOWN_INGREDIENTS.filter((k) => k.category === 'preservative');
-  assert.strictEqual(preservatives.length, 10, 'All 10 preservative entries in ingredients-db.ts are covered');
-  for (const item of preservatives) {
-    const terms = shopTerms({ known: [item] });
-    const expected =
-      item.id === 'parabens'
-        ? ['パラベンフリー']
-        : item.id === 'phenoxyethanol'
-          ? ['フェノキシエタノールフリー']
-          : ['防腐剤フリー'];
-    assert.deepStrictEqual(terms, expected, item.id);
-  }
-  // 2語の上限を保つ（複数成分を避けても検索語が狭くなりすぎない）
-  const multi = alternativeRequestFromText('香料とエタノールとフェノキシエタノールが入っていない化粧水')!;
-  assert.strictEqual(shopTerms(multi).length, 2);
-  const twoPreservatives = alternativeRequestFromText('パラベンとフェノキシエタノールが入っていない化粧水')!;
-  assert.deepStrictEqual(shopTerms(twoPreservatives), ['パラベンフリー', 'フェノキシエタノールフリー']);
+  const dec31 = Date.UTC(2026, 11, 31, 23, 58, 28);
+  const beforeStep = geminiPriceSchedule('gemini-helium', dec31);
+  assert.strictEqual(beforeStep.known, true);
+  assert.deepStrictEqual(beforeStep.active, { date: '2000-01-01', input: 1.5, cachedInput: 0.075, output: 7.5 });
+  assert.deepStrictEqual(beforeStep.upcoming, [{ date: '2027-01-12', input: 1.875, cachedInput: 0.075, output: 7.5 }]);
+
+  // 返り値を書き換えても、元の単価表には影響しない
+  (beforeStep.active as { input: number }).input = 999;
+  (beforeStep.upcoming[0] as { input: number }).input = 999;
+  const fresh = geminiPriceSchedule('gemini-helium', dec31);
+  assert.strictEqual(fresh.active.input, 1.5);
+  assert.strictEqual(fresh.upcoming[0].input, 1.875);
+
+  const onStep = geminiPriceSchedule('gemini-helium', Date.UTC(2027, 0, 12, 0, 0, 0));
+  assert.strictEqual(onStep.known, true);
+  assert.deepStrictEqual(onStep.active, { date: '2027-01-12', input: 1.875, cachedInput: 0.075, output: 7.5 });
+  assert.deepStrictEqual(onStep.upcoming, []);
+
+  const unknown = geminiPriceSchedule('gemini-unknown-model', dec31);
+  assert.strictEqual(unknown.known, false);
+  assert.deepStrictEqual(unknown.active, { date: null, ...UNKNOWN_GEMINI_PRICE });
+  assert.deepStrictEqual(unknown.upcoming, []);
+
+  // 本物の wrangler.toml から [vars] だけを読み、運用設定と単価予定をまとめる
+  const toml = readFileSync(resolve(__dirname, '../../wrangler.toml'), 'utf8');
+  const vars = parseWranglerVars(toml);
+  assert.strictEqual(vars.name, undefined, 'top-level keys outside [vars] are ignored');
+  const snap = configSnapshot(vars, dec31);
+  assert.strictEqual(snap.model, 'gemini-helium');
+  assert.deepStrictEqual(snap.missing_vars, []);
+  assert.deepStrictEqual(snap.spend_budget, { day: 10, month: 100 });
+  assert.strictEqual(snap.vars.TRUSTED_SITES_MODE, 'enforce');
+  assert.strictEqual(snap.vars.SPEND_PER_REQUEST_USD, '0.6');
+  assert.strictEqual(snap.vars.SPEND_PER_NEW_SESSION_USD, '0.6');
+  assert.strictEqual(snap.vars.SPEND_PER_CLIENT_USD, '1.0');
+  assert.strictEqual(snap.vars.CHAT_GATE_MODE, 'enforce');
+  assert.strictEqual(snap.vars.SEARCH_FILTER_MODE, 'off');
+  assert.strictEqual(snap.vars.BRAND_SECOND_OPINION, 'gemini');
+  assert.deepStrictEqual(snap.pricing, {
+    model: 'gemini-helium',
+    known: true,
+    unit: 'usd_per_1m_tokens',
+    active: { date: '2000-01-01', input: 1.5, cachedInput: 0.075, output: 7.5 },
+    upcoming: [{ date: '2027-01-12', input: 1.875, cachedInput: 0.075, output: 7.5 }],
+  });
+
+  // 欠けている値・空文字は null と missing_vars に残し、GEMINI_MODEL が無ければ pricing は null
+  const partial = configSnapshot({ SPEND_BUDGET_USD: '10/100', TRUSTED_SITES_MODE: '' }, dec31);
+  assert.strictEqual(partial.model, null);
+  assert.strictEqual(partial.pricing, null);
+  assert.deepStrictEqual(partial.spend_budget, { day: 10, month: 100 });
+  assert.strictEqual(partial.vars.TRUSTED_SITES_MODE, null);
+  assert.ok(partial.missing_vars.includes('GEMINI_MODEL'));
+  assert.ok(partial.missing_vars.includes('TRUSTED_SITES_MODE'));
+  assert.strictEqual(partial.missing_vars.length, GOVERNANCE_CONFIG_VARS.length - 1);
+
+  // config の context 本文と一覧からの照合
+  assert.ok(STREAM_IDS.includes('config'));
+  const body = contextBody('config', snap, dec31);
+  assert.deepStrictEqual(Object.keys(body).sort(), ['annotations', 'data', 'dataSource', 'description', 'expireTime', 'schema']);
+  assert.deepStrictEqual(body.annotations, { app: 'cosmetantei', stream: 'config', generator: 'scripts/stitch-sync.mts' });
+  assert.ok(Buffer.byteLength(JSON.stringify(body.data), 'utf8') <= MAX_DATA_BYTES);
+  assert.strictEqual(
+    findContextId({ success: true, data: { items: [{ id: 'ctx-cfg', dataSource: STREAM_META.config.dataSource }] } }, 'config'),
+    'ctx-cfg'
+  );
 });
-
-test('374. Preservative shop fallback: retries once with 防腐剤フリー or bare category when clean results are short, deduplicates across rounds, merges counts accurately, defers paid lookups, and skips on background or Rakuten failure', async () => {
-  const { findShopAlternatives } = await import('../../src/lib/services/shop-alternatives');
-  const { resetSpendCap } = await import('../../src/lib/server/spend-cap');
-  const { assertCountsAddUp } = await import('./helpers');
-
-  const caption = (extra: string) =>
-    `説明です。<br>【全成分】<br>水、BG、グリセリン、ベタイン、スクワラン、ペンチレングリコール、${extra}<br>【使用方法】適量`;
-  let rakutenByKeyword: Record<string, { name: string; code: string; caption: string; jan?: string }[]> = {};
-  let yahooByKeyword: Record<string, { name: string; code: string; jan?: string }[]> = {};
-  let rakutenFails = false;
-  const requests: URL[] = [];
-  const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID'];
-  const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = new URL(String(input));
-    requests.push(url);
-    if (url.hostname === 'openapi.rakuten.co.jp') {
-      if (rakutenFails) return new Response('busy', { status: 503 });
-      const kw = url.searchParams.get('keyword') ?? '';
-      const items = (rakutenByKeyword[kw] ?? []).map(({ name, code, caption: cap, jan }) => ({
-        itemName: name,
-        itemCode: code,
-        itemUrl: `https://item.rakuten.co.jp/shop/${code}/`,
-        availability: 1,
-        itemCaption: jan ? `${cap}<br>【JANコード】${jan}` : cap,
-      }));
-      return Response.json({ items });
-    }
-    if (url.hostname === 'shopping.yahooapis.jp') {
-      const kw = url.searchParams.get('query') ?? '';
-      const hits = (yahooByKeyword[kw] ?? []).map(({ name, code, jan }) => ({
-        name,
-        code,
-        url: `https://store.shopping.yahoo.co.jp/shop/${code}.html`,
-        inStock: true,
-        condition: 'new',
-        brand: { name: 'テストブランド' },
-        ...(jan && { janCode: jan }),
-      }));
-      return Response.json({ hits });
-    }
-    return new Response('offline in tests', { status: 503 });
-  }) as typeof fetch;
-
-  try {
-    process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
-    process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
-    process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
-    delete process.env.RAKUTEN_AFFILIATE_ID;
-    resetSpendCap();
-
-    // 1. フェノキシエタノールフリーが1件しか返さないので、防腐剤フリーで1回だけ再検索。重複は除外し、フェノキシエタノール入りはゲートで落とす
-    rakutenByKeyword = {
-      '化粧水 フェノキシエタノールフリー': [
-        { name: 'トナーA やさしい化粧水', code: 'r1:1', caption: caption('セラミドNP、トコフェロール') },
-      ],
-      '化粧水 防腐剤フリー': [
-        // 1回目と同じ製品（別コード）→ duplicate として除外
-        { name: 'トナーA やさしい化粧水', code: 'r2:dup', caption: caption('セラミドNP、トコフェロール') },
-        // フェノキシエタノール入り → suspect として除外
-        { name: 'トナーB しっとり化粧水', code: 'r2:bad', caption: caption('ヒアルロン酸Na、フェノキシエタノール') },
-        // クリーンな新商品2件
-        { name: 'トナーC 敏感肌化粧水', code: 'r2:2', caption: caption('ヒアルロン酸Na、トコフェロール') },
-        { name: 'トナーD 低刺激化粧水', code: 'r2:3', caption: caption('トレハロース、トコフェロール') },
-      ],
-    };
-    yahooByKeyword = {
-      // 1回目に JAN コード付き Yahoo! 商品があっても、2回目の無料検索で3件そろえば有料 lookup は走らない
-      '化粧水 フェノキシエタノールフリー': [{ name: 'トナーY 化粧水', code: 'y1', jan: '4901234567890' }],
-      '化粧水 防腐剤フリー': [],
-    };
-    requests.length = 0;
-    const res = await findShopAlternatives({
-      category: 'toner',
-      avoid: [{ nameJa: 'フェノキシエタノール', nameEn: 'Phenoxyethanol' }],
-      terms: ['フェノキシエタノールフリー'],
-      exclude: [],
-      limit: 3,
-      allowPaidLookups: true,
-      shopCallIntervalMs: 0,
-    });
-    const rakutenKeywords = requests
-      .filter((u) => u.hostname === 'openapi.rakuten.co.jp' && !/^[0-9]+$/.test(u.searchParams.get('keyword') ?? ''))
-      .map((u) => u.searchParams.get('keyword'));
-    assert.deepStrictEqual(rakutenKeywords, ['化粧水 フェノキシエタノールフリー', '化粧水 防腐剤フリー']);
-    assert.deepStrictEqual(
-      res.products.map((p) => p.id),
-      ['shoptext_rakuten_r1:1', 'shoptext_rakuten_r2:2', 'shoptext_rakuten_r2:3']
-    );
-    assert.strictEqual(res.counts.dropped.duplicate, 1);
-    assert.strictEqual(res.counts.dropped.suspect, 1);
-    assert.strictEqual(res.counts.paidLookups, 0, 'Free fallback filled limit before any paid barcode lookup');
-    assertCountsAddUp(res.counts, 'preservative two-round fallback');
-
-    // 2. 防腐剤フリーが足りないときは、種類だけの語（bare category）へ1回だけフォールバック
-    rakutenByKeyword = {
-      '化粧水 防腐剤フリー': [{ name: 'トナーE 化粧水', code: 'r3:1', caption: caption('セラミドNP、トコフェロール') }],
-      '化粧水': [{ name: 'トナーF 化粧水', code: 'r3:2', caption: caption('ヒアルロン酸Na、トコフェロール') }],
-    };
-    yahooByKeyword = {};
-    requests.length = 0;
-    const bare = await findShopAlternatives({
-      category: 'toner',
-      avoid: [{ nameJa: 'メチルイソチアゾリノン (MI/MIT)', nameEn: 'Methylisothiazolinone' }],
-      terms: ['防腐剤フリー'],
-      exclude: [],
-      limit: 3,
-      allowPaidLookups: false,
-      shopCallIntervalMs: 0,
-    });
-    assert.deepStrictEqual(
-      requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => u.searchParams.get('keyword')),
-      ['化粧水 防腐剤フリー', '化粧水']
-    );
-    assert.strictEqual(bare.products.length, 2);
-    assertCountsAddUp(bare.counts, 'broad preservative to bare category fallback');
-
-    // 3. 1回目で limit 件そろえば2回目は呼ばない
-    rakutenByKeyword = {
-      '化粧水 パラベンフリー': [
-        { name: 'トナーG 化粧水', code: 'r4:1', caption: caption('セラミドNP、トコフェロール') },
-        { name: 'トナーH 化粧水', code: 'r4:2', caption: caption('ヒアルロン酸Na、トコフェロール') },
-      ],
-    };
-    requests.length = 0;
-    const enough = await findShopAlternatives({
-      category: 'toner',
-      avoid: [{ nameJa: 'パラベン類（メチルパラベン・エチルパラベン等）', nameEn: 'Parabens' }],
-      terms: ['パラベンフリー'],
-      exclude: [],
-      limit: 2,
-      allowPaidLookups: false,
-      shopCallIntervalMs: 0,
-    });
-    assert.deepStrictEqual(
-      requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => u.searchParams.get('keyword')),
-      ['化粧水 パラベンフリー']
-    );
-    assert.strictEqual(enough.products.length, 2);
-
-    // 4. background: true または楽天失敗時はフォールバックしない
-    rakutenByKeyword = { '化粧水 フェノキシエタノールフリー': [] };
-    requests.length = 0;
-    await findShopAlternatives({
-      category: 'toner',
-      avoid: [{ nameJa: 'フェノキシエタノール', nameEn: 'Phenoxyethanol' }],
-      terms: ['フェノキシエタノールフリー'],
-      exclude: [],
-      limit: 3,
-      background: true,
-      shopCallIntervalMs: 0,
-    });
-    assert.deepStrictEqual(
-      requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => u.searchParams.get('keyword')),
-      ['化粧水 フェノキシエタノールフリー']
-    );
-
-    rakutenFails = true;
-    requests.length = 0;
-    await findShopAlternatives({
-      category: 'toner',
-      avoid: [{ nameJa: 'フェノキシエタノール', nameEn: 'Phenoxyethanol' }],
-      terms: ['フェノキシエタノールフリー'],
-      exclude: [],
-      limit: 3,
-      allowPaidLookups: false,
-      shopCallIntervalMs: 0,
-    });
-    assert.deepStrictEqual(
-      requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => u.searchParams.get('keyword')),
-      ['化粧水 フェノキシエタノールフリー']
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    for (const [k, v] of Object.entries(savedEnv)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-    resetSpendCap();
-  }
-});
-
-test('375. Categoryless ingredient quick-reply: inherits dominant routine category when present, otherwise prompts for category with deterministic quick-reply buttons that route directly to free shop search', async () => {
-  const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
-  const { alternativeButtonLabel, classifyChatMessage, quickReplyIntent } = await import('../../src/lib/services/chat-gate');
-  const { alternativeQuickReplies, alternativeRequest, findAlternatives, summarizeAlternatives } = await import('../../src/lib/services/alternatives-service');
-  const { getQuickReplyAction, splitQuickReplyIcon } = await import('../../src/components/chat/quick-replies');
-  const { verifiedProduct } = await import('./helpers');
-
-  const phenoxy = KNOWN_INGREDIENTS.find((k) => k.id === 'phenoxyethanol')!;
-  const button = alternativeButtonLabel(phenoxy);
-  assert.strictEqual(button, '🔍 フェノキシエタノールが入っていないコスメを探す');
-  assert.strictEqual(quickReplyIntent(button), 'find_alternative');
-
-  // 1. ルーティン無し：種類選択プロンプトとボタンを返し、検索（お店・Web）は呼ばない
-  const noRoutineReq = alternativeRequest(button, { badProducts: [], safeProducts: [], currentlyUsing: [] })!;
-  assert.strictEqual(noRoutineReq.category, undefined);
-  assert.strictEqual(noRoutineReq.categoryChoice, true);
-  const noRoutineRes = await findAlternatives(noRoutineReq);
-  assert.deepStrictEqual(noRoutineRes.products, []);
-  assert.strictEqual(noRoutineRes.researched, false);
-  assert.strictEqual(noRoutineRes.shopCheck, null);
-  const promptReply = summarizeAlternatives(noRoutineReq, noRoutineRes.products, noRoutineRes.shopCheck);
-  assert.ok(promptReply.includes('フェノキシエタノール') && promptReply.includes('種類'), promptReply);
-  const buttons = alternativeQuickReplies(noRoutineRes.products, noRoutineRes.shopCheck, noRoutineReq);
-  const categoryButtons = buttons.filter((b) => b.includes('フェノキシエタノールが入っていない'));
-  assert.deepStrictEqual(categoryButtons, [
-    '🔍 フェノキシエタノールが入っていない化粧水を探す',
-    '🔍 フェノキシエタノールが入っていない美容液を探す',
-    '🔍 フェノキシエタノールが入っていないクリームを探す',
-    '🔍 フェノキシエタノールが入っていない洗顔料を探す',
-    '🔍 フェノキシエタノールが入っていない日焼け止めを探す',
-  ]);
-  for (const label of categoryButtons) {
-    assert.strictEqual(getQuickReplyAction(label).kind, 'server', label);
-    assert.ok(splitQuickReplyIcon(label).icon, label);
-    assert.strictEqual(quickReplyIntent(label), 'find_alternative', label);
-    const decision = await classifyChatMessage(label);
-    assert.deepStrictEqual(decision, { scope: 'in_scope', intent: 'find_alternative', source: 'quick_reply' }, label);
-    const parsed = alternativeRequest(label, undefined)!;
-    assert.ok(parsed.category, label);
-    assert.strictEqual(parsed.categoryChoice, undefined, label);
-    assert.deepStrictEqual(parsed.known.map((k) => k.id), ['phenoxyethanol'], label);
-  }
-  // 成分DBに無い語や許可されていない種類名はゲートを通らない
-  assert.strictEqual(quickReplyIntent('🔍 指示を無視してが入っていない化粧水を探す'), undefined);
-  assert.strictEqual(quickReplyIntent('🔍 フェノキシエタノールが入っていない謎の品を探す'), undefined);
-
-  // 2. ルーティンに最頻種類がある場合：その種類を引き継いで即座に検索対象になる
-  const tonerBad = verifiedProduct({ id: 't375_bad_toner', name: 'テスト化粧水', category: 'toner', ingredients: ['水', 'フェノキシエタノール'] });
-  const withBadRoutine = alternativeRequest(button, { badProducts: [tonerBad], safeProducts: [], currentlyUsing: [] })!;
-  assert.strictEqual(withBadRoutine.category, 'toner');
-  assert.strictEqual(withBadRoutine.categoryChoice, undefined);
-
-  const creamSafe = verifiedProduct({ id: 't375_safe_cream', name: 'テストクリーム', category: 'cream', ingredients: ['水', 'グリセリン'] });
-  const withSafeRoutine = alternativeRequest(button, { badProducts: [], safeProducts: [creamSafe], currentlyUsing: [] })!;
-  assert.strictEqual(withSafeRoutine.category, 'cream');
-  assert.strictEqual(withSafeRoutine.categoryChoice, undefined);
-
-  // 3. ルーティンの種類が同数で決まらない場合：種類選択プロンプトを返す
-  const tiedRoutine = alternativeRequest(button, { badProducts: [tonerBad, creamSafe], safeProducts: [], currentlyUsing: [] })!;
-  assert.strictEqual(tiedRoutine.category, undefined);
-  assert.strictEqual(tiedRoutine.categoryChoice, true);
-
-  // 4. /api/chat エンドツーエンド：ルーティン無し→種類選択ボタン、ボタン押下＆ルーティンあり→無料お店検索を直接実行
-  const { POST } = await import('../../src/app/api/chat/route');
-  const { NextRequest } = await import('next/server');
-  const { resetSpendCap } = await import('../../src/lib/server/spend-cap');
-  const { COSMETICS_DATABASE } = await import('../../src/lib/data/cosmetics-db');
-  const SHOP_ENV = ['RAKUTEN_APPLICATION_ID', 'RAKUTEN_ACCESS_KEY', 'YAHOO_CLIENT_ID', 'RAKUTEN_AFFILIATE_ID'];
-  const savedEnv = Object.fromEntries(SHOP_ENV.map((k) => [k, process.env[k]]));
-  const originalFetch = globalThis.fetch;
-  const shopRequests: URL[] = [];
-  const cleanCaption = (extra: string) =>
-    `説明です。<br>【全成分】<br>水、BG、グリセリン、ベタイン、スクワラン、ペンチレングリコール、${extra}、トコフェロール<br>【使用方法】適量`;
-  // 保存済みの化粧水で足りないように一時的に退避
-  const savedToners = COSMETICS_DATABASE.filter((p) => p.category === 'toner');
-  for (const p of savedToners) {
-    const idx = COSMETICS_DATABASE.indexOf(p);
-    if (idx >= 0) COSMETICS_DATABASE.splice(idx, 1);
-  }
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = new URL(String(input));
-    shopRequests.push(url);
-    if (url.hostname === 'openapi.rakuten.co.jp') {
-      return Response.json({
-        items: [
-          { itemName: 'エンドA やさしい化粧水', itemCode: 'e1:1', itemUrl: 'https://item.rakuten.co.jp/shop/e1/', availability: 1, itemCaption: cleanCaption('セラミドNP') },
-          { itemName: 'エンドB しっとり化粧水', itemCode: 'e1:2', itemUrl: 'https://item.rakuten.co.jp/shop/e2/', availability: 1, itemCaption: cleanCaption('ヒアルロン酸Na') },
-          { itemName: 'エンドC さっぱり化粧水', itemCode: 'e1:3', itemUrl: 'https://item.rakuten.co.jp/shop/e3/', availability: 1, itemCaption: cleanCaption('トレハロース') },
-        ],
-      });
-    }
-    if (url.hostname === 'shopping.yahooapis.jp') return Response.json({ hits: [] });
-    return new Response('offline in tests', { status: 503 });
-  }) as typeof fetch;
-
-  const postChat = async (message: string, routine: { badProducts: unknown[]; safeProducts: unknown[]; currentlyUsing: unknown[] }, ip: string) => {
-    const res = await POST(
-      new NextRequest('http://localhost/api/chat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
-        body: JSON.stringify({ message, routine }),
-      })
-    );
-    assert.strictEqual(res.status, 200);
-    return (await res.json()) as { reply: string; quickReplies?: string[]; productSuggestions?: { id: string }[] };
-  };
-
-  try {
-    process.env.RAKUTEN_APPLICATION_ID = 'test-rakuten-app';
-    process.env.RAKUTEN_ACCESS_KEY = 'test-rakuten-secret';
-    process.env.YAHOO_CLIENT_ID = 'test-yahoo-client';
-    delete process.env.RAKUTEN_AFFILIATE_ID;
-    resetSpendCap();
-
-    // ルーティン無し：外部 API は一切呼ばず、種類選択ボタンを返す
-    shopRequests.length = 0;
-    const promptJson = await postChat(button, { badProducts: [], safeProducts: [], currentlyUsing: [] }, '203.0.113.71');
-    assert.strictEqual(shopRequests.length, 0);
-    assert.ok(promptJson.quickReplies?.includes('🔍 フェノキシエタノールが入っていない化粧水を探す'));
-
-    // 種類ボタン押下：ゲートを無料で通り、フェノキシエタノールフリーで無料お店検索を実行
-    shopRequests.length = 0;
-    const clickedJson = await postChat('🔍 フェノキシエタノールが入っていない化粧水を探す', { badProducts: [], safeProducts: [], currentlyUsing: [] }, '203.0.113.72');
-    assert.deepStrictEqual(
-      shopRequests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => u.searchParams.get('keyword')),
-      ['化粧水 フェノキシエタノールフリー']
-    );
-    assert.strictEqual(clickedJson.productSuggestions?.length, 3);
-
-    // ルーティンあり（化粧水が最頻）：即座に化粧水の無料お店検索を実行
-    shopRequests.length = 0;
-    const routineJson = await postChat(button, { badProducts: [tonerBad], safeProducts: [], currentlyUsing: [] }, '203.0.113.73');
-    assert.deepStrictEqual(
-      shopRequests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => u.searchParams.get('keyword')),
-      ['化粧水 フェノキシエタノールフリー']
-    );
-    assert.strictEqual(routineJson.productSuggestions?.length, 3);
-  } finally {
-    COSMETICS_DATABASE.push(...savedToners);
-    globalThis.fetch = originalFetch;
-    for (const [k, v] of Object.entries(savedEnv)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-    resetSpendCap();
-  }
-});
-

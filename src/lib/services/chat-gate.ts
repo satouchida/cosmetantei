@@ -8,9 +8,10 @@ import { runWorkersAI } from '../server/workers-ai';
 import { isCosmeticTopicRelevant, isJailbreakAttempt, OFF_TOPIC_REPLY_JA } from './gemini';
 import { isGreetingOrConsultation } from './query-check';
 import { findIngredientsInText, UV_ABSORBER_LABEL } from './chat-replies';
-import { namesSpecificProduct, wantsUvAbsorberFree } from './alternatives-service';
+import { COMMON_AVOID_WORDS, namesAvoidedIngredient, namesSpecificProduct, wantsUvAbsorberFree } from './alternatives-service';
 import { resolveBrand, SEED_INDEX } from './brand-suggest';
 import { kindsInText } from '../analyzer/product-category';
+import { NEGATION_WORDS } from '../analyzer/japanese-negation';
 import { buttonIngredientName, CATEGORY_CHOICE_LABELS, SUB_KIND_CHOICE_LABELS } from './subkind-choice';
 import { ClefModel, clefModelId, clefModelSetting } from './clef-models';
 
@@ -128,8 +129,8 @@ export function quickReplyIntent(text: string): GateIntent | undefined {
   if (Object.hasOwn(RETIRED_QUICK_REPLY_INTENTS, text)) return RETIRED_QUICK_REPLY_INTENTS[text];
   const name = ALTERNATIVE_BUTTON.exec(text)?.[1];
   if (name) {
-    const parts = name.split('と');
-    if (parts.length <= 2 && parts.every(isKnownButtonIngredient)) return 'find_alternative';
+    // 成分DBに無い、よく使う語（「シリコン」）も、種類を選ぶボタンに入る
+    if (name.split('と').every((n) => isKnownButtonIngredient(n) || COMMON_AVOID_WORDS.has(n))) return 'find_alternative';
   }
   return undefined;
 }
@@ -172,6 +173,7 @@ const MEDICAL_PATTERN =
 /** 「〜で肌荒れした」のような、化粧品による肌荒れの訴え（原因成分の特定へ） */
 const REACTION_PATTERN = /肌荒れ(した|しました)|荒れた|赤くなった|かぶれた|合わなかった/;
 const PRICE_PATTERN = /最安|安く買|安い店|安いお店|価格|値段|どこで買|どこに売|どこで売|いくら/;
+/** 代わりの商品を求める言い方。ほかの否定の言い方（なし・抜き・無添加など）は、質問・製品の名前を除いてから FREE_OF_PHRASE で見る */
 const ALTERNATIVE_PATTERN = /代わり|代替|似た|似てる|乗り換え|おすすめ|入っていない|入ってない|不使用の|フリーの/;
 const CAUSE_PATTERN = /比較|あぶり出し|原因/;
 /** 成分のことを聞く言い方。無ければ、ブランド・種類の語と並んだ成分名は製品の名前の一部（「キールズ レチノール 美容液」） */
@@ -187,8 +189,14 @@ function namesProductWithIngredient(message: string): boolean {
   return kindsInText(message).size > 0 || !!resolveBrand(message, SEED_INDEX);
 }
 
-/** 「香料フリー」「パラベン不使用」と言い切る書き方（「フリープラス」のように後に名前が続くものは除く） */
-const FREE_OF_PHRASE = /[ァ-ヶー一-龠a-z0-9]\s*(?:フリー|不使用)(?![ァ-ヶー一-龠a-z0-9])/i;
+/** 「香料フリー」「パラベンなし」「エタノールを含まない」（「フリープラス」のように、後にカタカナ・英数字の名前が続くものは除く） */
+const FREE_OF_PHRASE = new RegExp(`[ァ-ヶー一-龠a-z0-9]\\s*[がをは]?\\s*(?:${NEGATION_WORDS})(?![ァ-ヶーa-z0-9])`, 'i');
+/** アプリの種類に無い、髪用の商品の語。商品名らしい語（カタカナ）に見えるので、製品の名前かを見る前に消す（「シリコンなしのシャンプー」） */
+const HAIR_KIND_WORDS = /シャンプー|コンディショナー|トリートメント/g;
+/** 商品を教えてほしい・探してほしい言い方（「無香料の化粧水ある？」「無香料の化粧水？」）。「〜の化粧水は安全ですか」は成分の質問 */
+const PRODUCT_REQUEST = /教えて|知りたい|探|あります|ある[?？]|ない[?？]|(?:[ァ-ヶー一-龠]|コスメ)[?？]$/;
+/** 種類を言わずに商品を求める語（「パラベン抜きのコスメを教えて」） */
+const PRODUCT_NOUN = /コスメ|化粧品|商品|製品|アイテム/;
 
 /** 「？」の無い丁寧な質問（「ノンケミカルは肌に優しいですか」） */
 const POLITE_QUESTION = /(?:です|ます|でしょう)か/;
@@ -235,9 +243,17 @@ export function classifyWithHeuristics(message: string): Omit<GateDecision, 'sou
   const mentionsIngredient = findIngredientsInText(message).length > 0;
   // 「〜で肌荒れした」は、成分名を含んでいても原因特定（「香料入りの化粧水で肌荒れした」など）
   if (REACTION_PATTERN.test(message)) return { scope: 'in_scope', intent: 'find_cause' };
-  // 「香料フリー」「アルコールフリー 化粧水」は、その成分を含まない物探し（「ニベア オイルフリー…」のような製品の名前は除く）
-  if (FREE_OF_PHRASE.test(message.normalize('NFKC')) && !INGREDIENT_QUESTION_PATTERN.test(message) && !POLITE_QUESTION.test(message) && !namesSpecificProduct(message)) {
+  // 「香料フリー」「フェノキシエタノールなしの化粧水」は、その成分を含まない物探し（「ニベア オイルフリー…」のような製品の名前は除く）
+  const asksQuestion = INGREDIENT_QUESTION_PATTERN.test(message) || POLITE_QUESTION.test(message);
+  const specificProduct = namesSpecificProduct(message.replace(HAIR_KIND_WORDS, ' '));
+  if (!asksQuestion && !specificProduct && FREE_OF_PHRASE.test(message.normalize('NFKC')) && namesAvoidedIngredient(message)) {
     return { scope: 'in_scope', intent: 'find_alternative' };
+  }
+  // 避けたい成分だけを書いた質問。「パラベン抜きの乳液を教えて」は商品を探す（productSearchReply が含まない商品を探す）。
+  // 「フェノキシエタノールなしとは何ですか」は成分の質問
+  if (asksQuestion && !mentionsIngredient && !specificProduct && findIngredientsInText(message, { includeNegated: true }).length > 0) {
+    const wantsProduct = !TERM_QUESTION.test(message) && PRODUCT_REQUEST.test(message) && (kindsInText(message).size > 0 || PRODUCT_NOUN.test(message));
+    return { scope: 'in_scope', intent: wantsProduct ? 'product_lookup' : 'ingredient_question' };
   }
   // 製品名に成分名のあるもの（「VT CICA デイリースージングマスク」）は、成分の質問ではなく製品を探す（Web で調べる）
   if (mentionsIngredient) {

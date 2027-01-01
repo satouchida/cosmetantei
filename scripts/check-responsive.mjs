@@ -295,6 +295,10 @@ async function listPages(browser) {
     { name: 'home', path: '/' },
     { name: 'terms', path: '/terms' },
     { name: 'privacy', path: '/privacy' },
+    { name: 'about', path: '/about' },
+    { name: 'ingredients', path: '/ingredients' },
+    { name: 'ingredient-phenoxyethanol', path: '/ingredients/phenoxyethanol' },
+    { name: 'ingredient-long-name', path: '/ingredients/bis_ethylhexyloxyphenol_methoxyphenyl_triazine' },
     ...screens.map((s) => ({ name: `gallery-${s}`, path: `/dev/gallery?screen=${s}`, screen: s })),
   ];
 }

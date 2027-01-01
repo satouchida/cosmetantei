@@ -783,8 +783,8 @@ function preservativeFallbackTerms(terms: readonly string[]): string[] | null {
 
 /**
  * お店の代わりの商品を探す。
- * - 防腐剤の検索語があり、1回目で注意の無い商品が limit 件に足りなければ、1段広い語（防腐剤フリー、または種類だけ）で
- *   もう1回だけ無料のお店検索を試し、それでも足りなければ有料の JAN コード調べへ進む
+ * - 防腐剤の検索語があり、注意の無い商品が limit 件に足りなければ、1段広い語（防腐剤フリー、または種類だけ）で
+ *   もう1回だけ無料のお店検索を試し、それでも足りない分だけ、1回目の候補の有料の JAN コード調べへ進む
  * - 形のジャンル（formGenres）があれば：
  *   - 形の分かる製品は、その形のジャンルがあれば、楽天はそこだけで探す
  *   - 形の分からない製品は、ふつうのジャンルで探し、limit 件に足りなければ fillForm の形のジャンルの楽天でも探して足す（楽天を
@@ -799,37 +799,40 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   const fillGenre = search?.fillForm ? search.formGenres?.[search.fillForm] : undefined;
   const fallbackTerms = preservativeFallbackTerms(input.terms);
   const canPreservativeFallback = !input.background && fallbackTerms !== null && isRakutenApiConfigured();
-  const { yahooItems, rakutenFailed, ...first } = await searchShops(
-    canPreservativeFallback ? { ...input, allowPaidLookups: false } : input,
-    {
-      rakuten: formGenre ?? search?.genre?.rakuten,
-      yahoo: search?.genre?.yahoo,
-    }
-  );
-  // 足りたかは、注意を書く成分（香料・精油・アルコール）の無い商品の数で見る（呼び出し側の「足りた」と同じ）
-  const clean = first.products.filter((p) => !p.cautionIngredients?.length).length;
-  const short = first.status === 'ok' && clean < input.limit;
-  if (input.background || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
-  if (fallbackTerms !== null) {
+  // 1段広い語の無料の検索。1回目の有料の調べものの前に行い、足りない分だけを調べる（1回目の候補の調べものをなくさない）
+  const extra: { round?: Awaited<ReturnType<typeof searchShops>> } = {};
+  const searchBroader = async (shown: Product[], missing: number): Promise<Product[]> => {
     await wait(input.shopCallIntervalMs ?? API_INTERVAL_MS);
-    const second = await searchShops(
-      { ...input, terms: fallbackTerms, limit: input.limit - clean },
-      {
-        rakuten: formGenre ?? search?.genre?.rakuten,
-        yahoo: search?.genre?.yahoo,
-        shown: first.products,
-      }
+    const result = await searchShops(
+      { ...input, terms: fallbackTerms ?? [], limit: missing, allowPaidLookups: false },
+      // 形の分からない製品で形のジャンル（fillForm）があれば、足す検索と同じにそこを探す（検索は合わせて1回だけ）
+      { rakuten: formGenre ?? fillGenre ?? search?.genre?.rakuten, yahoo: search?.genre?.yahoo, shown }
     );
-    const counts = addCounts(first.counts, second.counts);
-    if (second.status !== 'ok') return { ...first, counts };
-    const used = new Set([...first.credits, ...second.credits]);
+    extra.round = result;
+    return result.products;
+  };
+  const { yahooItems, rakutenFailed, ...first } = await searchShops(input, {
+    rakuten: formGenre ?? search?.genre?.rakuten,
+    yahoo: search?.genre?.yahoo,
+    ...(canPreservativeFallback && { beforePaid: searchBroader }),
+  });
+  const broader = extra.round;
+  if (broader) {
+    const counts = addCounts(first.counts, broader.counts);
+    if (!form && fillGenre) counts.formGenreSearches = 1;
+    if (broader.status !== 'ok') return { ...first, counts };
+    const used = new Set([...first.credits, ...broader.credits]);
     return {
       status: 'ok',
-      products: [...first.products, ...second.products],
+      products: [...first.products, ...broader.products],
       credits: (['rakuten', 'yahoo'] as const).filter((s) => used.has(s)),
       counts,
     };
   }
+  // 足りたかは、注意を書く成分（香料・精油・アルコール）の無い商品の数で見る（呼び出し側の「足りた」と同じ）
+  const clean = first.products.filter((p) => !p.cautionIngredients?.length).length;
+  const short = first.status === 'ok' && clean < input.limit;
+  if (input.background || !short || rakutenFailed || !isRakutenApiConfigured()) return first;
   if (!fillGenre || form) return first;
   await wait(input.shopCallIntervalMs ?? API_INTERVAL_MS);
   // Yahoo! は探し直さず、1回目の商品を楽天の出品の Yahoo! のリンクにだけ使う。1回目に出す商品と同じ出品・同じ製品は、
@@ -861,6 +864,11 @@ interface ShopRound {
   yahooItems?: ShopItem[];
   /** もう出すと決めた商品（1回目の検索の結果）。同じ出品・同じ名前・同じ全成分の候補は重複として外す */
   shown?: Product[];
+  /**
+   * 有料の調べものの前に、無料でもう1回探す。渡すのは、ここまでに見つけた商品と足りない数。返すのは、その検索で出す商品
+   * （同じ製品は調べず、その分だけ調べる数を減らす）。足りているとき・楽天の検索が失敗したときは呼ばない
+   */
+  beforePaid?: (shown: Product[], missing: number) => Promise<Product[]>;
 }
 
 /** 1回の検索。yahooItems：Yahoo! が返した商品（足す検索のリンクに使う） / rakutenFailed：楽天の検索が失敗した（続けて呼ばない） */
@@ -971,11 +979,23 @@ async function searchShops(
   // 名前の後のお店の分類・管理の語（「ボディローション・ジェル」「ヴァセリン ヴアセリンアドバンスムコウ400」）も外して比べる
   const listingKey = (item: Pick<ShopItem, 'name'>) => searchKey(withoutSearchTags(withoutListingNoise(item.name)).replace(SIZE, ''));
   // 前の回で出すと決めた商品（round.shown）とも比べる
-  const earlier = round.shown ?? [];
-  const earlierIds = new Set(earlier.map((p) => p.id));
-  const earlierKeys = new Set(earlier.map(listingKey));
-  const earlierLists = new Set(earlier.map((p) => ingredientListKey(p.ingredients)).filter((k) => k !== ''));
-  const earlierJans = new Set(earlier.map((p) => normalJan(p.barcode)).filter(Boolean));
+  const earlier: Product[] = [];
+  const earlierIds = new Set<string>();
+  const earlierKeys = new Set<string>();
+  const earlierLists = new Set<string>();
+  const earlierJans = new Set<string>();
+  const addEarlier = (products: readonly Product[]) => {
+    for (const p of products) {
+      earlier.push(p);
+      earlierIds.add(p.id);
+      earlierKeys.add(listingKey(p));
+      const list = ingredientListKey(p.ingredients);
+      if (list !== '') earlierLists.add(list);
+      const jan = normalJan(p.barcode);
+      if (jan) earlierJans.add(jan);
+    }
+  };
+  addEarlier(round.shown ?? []);
   const add = (product: Product, item: ShopItem, listing?: ShopItem) => {
     // 全成分の比べる形（空の一覧どうしは同じにしない）
     const list = ingredientListKey(product.ingredients);
@@ -1134,9 +1154,16 @@ async function searchShops(
   }
   // 3. まだ足りなければ、上位の JAN コードの商品を調べる（有料のことがある。必要な数だけ、並べて、時間の上限つき）。
   //    もとの関連順で上から。全員で共有してよい製品（信頼するサイト等）で、名前がお店の商品と合うものだけ
-  const payable = lookable.filter((item) => !viaRakuten.has(item));
+  const broader =
+    round.beforePaid && !rakutenFailed && cleanFound() < input.limit
+      ? await round.beforePaid(found.map((f) => f.product), input.limit - cleanFound())
+      : [];
+  addEarlier(broader);
+  const broaderClean = broader.filter((p) => !p.cautionIngredients?.length).length;
+  const payable = lookable.filter((item) => !viaRakuten.has(item) && !earlierJans.has(normalJan(item.janCode)));
+  for (const item of lookable) if (!viaRakuten.has(item) && earlierJans.has(normalJan(item.janCode))) drop('duplicate', item);
   const toLookup = input.allowPaidLookups && !input.background
-    ? payable.slice(0, Math.max(0, Math.min(MAX_BARCODE_LOOKUPS, input.limit - cleanFound())))
+    ? payable.slice(0, Math.max(0, Math.min(MAX_BARCODE_LOOKUPS, input.limit - cleanFound() - broaderClean)))
     : [];
   counts.paidLookups = toLookup.length;
   // 調べない JAN コードの商品は、成分を確かめられなかった

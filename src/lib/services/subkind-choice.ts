@@ -30,9 +30,15 @@ export function buttonIngredientName(item: Pick<KnownIngredient, 'nameJa'>): str
   return item.nameJa.split(/[（(/／]/)[0].trim();
 }
 
-/** 種類が分からない成分だけの依頼で出す、種類つきのクイック返信ボタン */
-export function categoryChoiceQuickReplies(known: readonly Pick<KnownIngredient, 'nameJa'>[]): string[] {
-  const name = [...new Set(known.map(buttonIngredientName).filter(Boolean))].slice(0, 2).join('と');
+/**
+ * 種類が分からない成分だけの依頼で出す、種類つきのクイック返信ボタン。次の検索はボタンの文だけから避ける成分を読むので、
+ * 避けたい成分は省かずに全部書く。成分DBに無い語（「シリコン」）は、否定の語のすぐ前でないと読めないので最後に置く。
+ * 成分名の切れ端を読んだだけの語（「PCA-Na」の「na」）は、成分名に入っているので書かない
+ */
+export function categoryChoiceQuickReplies(known: readonly Pick<KnownIngredient, 'nameJa'>[], unknownAvoid: readonly string[] = []): string[] {
+  const knownNames = known.map(buttonIngredientName).filter(Boolean);
+  const otherWords = unknownAvoid.filter((word) => !knownNames.some((n) => n.normalize('NFKC').toLowerCase().includes(word)));
+  const name = [...new Set([...knownNames, ...otherWords])].join('と');
   if (!name) return [];
   return CATEGORY_CHOICE_LABELS.map((kind) => `🔍 ${name}が入っていない${kind}を探す`);
 }

@@ -38,6 +38,21 @@ export const UNKNOWN_GEMINI_PRICE: TokenPrice = { input: 5, cachedInput: 5, outp
 
 let warnedUnknownModel = false;
 
+export interface GeminiPriceStep {
+  /** 適用開始日（UTC YYYY-MM-DD）。表に無いモデルのフォールバック単価では null */
+  readonly date: string | null;
+  readonly input: number;
+  readonly cachedInput: number;
+  readonly output: number;
+}
+
+export interface GeminiPriceSchedule {
+  readonly model: string;
+  readonly known: boolean;
+  readonly active: GeminiPriceStep;
+  readonly upcoming: readonly GeminiPriceStep[];
+}
+
 export function geminiPrice(model: string, now: number): TokenPrice {
   const steps = GEMINI_PRICES[model];
   if (!steps) {
@@ -51,6 +66,32 @@ export function geminiPrice(model: string, now: number): TokenPrice {
   let price = steps[0].price;
   for (const step of steps) if (step.from <= today) price = step.price;
   return price;
+}
+
+/** 現在の単価と、これから先（today より後）に予定されている単価の段階を、読み取り専用で返す */
+export function geminiPriceSchedule(model: string, now: number): GeminiPriceSchedule {
+  const steps = GEMINI_PRICES[model];
+  if (!steps || steps.length === 0) {
+    return {
+      model,
+      known: false,
+      active: { date: null, ...UNKNOWN_GEMINI_PRICE },
+      upcoming: [],
+    };
+  }
+  const today = new Date(now).toISOString().slice(0, 10);
+  const sorted = [...steps].sort((a, b) => a.from.localeCompare(b.from));
+  let current = sorted[0];
+  for (const step of sorted) if (step.from <= today) current = step;
+  const upcoming: GeminiPriceStep[] = sorted
+    .filter((step) => step.from > today)
+    .map((step) => ({ date: step.from, ...step.price }));
+  return {
+    model,
+    known: true,
+    active: { date: current.from, ...current.price },
+    upcoming,
+  };
 }
 
 /** Workers AI の入力単価（developers.cloudflare.com/workers-ai/platform/pricing/）。Clef は出力の課金なし */

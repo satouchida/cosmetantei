@@ -3,8 +3,8 @@ import { searchCosmeticsLive, searchCosmeticsLiveWithCloseMatches } from '@/lib/
 import { getServicePurposeExplanation } from '@/lib/services/query-check';
 import {
   answerIngredientQuestion,
+  askedIngredients,
   askedUvGroups,
-  findIngredientsInText,
   RESEARCH_PENDING_NOTE,
   SEARCH_AGAIN_LABEL,
   summarizeCloseMatches,
@@ -18,6 +18,7 @@ import {
   resolveUnknownWords,
   findAlternatives,
   fitsRequestedKind,
+  isAvoidanceSearch,
   summarizeAlternatives,
   typeSearchRequest,
 } from '@/lib/services/alternatives-service';
@@ -77,7 +78,7 @@ export async function ingredientQuestionReply({ gate, userText }: IntentContext)
   ]);
   // 成分DBの成分なら、その成分を含まない商品を探すボタンを出す
   // 紫外線吸収剤・散乱剤のまとまりの質問なら、最初の1成分ではなく、紫外線吸収剤のまとまりを避けるボタン
-  const [mentioned] = findIngredientsInText(userText);
+  const [mentioned] = askedIngredients(userText);
   const button = askedUvGroups(userText) ? UV_ABSORBER_FREE_BUTTON_LABEL : mentioned && alternativeButtonLabel(mentioned);
   return NextResponse.json({
     reply,
@@ -132,6 +133,10 @@ export async function productSearchReply({ gate, userText, routine }: IntentCont
   // 種類で探す依頼（「美容液ファンデ」）は、名前の Web リサーチをしない（見つからなければ種類で探し、そちらで調べる。
   // 有料の調べものを2回しない）。保存した製品の名前は今までどおり先に探す
   const byType = typeSearchRequest(userText, routine);
+  // 成分を避ける依頼（「パラベン抜きの乳液」）は、名前で探さない。名前で見つかる製品は、成分が確かめられていない・避けたい成分を
+  // 含むことがある。成分DBに無い避けたい語は、成分かを AI で確かめてから使う（代わりの商品探しと同じ）
+  const avoidance = byType && isAvoidanceSearch(byType, userText) ? await resolveUnknownWords(byType) : null;
+  if (avoidance) return alternativesResponse(avoidance);
   const webResearch = gate?.intent === 'product_lookup' && !byType;
   // 種類だけの依頼では、名前で見つかった製品のうち、その種類の物だけ（「クッションファンデ」に、名前の「ファンデ」で見つかった
   // リキッドファンデを出さない）。絞る前に多めに取る（上位がほかの形で埋まっても、合う製品を落とさない。保存した製品だけの検索）
@@ -143,8 +148,8 @@ export async function productSearchReply({ gate, userText, routine }: IntentCont
   const matchedProducts = byType ? found.filter((p) => fitsRequestedKind(byType, p)).slice(0, SHOWN_MATCHES) : found;
   // 種類だけの依頼で、その種類の名前の商品が無ければ、その種類の強い刺激成分を含まない商品を探す（「該当する化粧品が
   // 見つかりませんでした」で終わらせない。近い候補は種類で絞っていないので、こちらが先）
-  // 成分DBに無い避けたい語は、成分かを AI で確かめてから使う（代わりの商品探しと同じ）
-  const typeRequest = matchedProducts.length === 0 && byType ? await resolveUnknownWords(byType) : null;
+  // ここに来る依頼の成分は、含んでほしい成分（「セラミド配合の美容液」）。避ける成分にしない
+  const typeRequest = matchedProducts.length === 0 && byType ? await resolveUnknownWords({ ...byType, avoid: [], known: [] }) : null;
   if (typeRequest) return alternativesResponse(typeRequest);
 
   // Web リサーチを待ち切れず、返答の後も調べている：そう書き、同じ検索をもう一度送るボタンを付ける

@@ -244,6 +244,12 @@ export function shopProduct(i: number, opts: { longName?: boolean; sponsored?: b
 
 export const shopProducts: Product[] = Array.from({ length: 9 }, (_, i) => shopProduct(i + 1, { longName: i % 2 === 0 }));
 
+/** 代わりの商品のうち、Yahoo! の出品がアフィリエイトのリンクでない商品（そのボタンは「PR」の上に出る） */
+export const partlySponsoredAlternative: Product = {
+  ...shopProduct(12),
+  yahooLink: { href: 'https://example.com/yahoo/12', sponsored: false },
+};
+
 /** 代わりの商品のうち、香料・精油・アルコールを含む商品（カードに注意を出す。名前が多いと「ほか n つ」） */
 export const cautionedAlternative: Product = {
   ...shopProduct(10, { longName: false }),

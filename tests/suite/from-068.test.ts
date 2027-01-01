@@ -4392,11 +4392,16 @@ test('114. Screen gallery: every screen component is shown in /dev/gallery, whic
     'search/ShopProductSummary': 'inside LiveSearchCandidateTray (shop products, checked in /dev/gallery)',
     'search/ScrollWithFade': 'inside LiveSearchCandidateTray (scroll area, no layout of its own)',
     'legal/LegalPage': 'checked at /terms and /privacy',
+    'content/ContentPage': 'checked at /about and /ingredients',
+    'content/InstallPromptCapture': 'listens for the install prompt, nothing on screen',
+    'content/JsonLd': 'structured data, nothing on screen',
+    'home/HomeOverview': 'part of the chat screen (checked at /)',
     'legal/ContactEmail': 'inside LegalLinks and the contact sections of /terms and /privacy',
     'legal/useConsentGate': 'hook that opens ConsentDialog (shown in /dev/gallery) when a server action or a PR link needs consent',
     'owner/OwnerForm': 'checked at /owner (the owner allowance page)',
     'ui/ApiCredits': 'inside the tray and the cards',
     'ui/ModalDialog': 'inside the dialogs',
+    'ui/PrBadge': 'PR label inside the cards',
     'ui/LiveRegion': 'shared persistent live region primitive',
     'ui/FormField': 'shared form field accessibility primitive',
     'ui/ManualCopyField': 'inside InAppBrowserBanner, RoutineExportDialog and BugReportLink when copying fails (checked in /dev/gallery)',
@@ -4599,7 +4604,8 @@ test('121. Pre-publish audit: visible PR on Rakuten source links, Japanese stand
 
   // C3: 楽天の商品説明（アフィリエイトのリンク）の出典に PR、代わりの商品を探すボタンにも PR
   const sourceLink = readFileSync('src/components/chat/ProductSourceLink.tsx', 'utf8');
-  assert.match(sourceLink, /const sponsored = product\.ingredientSource === 'shop_listing' && !!source\.href/);
+  assert.match(sourceLink, /const sponsored = sponsoredSourceLabel\(product\) !== null/);
+  assert.match((await import('node:fs')).readFileSync('src/lib/product-source.ts', 'utf8'), /return p\.ingredientSource === 'shop_listing' && source\?\.href \? source\.label : null/);
   assert.match(sourceLink, /\{sponsored && <span[^>]*>PR<\/span>\}/);
   // カードと、カードから分けた hook・解説の枠（useIngredientExplanation.ts に「AIで解説」の書き込みがある）。見出しのバッジは AnalysisCardHeader.tsx
   const card = ['IngredientAnalysisCard.tsx', 'IngredientDetailPanel.tsx', 'useAIAnalysis.ts', 'useIngredientExplanation.ts', 'AnalysisCardHeader.tsx']
@@ -5800,8 +5806,9 @@ test('137. Qoo10 links go through ValueCommerce MyLink, are labelled PR, and are
     assert.match(src, /\{qoo10Url && \(\s*<a\s+href=\{qoo10Url\}\s*target="_blank"\s*rel="[^"]*sponsored[^"]*"/, file);
     // 検索結果のページには別の商品・並行輸入品も出る（全成分を確かめたのはカードの商品だけ）
     assert.ok(src.includes('は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。'), `${file}: search-results note`);
-    assert.match(src, /<span className=\{badge\('neutral'\)\}>PR<\/span>/, file);
-    assert.ok(src.includes('「Qoo10で探す」'), `${file}: the PR note names the Qoo10 link`);
+    assert.match(src, /<PrBadge \/>/, file);
+    // 注意書きの名前は、出しているリンクから作る（描いた HTML は test 376 で確かめる）
+    assert.ok(src.includes("qoo10Url && 'Qoo10で探す'"), `${file}: the PR note names the Qoo10 link`);
   }
   // ページを開いただけで送るスクリプト（LinkSwitch）は使わない
   assert.ok(!existsSync('src/components/legal/AffiliateLinkSwitch.tsx'));

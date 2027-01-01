@@ -12,6 +12,7 @@ import { CurrentUseResultCard } from '@/components/chat/CurrentUseResultCard';
 import { PriceResultCard } from '@/components/chat/PriceResultCard';
 import { SpendLimitNotice } from '@/components/chat/SpendLimitNotice';
 import { InAppBrowserBanner } from '@/components/chat/InAppBrowserBanner';
+import { InstallBanner } from '@/components/chat/InstallBanner';
 import { SPEND_LIMIT_REASONS } from '@/lib/spend-limit';
 import { AmazonAlternativeCard } from '@/components/chat/AmazonAlternativeCard';
 import { RoutineSidebar } from '@/components/routine/RoutineSidebar';
@@ -42,6 +43,7 @@ import {
   salicylicToner,
   shopProducts,
   cautionedAlternative,
+  partlySponsoredAlternative,
 } from '@/lib/dev/gallery-fixtures';
 
 export interface GalleryResults {
@@ -239,7 +241,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => (
         <Bubble>
           <ProductSuggestionCard
-            products={[...shopProducts.slice(0, 3), cautionedAlternative]}
+            products={[...shopProducts.slice(0, 3), partlySponsoredAlternative, cautionedAlternative]}
             isAlternatives
             credits={['rakuten', 'yahoo']}
             {...cardHandlers}
@@ -424,6 +426,17 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
           <InAppBrowserBanner forceApp="line" snapshot={HANDOFF_NON_CATALOG} onOpenExport={noop} />
           <InAppBrowserBanner forceApp="line" snapshot={HANDOFF_LINK} onOpenExport={noop} />
           <InAppBrowserBanner forceApp="threads" snapshot={HANDOFF_TOO_LARGE} onOpenExport={noop} />
+        </div>
+      ),
+    },
+    {
+      id: 'install-banner',
+      title: 'ホーム画面への追加の案内（ボタンで追加・iPhone の Safari）',
+      layout: 'chat',
+      render: () => (
+        <div className="max-w-[720px] mx-auto flex flex-col gap-4">
+          <InstallBanner reached forceMethod="prompt" />
+          <InstallBanner reached forceMethod="ios-safari" />
         </div>
       ),
     },

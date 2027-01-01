@@ -250,8 +250,8 @@ export function useBarcodeScanner({ isOpen, onScanSuccess }: BarcodeScannerDeps)
     setErrorMsg(null);
 
     // カメラで読み取っている間は画像を読めない（html5-qrcode の制約）。カメラを止め、画像用に作り直す
-    // 起動中（許可待ち）も含め、カメラを使っていて失敗していなければ、後で動かし直す
-    const cameraWasRunning = (scannerRef.current !== null || startPendingRef.current) && !errorMsg;
+    // 起動中（許可待ち）も含め、カメラを使っていて失敗していなければ、後で動かし直す（番号の誤りなど、カメラと関係のない案内が出ていても動かし直す）
+    const cameraWasRunning = (scannerRef.current !== null || startPendingRef.current) && !cameraFailed;
     startPendingRef.current = false;
     await stopScanner();
     const stopCount = stopCountRef.current;
