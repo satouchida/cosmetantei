@@ -1156,7 +1156,11 @@ async function searchShops(
   //    もとの関連順で上から。全員で共有してよい製品（信頼するサイト等）で、名前がお店の商品と合うものだけ
   const broader =
     round.beforePaid && !rakutenFailed && cleanFound() < input.limit
-      ? await round.beforePaid(found.map((f) => f.product), input.limit - cleanFound())
+      ? await round.beforePaid(
+          // 重複を見分けるためだけに渡す。お店の説明から読んだ製品には JAN コードが無いので、出品の JAN コードを添える
+          found.map((f) => ({ ...f.product, barcode: f.product.barcode ?? f.item.janCode })),
+          input.limit - cleanFound()
+        )
       : [];
   addEarlier(broader);
   const broaderClean = broader.filter((p) => !p.cautionIngredients?.length).length;

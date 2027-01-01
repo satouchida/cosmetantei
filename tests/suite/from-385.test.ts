@@ -429,6 +429,9 @@ test('389. Every ingredient in a long list is avoided; preservative words never 
   // 並びの前にある、含んでほしい成分は避けない
   assert.deepStrictEqual(ids('セラミド配合でパラベンとフェノキシエタノールが入っていない化粧水'), ['parabens', 'phenoxyethanol']);
 
+  assert.deepStrictEqual(ids('セラミド、ナイアシンアミド配合、香料不使用の化粧水'), ['fragrance']);
+  assert.deepStrictEqual(ids('セラミドとレチノール配合、パラベンフリーの化粧水'), ['parabens']);
+
   const byId = (id: string) => KNOWN_INGREDIENTS.find((k) => k.id === id)!;
   assert.deepStrictEqual(shopTerms({ known: ['phenoxyethanol', 'parabens', 'fragrance'].map(byId) }), ['無香料', 'フェノキシエタノールフリー']);
 
