@@ -98,3 +98,86 @@ test('372. Botanical oils: long INCI names get the Japanese name and its rating'
     assert.deepStrictEqual([rated.matchedKnown?.id.startsWith('dyn_'), rated.reasonJa], [expected.matchedKnown?.id.startsWith('dyn_'), expected.reasonJa]);
   }
 });
+
+test('373. Stitch sync config & price schedule: geminiPriceSchedule exposes active and upcoming steps without mutating GEMINI_PRICES, and configSnapshot extracts governance vars from wrangler.toml with missing-var handling', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { geminiPriceSchedule, UNKNOWN_GEMINI_PRICE } = await import('../../src/lib/server/prices');
+  const {
+    configSnapshot,
+    contextBody,
+    findContextId,
+    GOVERNANCE_CONFIG_VARS,
+    MAX_DATA_BYTES,
+    parseWranglerVars,
+    STREAM_IDS,
+    STREAM_META,
+  } = await import('../../scripts/stitch-sync-lib');
+
+  const dec31 = Date.UTC(2026, 11, 31, 23, 58, 28);
+  const beforeStep = geminiPriceSchedule('gemini-helium', dec31);
+  assert.strictEqual(beforeStep.known, true);
+  assert.deepStrictEqual(beforeStep.active, { date: '2000-01-01', input: 1.5, cachedInput: 0.075, output: 7.5 });
+  assert.deepStrictEqual(beforeStep.upcoming, [{ date: '2027-01-12', input: 1.875, cachedInput: 0.075, output: 7.5 }]);
+
+  // 返り値を書き換えても、元の単価表には影響しない
+  (beforeStep.active as { input: number }).input = 999;
+  (beforeStep.upcoming[0] as { input: number }).input = 999;
+  const fresh = geminiPriceSchedule('gemini-helium', dec31);
+  assert.strictEqual(fresh.active.input, 1.5);
+  assert.strictEqual(fresh.upcoming[0].input, 1.875);
+
+  const onStep = geminiPriceSchedule('gemini-helium', Date.UTC(2027, 0, 12, 0, 0, 0));
+  assert.strictEqual(onStep.known, true);
+  assert.deepStrictEqual(onStep.active, { date: '2027-01-12', input: 1.875, cachedInput: 0.075, output: 7.5 });
+  assert.deepStrictEqual(onStep.upcoming, []);
+
+  const unknown = geminiPriceSchedule('gemini-unknown-model', dec31);
+  assert.strictEqual(unknown.known, false);
+  assert.deepStrictEqual(unknown.active, { date: null, ...UNKNOWN_GEMINI_PRICE });
+  assert.deepStrictEqual(unknown.upcoming, []);
+
+  // 本物の wrangler.toml から [vars] だけを読み、運用設定と単価予定をまとめる
+  const toml = readFileSync(resolve(__dirname, '../../wrangler.toml'), 'utf8');
+  const vars = parseWranglerVars(toml);
+  assert.strictEqual(vars.name, undefined, 'top-level keys outside [vars] are ignored');
+  const snap = configSnapshot(vars, dec31);
+  assert.strictEqual(snap.model, 'gemini-helium');
+  assert.deepStrictEqual(snap.missing_vars, []);
+  assert.deepStrictEqual(snap.spend_budget, { day: 10, month: 100 });
+  assert.strictEqual(snap.vars.TRUSTED_SITES_MODE, 'enforce');
+  assert.strictEqual(snap.vars.SPEND_PER_REQUEST_USD, '0.6');
+  assert.strictEqual(snap.vars.SPEND_PER_NEW_SESSION_USD, '0.6');
+  assert.strictEqual(snap.vars.SPEND_PER_CLIENT_USD, '1.0');
+  assert.strictEqual(snap.vars.CHAT_GATE_MODE, 'enforce');
+  assert.strictEqual(snap.vars.SEARCH_FILTER_MODE, 'off');
+  assert.strictEqual(snap.vars.BRAND_SECOND_OPINION, 'gemini');
+  assert.deepStrictEqual(snap.pricing, {
+    model: 'gemini-helium',
+    known: true,
+    unit: 'usd_per_1m_tokens',
+    active: { date: '2000-01-01', input: 1.5, cachedInput: 0.075, output: 7.5 },
+    upcoming: [{ date: '2027-01-12', input: 1.875, cachedInput: 0.075, output: 7.5 }],
+  });
+
+  // 欠けている値・空文字は null と missing_vars に残し、GEMINI_MODEL が無ければ pricing は null
+  const partial = configSnapshot({ SPEND_BUDGET_USD: '10/100', TRUSTED_SITES_MODE: '' }, dec31);
+  assert.strictEqual(partial.model, null);
+  assert.strictEqual(partial.pricing, null);
+  assert.deepStrictEqual(partial.spend_budget, { day: 10, month: 100 });
+  assert.strictEqual(partial.vars.TRUSTED_SITES_MODE, null);
+  assert.ok(partial.missing_vars.includes('GEMINI_MODEL'));
+  assert.ok(partial.missing_vars.includes('TRUSTED_SITES_MODE'));
+  assert.strictEqual(partial.missing_vars.length, GOVERNANCE_CONFIG_VARS.length - 1);
+
+  // config の context 本文と一覧からの照合
+  assert.ok(STREAM_IDS.includes('config'));
+  const body = contextBody('config', snap, dec31);
+  assert.deepStrictEqual(Object.keys(body).sort(), ['annotations', 'data', 'dataSource', 'description', 'expireTime', 'schema']);
+  assert.deepStrictEqual(body.annotations, { app: 'cosmetantei', stream: 'config', generator: 'scripts/stitch-sync.mts' });
+  assert.ok(Buffer.byteLength(JSON.stringify(body.data), 'utf8') <= MAX_DATA_BYTES);
+  assert.strictEqual(
+    findContextId({ success: true, data: { items: [{ id: 'ctx-cfg', dataSource: STREAM_META.config.dataSource }] } }, 'config'),
+    'ctx-cfg'
+  );
+});
