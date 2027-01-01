@@ -11,6 +11,7 @@
  *   spend  今日・今月の見積もりの金額と SPEND_BUDGET_USD の割合（同じデータから）
  *   errors 直近 24 時間の error・warn のログと [trusted-sites] の数（Workers Logs）
  *   gate   gate-report.json（先に pnpm gate を動かす）と tests/evals のラベル付きの組の大きさ
+ *   config wrangler.toml [vars] の運用設定（モデル・予算上限・機能フラグ）と prices.ts の単価予定
  *
  * 環境変数:
  *   CLOUDFLARE_API_TOKEN   usage・spend・errors に必要。権限は Account Analytics Read と Workers Observability Read だけ
@@ -27,6 +28,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  configSnapshot,
   contextBody,
   errorSnapshot,
   evalSetSummary,
@@ -35,9 +37,10 @@ import {
   hasMorePages,
   listContexts,
   type LogEvent,
-  readStitchAnswer,
   parseBudget,
   parseUsageRows,
+  parseWranglerVars,
+  readStitchAnswer,
   spendSnapshot,
   STREAM_IDS,
   type StreamId,
@@ -72,10 +75,13 @@ if (only?.some((s) => !STREAM_IDS.includes(s as StreamId))) {
 }
 const streams = (only ?? STREAM_IDS) as StreamId[];
 
-/** wrangler.toml の [vars] の1つの値（KEY = "value" の行） */
+/** wrangler.toml の [vars] の値 */
+function wranglerVars(): Record<string, string> {
+  return parseWranglerVars(readFileSync(join(ROOT, 'wrangler.toml'), 'utf8'));
+}
+
 function wranglerVar(name: string): string | undefined {
-  const toml = readFileSync(join(ROOT, 'wrangler.toml'), 'utf8');
-  return toml.match(new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, 'm'))?.[1];
+  return wranglerVars()[name];
 }
 
 async function cloudflare(path: string, init: { body: string; json: boolean }): Promise<unknown> {
@@ -160,6 +166,8 @@ async function collect(stream: StreamId, now: number): Promise<Record<string, un
         .map((f) => evalSetSummary(basename(f, '.jsonl'), readFileSync(join(dir, f), 'utf8')));
       return { gate, eval_sets: evalSets };
     }
+    case 'config':
+      return configSnapshot(wranglerVars(), now);
   }
 }
 
