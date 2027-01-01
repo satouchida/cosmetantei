@@ -166,7 +166,7 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
         />
       )}
 
-      {/* Amazon Safe Alternatives (if warning/caution) */}
+      {/* Amazon Safe Alternatives (warning/caution, or a conflict with the routine) */}
       {safeAlternatives && safeAlternatives.length > 0 && (
         <AmazonAlternativeCard products={safeAlternatives} onPriceLookup={onPriceLookup} busy={busy} />
       )}
