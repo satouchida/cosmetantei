@@ -9,6 +9,7 @@ import { normalizeIngredientName } from '../utils/ingredient-name';
 import { findMatchingKnownIngredient } from '../analyzer/ingredient-match';
 import { hasVerifiedIngredients } from '../analyzer/alternative-gate';
 import { UV_ABSORBERS, UV_SCATTERERS } from '../analyzer/uv-absorber';
+import { isNegatedAt, katakanaNegationAt } from '../analyzer/japanese-negation';
 import {
   DifferentialAnalysisResult,
   IngredientCategory,
@@ -331,7 +332,7 @@ export function coveredIngredientGroups(ids: readonly string[]): { label: string
 
 /**
  * 文章（NFKC・小文字）の start〜end にある、まとまりの言い方が1つの語か。語の途中（前がカタカナ・漢字、後がカタカナ）なら null。
- * 語なら、含まないという意味（「無アルコール」「ノンアルコール」「アルコールフリー」「アルコール不使用」）かを返す。
+ * 語なら、含まないという意味（「無アルコール」「ノンアルコール」「アルコールフリー」「アルコールなし」）かを返す。
  * wordStarts：空白を消す前の語の始まりの位置（「化粧下地 紫外線吸収剤フリー」の「紫外線吸収剤」は語の途中ではない）
  */
 export function standaloneGroupWord(
@@ -342,12 +343,12 @@ export function standaloneGroupWord(
 ): { negated: boolean } | null {
   const before = text[start - 1] ?? '';
   const non = text.slice(Math.max(0, start - 2), start) === 'ノン';
-  const free = text.startsWith('フリー', end);
+  const free = katakanaNegationAt(text, end);
   // 「セチル アルコール」「高級 アルコール」は、空白があっても高級アルコールなどの名前
   if (text.startsWith('アルコール', start) && /(?:[チリニジ]ル|レイル|高級)$/.test(text.slice(0, start))) return null;
   if (before !== '無' && !non && !wordStarts?.has(start) && (KATAKANA.test(before) || KANJI.test(before))) return null;
   if (KATAKANA.test(text[end] ?? '') && !free && !wordStarts?.has(end)) return null;
-  return { negated: before === '無' || non || free || text.startsWith('不使用', end) };
+  return { negated: before === '無' || non || isNegatedAt(text, end) };
 }
 
 /** 文章の中の、まとまりを指す言い方（1つの語のものだけ）。含まないという意味の言い方は includeNegated のときだけ */
@@ -383,14 +384,16 @@ function normalizedWords(text: string): { norm: string; starts: Set<number> } {
  * 文章に出てくる既知成分を取り出す（長い名前を優先し、重なる一致は捨てる）。
  * 「ジプロピレングリコール」の中の「プロピレングリコール」、「セテアリルアルコール」の中の
  * 「アルコール」を拾わないよう、カタカナ語はカタカナの途中では一致させない。
- * 「無香料」「パラベン不使用」は含まないという意味なので、既定では拾わない。
+ * 「無香料」「パラベン不使用」「エタノールなし」は含まないという意味なので、既定では拾わない。
  * 代わりの商品探しでは、含まないでほしい成分として拾う（includeNegated）。
  * includeGroups が false なら、まとまりの言い方（「紫外線吸収剤」）の成分は拾わず、名前の書かれた成分だけ
  */
 export function findIngredientsInText(text: string, { includeNegated = false, includeGroups = true } = {}): KnownIngredient[] {
   const { norm, starts } = normalizedWords(text);
-  const ascii = text.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-  const hits: { item: KnownIngredient; start: number; end: number; inAscii: boolean }[] = [];
+  const lower = text.normalize('NFKC').toLowerCase();
+  // negated：含まないという意味の一致（includeNegated なら区別しない）。重なりを決めてから外す（先に外すと、
+  // 「グリチルリチン酸2Kなし」の途中の「グリチルリチン酸」のような短い名前が残る）
+  const hits: { item: KnownIngredient; start: number; end: number; inAscii: boolean; negated: boolean }[] = [];
 
   for (const item of KNOWN_INGREDIENTS) {
     // 表示名「PG（プロピレングリコール）」「グリセリン / 濃グリセリン」は区切って、それぞれを名前として使う
@@ -404,12 +407,12 @@ export function findIngredientsInText(text: string, { includeNegated = false, in
           .map((a) => a.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())
           .find((a) => a.replace(/ /g, '') === name);
         if (!asciiName) continue;
-        for (const m of ascii.matchAll(new RegExp(`(?<![a-z0-9])${asciiName}(?![a-z0-9])`, 'g'))) {
-          const end = m.index + asciiName.length;
+        for (const m of lower.matchAll(new RegExp(`(?<![a-z0-9])${asciiName.replace(/ /g, '[^a-z0-9]+')}(?![a-z0-9])`, 'g'))) {
+          const end = m.index + m[0].length;
           // 「cetyl alcohol」等の高級アルコールはエタノールではない。「alcohol free」等は含まないという意味
-          if (asciiName === 'alcohol' && /[a-z]+yl $/.test(ascii.slice(0, m.index))) continue;
-          if (!includeNegated && /^ (free|0)(?![a-z0-9])/.test(ascii.slice(end))) continue;
-          hits.push({ item, start: m.index, end, inAscii: true });
+          if (asciiName === 'alcohol' && /[a-z]+yl[^a-z0-9]+$/.test(lower.slice(0, m.index))) continue;
+          const negated = !includeNegated && (/^[^a-z0-9]+(free|0)(?![a-z0-9])/.test(lower.slice(end)) || lower[m.index - 1] === '無' || isNegatedAt(lower, end));
+          hits.push({ item, start: m.index, end, inAscii: true, negated });
         }
         continue;
       }
@@ -419,32 +422,30 @@ export function findIngredientsInText(text: string, { includeNegated = false, in
         const after = norm[end] ?? '';
         // 空白の後・前は語の境目（語の途中の判定はしない）
         if (KATAKANA.test(name[0]) && KATAKANA.test(before) && !starts.has(start)) continue;
-        // 続くカタカナが「フリー」なら語の終わり（「グリセリンフリー」「サリチル酸フリー」「ビタミンCフリー」。
+        // 続くカタカナが「フリー」「ゼロ」なら語の終わり（「グリセリンフリー」「サリチル酸フリー」「ビタミンCフリー」。
         // 「グリセリンフリーローション」のように後にカタカナ語が続いてもよい。含まないという意味は下で見る）
-        const free = norm.startsWith('フリー', end);
+        const free = katakanaNegationAt(norm, end);
         if (KATAKANA.test(name[name.length - 1]) && KATAKANA.test(after) && !free && !starts.has(end)) continue;
         // 「ビタミンC誘導体」「ビタミンCエチル」「アスコルビン酸グルコシド」は、アスコルビン酸とは性質の違う別の成分
         if (norm.startsWith('誘導体', end) || (/[酸a-z0-9]$/.test(name) && KATAKANA.test(after) && !free && !starts.has(end))) continue;
         // 「無香料」「香料フリー」「パラベン不使用」は、その成分を含まないという意味
-        if (!includeNegated && (before === '無' || free || norm.startsWith('不使用', end))) {
-          continue;
-        }
-        hits.push({ item, start, end, inAscii: false });
-        break;
+        const negated = !includeNegated && (before === '無' || isNegatedAt(norm, end));
+        hits.push({ item, start, end, inAscii: false, negated });
+        if (!negated) break;
       }
     }
   }
 
   hits.sort((a, b) => b.end - b.start - (a.end - a.start));
-  const accepted: typeof hits = [];
+  const named: typeof hits = [];
   for (const hit of hits) {
-    const overlaps = accepted.some(
+    const overlaps = named.some(
       (a) => a.inAscii === hit.inAscii && a.start < hit.end && hit.start < a.end
     );
-    if (!overlaps && !accepted.some((a) => a.item.id === hit.item.id)) accepted.push(hit);
+    if (!overlaps && !named.some((a) => a.item.id === hit.item.id && a.negated === hit.negated)) named.push(hit);
   }
   // まとまりの言い方（「アルコール」）は、成分の名前と重ならないところだけ。同じところの成分はまとめて入れる
-  const named = [...accepted];
+  const accepted: Omit<(typeof hits)[number], 'negated'>[] = named.filter((h) => !h.negated);
   for (const hit of includeGroups ? groupWordHits(norm, starts, includeNegated) : []) {
     const overlaps = named.some((a) => !a.inAscii && a.start < hit.end && hit.start < a.end);
     if (!overlaps && !accepted.some((a) => a.item.id === hit.item.id)) accepted.push(hit);
@@ -455,6 +456,14 @@ export function findIngredientsInText(text: string, { includeNegated = false, in
   // 含まない成分を探すときは、数で落とさない（「香料とパラベンとアルコールフリー」のイソプロパノールが消える）。
   // 成分を説明するとき（既定）だけ、1回の返答に載せる数を絞る
   return includeNegated ? ordered : ordered.slice(0, MAX_QUESTION_INGREDIENTS);
+}
+
+/**
+ * 成分の質問で説明する成分。含まないという意味の書き方しか無ければ（「フェノキシエタノールなしとは何ですか」）、その成分を説明する
+ */
+export function askedIngredients(question: string): KnownIngredient[] {
+  const items = findIngredientsInText(question);
+  return items.length > 0 ? items : findIngredientsInText(question, { includeNegated: true }).slice(0, MAX_QUESTION_INGREDIENTS);
 }
 
 const NO_ANSWER_REPLY =
@@ -521,7 +530,7 @@ async function answerUvGroupQuestion(question: string, asked: NonNullable<Return
 export async function answerIngredientQuestion(question: string): Promise<string> {
   const uvGroups = askedUvGroups(question);
   if (uvGroups) return answerUvGroupQuestion(question, uvGroups);
-  const items = findIngredientsInText(question);
+  const items = askedIngredients(question);
   if (items.length > 0) {
     const fallback = items.map((i) => `「${i.nameJa}」${i.reasonJa}`).join('\n\n');
     const prompt = `次の成分について説明してください:\n${JSON.stringify(items.map(ingredientFacts), null, 1)}`;
