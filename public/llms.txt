@@ -1,0 +1,34 @@
+# コスメ探偵（CosmeTantei）
+
+> 肌荒れ・ヒリつき・赤みが出た化粧品と、問題なく使えている化粧品の全成分を比べて、刺激の原因になりうる成分の候補を示す無料の日本語Webツールです。医療上の診断ではなく、安全性を保証するものでもありません。
+
+CosmeTantei is a free Japanese web tool that compares the full ingredient lists of cosmetics that irritated a user's skin with those the user tolerates, and lists candidate ingredients. It does not diagnose, and it does not guarantee safety.
+
+## 比べ方
+
+- 「肌荒れしたコスメ」に入っていて「使えるコスメ」に入っていない成分を、候補として示します。
+- 候補は成分表示の違いから機械的に出したもので、原因を確定するものではありません。
+- 成分図鑑の説明は、EU化粧品規則 (EC) No 1223/2009、SCCS、厚生労働省の化粧品基準、日本化粧品工業会（JCIA）、CIR、ACDS、論文などの公開情報と照合し、成分ごとに出典と照合した日を載せています。
+- 肌に異常があるときは、化粧品の使用を中止し、皮膚科専門医にご相談ください。
+
+## ページ
+
+- [コスメ探偵](https://cosmetantei.app/): 全成分を比べるツール（トップページ）
+- [コスメ探偵について](https://cosmetantei.app/about): 比べ方、出典、更新の方針、運営者
+- [化粧品成分図鑑](https://cosmetantei.app/ingredients): 出典と照合した76成分の一覧（刺激の目安つき。すべての化粧品成分ではありません）
+
+## 主な成分
+
+- [フェノキシエタノール](https://cosmetantei.app/ingredients/phenoxyethanol): 防腐剤
+- [ナイアシンアミド](https://cosmetantei.app/ingredients/niacinamide): うるおいを保つ成分
+- [BG（1,3-ブチレングリコール）](https://cosmetantei.app/ingredients/butylene_glycol): 保湿成分
+- [エタノール](https://cosmetantei.app/ingredients/ethanol): 揮発性アルコール
+- [パラベン類](https://cosmetantei.app/ingredients/parabens): 防腐剤
+- [香料](https://cosmetantei.app/ingredients/fragrance): 香料
+- [レチノール](https://cosmetantei.app/ingredients/retinol): アクティブ成分
+- [サリチル酸](https://cosmetantei.app/ingredients/salicylic_acid): アクティブ成分
+
+## 規約
+
+- [利用規約](https://cosmetantei.app/terms)
+- [プライバシーポリシー](https://cosmetantei.app/privacy)

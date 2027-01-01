@@ -13,9 +13,10 @@ import {
 } from '@/lib/client/spend-limit-store';
 import { ConsentGateContext, useConsentGate } from '@/components/legal/useConsentGate';
 import { getConsentServerSnapshot, hasConsented, subscribeConsent } from '@/lib/consent';
+import { hasComparedOwnProducts } from '@/lib/client/install-prompt';
 import { readCampaignLink, withoutCampaignParams } from '@/lib/campaign-link';
 import { RegisteredProductsContext } from './RegisteredProducts';
-import { useRoutineLists } from './useRoutineLists';
+import { type AddResult, useRoutineLists } from './useRoutineLists';
 import { useRoutineTransfer } from './useRoutineTransfer';
 import { useTypeahead } from './useTypeahead';
 import { usePageChrome } from './usePageChrome';
@@ -23,6 +24,7 @@ import { useChatRequests } from './useChatRequests';
 import { ChatLiveRegions } from './ChatLiveRegions';
 import { ChatHeader } from './ChatHeader';
 import { InAppBrowserBanner } from './InAppBrowserBanner';
+import { InstallBanner } from './InstallBanner';
 import { exportableSnapshot } from '@/lib/routine-handoff';
 import { RoutineSummaryBar } from './RoutineSummaryBar';
 import { MessageList } from './MessageList';
@@ -30,14 +32,16 @@ import { ChatInputBar } from './ChatInputBar';
 import { ChatDialogs } from './ChatDialogs';
 import { currentTime, hasResultCard, messageMeta, SEARCH_TRAY_ID, WAIT_MESSAGE } from './chat-helpers';
 import { RUN_SAMPLE_LABEL } from './quick-replies';
-import { hasOwnProducts, SAMPLE_BAD, SAMPLE_NOTE, SAMPLE_USABLE } from '@/lib/sample-routine';
+import { hasOwnProducts, isSampleProduct, SAMPLE_BAD, SAMPLE_NOTE, SAMPLE_USABLE } from '@/lib/sample-routine';
 
 interface ChatContainerProps {
   /** サンプル（例）の比較の結果（トップページがサーバーで作る）。あれば最初の吹き出しにサンプルのボタンを出す */
   sampleResult?: DifferentialAnalysisResult;
+  /** 会話が始まるまで、最初の吹き出しの下に出す説明（トップページがサーバーで描く。HomeOverview.tsx） */
+  overview?: React.ReactNode;
 }
 
-export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) => {
+export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult, overview }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-1',
@@ -106,8 +110,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     listConflict,
     clearTarget,
     setClearTarget,
-    handleAddToBad,
-    handleAddToUsable,
+    handleAddToBad: addToBad,
+    handleAddToUsable: addToUsable,
     handleRemoveUsable,
     handleConfirmUsable,
     handleSetInUse,
@@ -115,6 +119,16 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     symptoms,
     handleToggleSymptom,
   } = lists;
+  // ホーム画面への追加の案内（InstallBanner.tsx）は、利用者が比較の結果を見た・コスメを登録したあとにだけ出す。
+  // サンプルの比較は数えない（リンク ?sample=1 では、開いてすぐに結果が出る）
+  const [hasAddedProduct, setHasAddedProduct] = useState(false);
+  const noteAdded = (product: Product, result: AddResult): AddResult => {
+    if (result === 'added' && !isSampleProduct(product)) setHasAddedProduct(true);
+    return result;
+  };
+  const handleAddToBad = (product: Product) => noteAdded(product, addToBad(product));
+  const handleAddToUsable = (product: Product) => noteAdded(product, addToUsable(product));
+  const hasCompared = hasComparedOwnProducts(messages);
   // 有料の呼び出しが上限で断られたときの案内（apiFetch が応答のヘッダーを見て出す）
   const spendLimit = useSyncExternalStore(subscribeSpendLimit, getSpendLimitSnapshot, getSpendLimitServerSnapshot);
   const latestResultRef = useRef<HTMLDivElement | null>(null);
@@ -284,9 +298,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
     list?.scrollTo({ top: list.scrollHeight, behavior });
   };
 
+  // 最初の案内だけのときは動かさない（下の説明までスクロールして、案内とボタンが隠れないように）
+  const conversationStarted = messages.length > 1 || isLoading;
   useEffect(() => {
-    scrollToLatest();
-  }, [messages, isLoading]);
+    if (conversationStarted) scrollToLatest();
+  }, [messages, isLoading, conversationStarted]);
 
   /** 開発用のサンプル（サイドバーのボタン） */
   const handleLoadSample = () => {
@@ -382,6 +398,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
         inert={isDrawerModal}
       />
 
+      {/* 比較の結果・コスメの登録のあとだけ：ホーム画面への追加の案内（アプリ内ブラウザでは出ない） */}
+      <InstallBanner reached={hasCompared || hasAddedProduct} onClosed={focusAfterClosing} inert={isDrawerModal} />
+
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden">
         {/* Chat Stream Section */}
@@ -400,6 +419,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult }) =>
 
           <MessageList
             messages={messages}
+            overview={conversationStarted ? null : overview}
             isLoading={isLoading}
             loadingText={loadingText}
             usedActions={usedActions}
