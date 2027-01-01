@@ -99,7 +99,7 @@ export async function labelReply({ action, label, routine, registered }: ChatCon
   }
   const analysis = analyzeWithRoutine(built.product, { routine, registered });
   const { safeAlternatives } = analysis;
-  // 分析カードの「同じ種類で…探す」と同じ条件（刺激になりやすい成分があり、種類が分かり、注意の無い代わりの商品が3件に満たない）
+  // 分析カードの「同じ種類で…探す」と同じ条件（刺激になりやすい成分があるか比較リストとぶつかり、種類が分かり、注意の無い代わりの商品が3件に満たない）
   const canFindAlternatives =
     !!safeAlternatives && safeAlternatives.filter((p) => !p.cautionIngredients?.length).length < 3 && !!productCategory(built.product);
   return NextResponse.json({
