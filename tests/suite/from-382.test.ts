@@ -6,7 +6,7 @@ import { clearGatewayEnv, verifiedProduct } from './helpers';
 
 const SUFFIXES = ['なし', '無し', '抜き', '無添加', '含まない', '含まれていない', 'ゼロ', 'を含まない', 'が含まれていない', '不使用', 'フリー', 'free', 'が入っていない', 'が入ってない', 'が入らない'];
 
-test('373. Every Japanese way to write 「without X」 is read the same: the chat gate fallback searches alternatives, and the ingredient is not a positive mention', async () => {
+test('382. Every Japanese way to write 「without X」 is read the same: the chat gate fallback searches alternatives, and the ingredient is not a positive mention', async () => {
   const { classifyWithHeuristics } = await import('../../src/lib/services/chat-gate');
   const { findIngredientsInText } = await import('../../src/lib/services/chat-replies');
   const { alternativeRequestFromText, isNegatedInText } = await import('../../src/lib/services/alternatives-service');
@@ -47,7 +47,7 @@ test('373. Every Japanese way to write 「without X」 is read the same: the cha
   assert.deepStrictEqual(alternativeRequestFromText(mixed)!.known.map((k) => k.id), ['ethanol']);
 });
 
-test('374. Product names and questions with a 「without X」 word do not become an alternative search', async () => {
+test('383. Product names and questions with a 「without X」 word do not become an alternative search', async () => {
   const { classifyWithHeuristics } = await import('../../src/lib/services/chat-gate');
   const { answerIngredientQuestion } = await import('../../src/lib/services/chat-replies');
   const { isAvoidanceSearch, typeSearchRequest, unknownAvoidWords } = await import('../../src/lib/services/alternatives-service');
@@ -60,7 +60,7 @@ test('374. Product names and questions with a 「without X」 word do not become
   for (const m of ['フェノキシエタノールなしとは何ですか', 'フェノキシエタノールなしは安全ですか', 'エタノール無添加って肌にいい？']) {
     assert.strictEqual(intent(m), 'ingredient_question', m);
   }
-  // 商品を教えてほしい文は、成分の説明ではなく商品の検索へ（test 375 の道で、含まない商品を探す）
+  // 商品を教えてほしい文は、成分の説明ではなく商品の検索へ（test 384 の道で、含まない商品を探す）
   for (const m of ['パラベン抜きの乳液を教えて', 'パラベン抜きのコスメを教えて']) {
     assert.strictEqual(intent(m), 'product_lookup', m);
     assert.ok(typeSearchRequest(m, undefined), m);
@@ -101,7 +101,7 @@ test('374. Product names and questions with a 「without X」 word do not become
   assert.match(await answerIngredientQuestion('フェノキシエタノールなしとは何ですか'), /フェノキシエタノール/);
 });
 
-test('375. productSearchReply: a search that avoids an ingredient never shows name matches with that ingredient or without checked ingredients; a wanted ingredient still searches by name', async () => {
+test('384. productSearchReply: a search that avoids an ingredient never shows name matches with that ingredient or without checked ingredients; a wanted ingredient still searches by name', async () => {
   const { productSearchReply } = await import('../../src/app/api/chat/intent-handlers');
   type Context = Parameters<typeof productSearchReply>[0];
   const ask = async (userText: string) => {
