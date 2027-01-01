@@ -10,6 +10,8 @@ import { hasResultCard } from './chat-helpers';
 
 interface MessageListProps {
   messages: ChatMessage[];
+  /** 会話が始まるまで出す説明（始まったら null） */
+  overview?: React.ReactNode;
   isLoading: boolean;
   loadingText: string;
   usedActions: ReadonlySet<string>;
@@ -25,6 +27,7 @@ interface MessageListProps {
 /** 会話の欄：吹き出し、応答待ちの行（「中止」つき）、アフィリエイトの表示 */
 export const MessageList: React.FC<MessageListProps> = ({
   messages,
+  overview,
   isLoading,
   loadingText,
   usedActions,
@@ -68,6 +71,8 @@ export const MessageList: React.FC<MessageListProps> = ({
           </button>
         </div>
       )}
+
+      {overview}
 
       {/* アフィリエイトの表示：会話の最後に置き、スマホでも引き出しを開かずに見えるようにする（入力欄の下に固定すると画面を狭めるので、流れの中に置く） */}
       <p className="max-w-[720px] mx-auto pt-2 text-[0.8125rem] text-ink-muted text-center">{AFFILIATE_DISCLOSURE}</p>

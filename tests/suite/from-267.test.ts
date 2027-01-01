@@ -1136,7 +1136,7 @@ test('281. The first bubble offers 「💡 サンプル（例）で比較を試�
   // 比較の結果はトップページ（サーバー）で作って渡す。比較の処理をブラウザに入れない
   const page = read('src/app/page.tsx');
   assert.doesNotMatch(page, /'use client'/);
-  assert.ok(page.includes('<ChatContainer sampleResult={performDifferentialAnalysis([...SAMPLE_BAD], [...SAMPLE_USABLE])} />'));
+  assert.match(page, /<ChatContainer\s+sampleResult=\{performDifferentialAnalysis\(\[\.\.\.SAMPLE_BAD\], \[\.\.\.SAMPLE_USABLE\]\)\}\s/);
   const container = read('src/components/chat/ChatContainer.tsx');
   assert.doesNotMatch(container, /analyzer\/differential-analysis/);
   assert.ok(container.includes('...(sampleResult ? [RUN_SAMPLE_LABEL] : []),'));

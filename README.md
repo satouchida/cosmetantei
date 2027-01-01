@@ -262,7 +262,8 @@ disagreements to review, 2 means some names were not checked.
 
 `/dev/gallery` (only under `pnpm dev`; 404 in any other environment) shows every screen with
 sample data from `src/lib/dev/gallery-fixtures.ts`, without calling any API. With `pnpm dev`
-running, `pnpm check:responsive` opens each gallery screen plus `/`, `/terms` and `/privacy`
+running, `pnpm check:responsive` opens each gallery screen plus `/`, `/terms`, `/privacy`,
+`/about`, `/ingredients` and two ingredient pages
 at 320, 360, iPhone (WebKit), phone landscape, tablet, desktop and 200% text. It reports
 sideways scrolling, content that spills out or is cut off, overlapping text, and tap targets
 under 44px. Screenshots and `report.json` go to `responsive-report/`, which is gitignored.
