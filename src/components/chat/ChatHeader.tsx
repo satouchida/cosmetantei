@@ -63,8 +63,6 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           ref={labelButtonRef}
           type="button"
           onClick={onOpenLabelInput}
-          // 画面に見える文字（スマホは「成分撮影」）を名前に含める（音声操作で呼べるように）
-          aria-label="成分表示を入力（成分撮影）"
           title="パッケージの成分表示を入力・撮影"
           className={`${touchTarget} flex items-center justify-center gap-[6px] sm:gap-2 px-[12px] sm:px-4 max-[374px]:flex-col max-[374px]:gap-0 max-[374px]:px-0 max-[374px]:border-0 rounded-full text-ink hover:bg-surface-container active:bg-surface-container-high border border-sand-300 text-sm font-semibold transition-colors`}
         >
@@ -81,24 +79,28 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           onClick={onToggleSidebar}
           aria-expanded={isSidebarOpen}
           aria-controls="routine-drawer"
-          // 開閉は aria-expanded で伝え、名前は変えない。数のバッジは見た目だけなので、名前に数を入れる
-          aria-label={`比較リスト（${routineCount}点${
-            staleCount > 0 ? `、${STALE_AFTER_MONTHS}か月以上前に追加したコスメが${staleCount}点` : ''
-          }）`}
           className={`lg:hidden ${touchTarget} flex items-center justify-center text-ink rounded-full hover:bg-surface-container active:bg-surface-container-high relative`}
         >
           {/* 帯・引き出しと同じアイコン（☰ だと「メニュー」と思われるため） */}
           <ClipboardList className="w-[24px] h-[24px]" aria-hidden />
+          {/* 開閉は aria-expanded で伝え、名前は DOM テキストと sr-only で組む（WCAG 2.5.3） */}
           {/* 下の端で位置を決める：文字を大きくしてもアイコンの下半分を隠さない */}
-          {routineCount > 0 && (
-            <span
-              aria-hidden
-              className={`absolute bottom-[22px] right-[6px] min-w-[20px] min-h-[20px] px-[4px] rounded-full text-xs leading-none whitespace-nowrap font-semibold text-white flex items-center justify-center ${
-                staleCount > 0 ? 'bg-orange-700' : 'bg-rose-600'
-              }`}
-            >
-              {routineCount}
-            </span>
+          {routineCount > 0 ? (
+            <>
+              <span className="sr-only">比較リスト </span>
+              <span
+                className={`absolute bottom-[22px] right-[6px] min-w-[20px] min-h-[20px] px-[4px] rounded-full text-xs leading-none whitespace-nowrap font-semibold text-white flex items-center justify-center ${
+                  staleCount > 0 ? 'bg-orange-700' : 'bg-rose-600'
+                }`}
+              >
+                {routineCount}
+              </span>
+              <span className="sr-only">
+                点{staleCount > 0 ? `、${STALE_AFTER_MONTHS}か月以上前に追加したコスメが${staleCount}点` : ''}
+              </span>
+            </>
+          ) : (
+            <span className="sr-only">比較リスト（0点）</span>
           )}
         </button>
       </div>
