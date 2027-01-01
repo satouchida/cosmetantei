@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { AIStatusNotices } from '../src/components/chat/AIStatusNotices';
 import { AmazonAlternativeCard } from '../src/components/chat/AmazonAlternativeCard';
 import { DifferentialResultCard } from '../src/components/chat/DifferentialResultCard';
 import { IngredientAnalysisCard } from '../src/components/chat/IngredientAnalysisCard';
@@ -17,6 +18,7 @@ const adds = { onAddToBad: noop, onAddToUsable: noop };
 export type CardRequest =
   | { card: 'differential'; props: Pick<React.ComponentProps<typeof DifferentialResultCard>, 'result'> }
   | { card: 'analysis'; props: Pick<React.ComponentProps<typeof IngredientAnalysisCard>, 'analysis'>; canFindAlternatives?: boolean }
+  | { card: 'aiStatus'; props: Pick<React.ComponentProps<typeof AIStatusNotices>, 'analysis' | 'aiStatus' | 'aiEvaluation'> }
   | { card: 'alternative'; props: Pick<React.ComponentProps<typeof AmazonAlternativeCard>, 'products'> }
   | { card: 'suggestion'; props: Pick<React.ComponentProps<typeof ProductSuggestionCard>, 'products' | 'isAlternatives' | 'credits'> };
 
@@ -33,6 +35,8 @@ function element(r: CardRequest): React.ReactElement {
           onFindAlternatives={r.canFindAlternatives ? noop : undefined}
         />
       );
+    case 'aiStatus':
+      return <AIStatusNotices {...r.props} retryAIAnalysis={noop} explainStatus="" />;
     case 'alternative':
       return <AmazonAlternativeCard {...r.props} />;
     case 'suggestion':

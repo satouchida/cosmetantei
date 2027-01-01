@@ -1,18 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { analyzeProduct } from '@/lib/analyzer/ingredient-analyzer';
+import { analyzeWithRoutine, type RoutineContext } from '@/lib/analyzer/routine-analysis';
 import { performDifferentialAnalysis } from '@/lib/analyzer/differential-analysis';
 import { hydrateVerifiedProducts } from '@/lib/data/cosmetics-db';
-import { isValidProduct, isValidProductList } from '@/lib/server/validation';
-import { resolveClientProduct, resolveClientProducts } from '@/lib/server/client-products';
+import { isValidProduct, isValidProductList, isValidRoutine } from '@/lib/server/validation';
+import { resolveClientProduct, resolveClientProducts, resolveClientRoutine } from '@/lib/server/client-products';
 import { getClientIp, isRateLimited, RATE_LIMIT_MESSAGE_JA } from '@/lib/server/rate-limit';
 import { apiRoute, readJsonBody, requirePaidSession, TOO_LARGE } from '@/lib/server/api-route';
 import { analyzeProductWithAI } from '@/lib/services/ai-analysis';
+import { registeredProducts } from '@/lib/services/alternatives-service';
 import { isUserLabelProduct } from '@/lib/product-source';
 import { currentSpendLimit } from '@/lib/server/usage';
 import { spendLimitMessage } from '@/lib/spend-limit';
+import { UserRoutineState } from '@/lib/types';
 
 /** 本文の上限（チャットと同じ考え方。src/app/api/chat/route.ts の MAX_CHAT_BODY_BYTES） */
 const MAX_ANALYZE_BODY_BYTES = 512 * 1024;
+
+/** 送られた比較リスト（形式は確かめた後）。サーバーが持っている製品は、チャットと同じくサーバーの内容を使う */
+async function listsOf(sent: UserRoutineState | undefined): Promise<RoutineContext> {
+  const routine = sent && (await resolveClientRoutine(sent));
+  return { routine, registered: registeredProducts(routine) };
+}
 
 async function handlePost(request: NextRequest) {
   // 成分数×既知DBの計算をするため、回数を制限する（有料の呼び出しは無いので検索と同じ枠）
@@ -23,10 +31,12 @@ async function handlePost(request: NextRequest) {
     const body = await readJsonBody(request, MAX_ANALYZE_BODY_BYTES);
     if (body === TOO_LARGE) return NextResponse.json({ error: '製品データが大きすぎます' }, { status: 413 });
     if (!body || typeof body !== 'object') return NextResponse.json({ error: '製品データの形式が正しくありません' }, { status: 400 });
-    const { product, badProducts, safeProducts, aiEvaluate } = body as {
+    const { product, badProducts, safeProducts, routine: sentRoutine, aiEvaluate } = body as {
       product?: unknown;
       badProducts?: unknown;
       safeProducts?: unknown;
+      /** 比較リスト。1つの製品の分析（product）と照合する */
+      routine?: unknown;
       /** 未評価の成分を AI で評価する（Gemini を呼ぶので AI の回数制限も使う） */
       aiEvaluate?: unknown;
     };
@@ -35,7 +45,8 @@ async function handlePost(request: NextRequest) {
     if (
       (product !== undefined && !isValidProduct(product)) ||
       (badProducts !== undefined && !isValidProductList(badProducts)) ||
-      (safeProducts !== undefined && !isValidProductList(safeProducts))
+      (safeProducts !== undefined && !isValidProductList(safeProducts)) ||
+      (sentRoutine !== undefined && !isValidRoutine(sentRoutine))
     ) {
       return NextResponse.json({ error: '製品データの形式が正しくありません' }, { status: 400 });
     }
@@ -61,7 +72,7 @@ async function handlePost(request: NextRequest) {
       if ((fromServer || fromLabel) && (await isRateLimited('ai', getClientIp(request.headers)))) {
         return NextResponse.json({ error: RATE_LIMIT_MESSAGE_JA }, { status: 429 });
       }
-      const result = await analyzeProductWithAI(resolved, { fromServer });
+      const result = await analyzeProductWithAI(resolved, { fromServer, ...(await listsOf(sentRoutine)) });
       // 入力した成分表示を1つも評価できず、上限で断られていたら、その理由を返す（頼み直しても同じ）
       const limit = fromLabel && !result.aiEvaluation ? currentSpendLimit() : null;
       if (limit) return NextResponse.json({ error: spendLimitMessage(limit) }, { status: 429 });
@@ -69,7 +80,7 @@ async function handlePost(request: NextRequest) {
     }
 
     if (product) {
-      const result = analyzeProduct(await resolveClientProduct(product));
+      const result = analyzeWithRoutine(await resolveClientProduct(product), await listsOf(sentRoutine));
       return NextResponse.json({ type: 'single', result });
     }
 

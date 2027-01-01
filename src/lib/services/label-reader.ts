@@ -2,6 +2,7 @@ import 'server-only';
 import { Product } from '../types';
 import { LABEL_LIMITS, labelProductFields, parseIngredientLabel } from '../analyzer/label-parser';
 import { canonicalIngredientByName } from '../analyzer/canonical-ingredient';
+import { looksLikeLatinList } from '../analyzer/latin-name';
 import type { AlternativeCategory } from '../analyzer/product-category';
 import { withFreeOfFlags } from '../analyzer/free-of';
 import { hasHangul, normalizeIngredientName } from '../utils/ingredient-name';
@@ -163,7 +164,7 @@ const MAX_HANGUL_NAME_WORDS = 8;
 /**
  * 空白で区切った成分の一覧らしいか（一覧の一部だけが空白区切りの場合も含む）。
  * 日本語の成分名が空白を含むことは少なく（「PEG-60 水添ヒマシ油」で2語）、4語以上なら一覧とみなす。
- * 英語の INCI 名は1成分でも空白を含む（「Butyrospermum Parkii Seed Butter」）ため、6語以上のときだけ。
+ * 英語の INCI 名は1成分でも空白を含む（「Butyrospermum Parkii Seed Butter」）ため、語の数だけでは決めない（latin-name.ts）。
  * 韓国語の名前も1成分で空白を含む（「하이드록시에틸 아크릴레이트/소듐 아크릴로일다이메틸 타우레이트 코폴리머」）ので、語の数だけでは
  * 決めず、単独で成分名になる語（「정제수 글리세린 향료」）が2つ以上あるときに一覧とみなす
  */
@@ -178,7 +179,7 @@ function looksSpaceSeparated(item: string): boolean {
     const endings = parts.filter((p) => /.(?:추출물|오일)$/.test(p)).length;
     return names.size >= 2 || endings >= 2 || words >= MAX_HANGUL_NAME_WORDS;
   }
-  return /[ぁ-んァ-ヶ一-龠]/.test(item) ? words >= 4 : words >= 6;
+  return /[ぁ-んァ-ヶ一-龠]/.test(item) ? words >= 4 : looksLikeLatinList(item);
 }
 
 /**

@@ -8,7 +8,7 @@ import { ProductSuggestionCard } from './ProductSuggestionCard';
 import { useUnregisteredProducts } from './RegisteredProducts';
 import { MedicalNotice } from './MedicalNotice';
 import { IngredientDetailPanel } from './IngredientDetailPanel';
-import { useAIAnalysis } from './useAIAnalysis';
+import { useAIAnalysis, type GetRoutine } from './useAIAnalysis';
 import type { AutoAlternatives } from '@/lib/client/auto-alternatives';
 import { useAutoAlternatives } from './useAutoAlternatives';
 import { useIngredientExplanation } from './useIngredientExplanation';
@@ -38,6 +38,8 @@ interface IngredientAnalysisCardProps {
   onFindAlternatives?: () => void;
   /** 代わりの商品が1つも無いとき、お店の無料の検索で自動で1回探す（useAutoAlternatives.ts。同じ関数を渡し続ける） */
   onAutoFindAlternatives?: (product: Product) => Promise<AutoAlternatives>;
+  /** 比較リスト。AI の評価で分析し直すときも照合する（同じ関数を渡し続ける） */
+  getRoutine?: GetRoutine;
   /** 自動で探したお店の商品のボタン（調べる・リストに追加） */
   onSelectToAnalyze?: (product: Product) => void;
   onAddAlternativeToBad?: (product: Product) => void;
@@ -49,6 +51,7 @@ interface IngredientAnalysisCardProps {
 }
 
 const noop = () => {};
+const noRoutine: GetRoutine = () => null;
 
 export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
   analysis: initialAnalysis,
@@ -56,6 +59,7 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
   onAddToUsableRoutine,
   onFindAlternatives,
   onAutoFindAlternatives,
+  getRoutine = noRoutine,
   onSelectToAnalyze = noop,
   onAddAlternativeToBad = noop,
   onAddAlternativeToUsable = noop,
@@ -68,7 +72,7 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
   // カード（「もう一度調べる」を押したとき、ボタンが消えるのでここへフォーカスを移す）
   const cardRef = useRef<HTMLDivElement | null>(null);
   // 未評価の成分の AI の評価（useAIAnalysis.ts）。届いたら analysis が差し替わる
-  const { analysis, aiStatus, aiError, aiRejected, aiEvaluation, retryAIAnalysis } = useAIAnalysis(initialAnalysis, cardRef);
+  const { analysis, aiStatus, aiError, aiRejected, aiEvaluation, retryAIAnalysis } = useAIAnalysis(initialAnalysis, cardRef, getRoutine);
   // 代わりの商品のうち、比較リストに登録していないもの（カードに出る数。RegisteredProducts.tsx）
   const shownAlternatives = useUnregisteredProducts(analysis.safeAlternatives ?? []);
   // 代わりの商品が1つも無いときに、自動で探したお店の商品（登録した製品は除く）
@@ -105,7 +109,7 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
         outsideJpStandard={outsideJpStandard}
       />
 
-      {/* 比較リストとの照合（入力した成分表示だけ） */}
+      {/* 比較リストとの照合（1つの製品の分析すべて。比べるリストが無ければ付かない） */}
       {analysis.routineCheck && <RoutineCheckPanel check={analysis.routineCheck} />}
 
       {/* Summary Box */}
