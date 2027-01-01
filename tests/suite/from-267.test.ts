@@ -5645,6 +5645,16 @@ test('Accessibility primitives: persistent LiveRegion and FormField semantics ac
   assert.ok(labelModal.includes('<LiveRegion mode="assertive" id={ingredientsField.errorId}>'));
   assert.ok(labelModal.includes('{...ingredientsField.inputProps}'));
   assert.ok(labelModal.includes('if (isError) clearError();'));
+
+  // IngredientAnalysisCard: persistent polite LiveRegion for auto-alternatives status (never guarded behind auto.status !== 'idle')
+  const analysisCard = read('src/components/chat/IngredientAnalysisCard.tsx');
+  assert.ok(analysisCard.includes("import { LiveRegion } from '../ui/LiveRegion';"));
+  assert.ok(!analysisCard.includes("auto.status !== 'idle'"), 'auto-alternatives status must stay mounted while idle');
+  assert.ok(!analysisCard.includes('<p role="status"'), 'IngredientAnalysisCard must use LiveRegion instead of a raw role="status" paragraph');
+  assert.match(
+    analysisCard,
+    /<LiveRegion\s+as="p"\s+mode="polite"\s+className=\{auto\.status === 'loading' \? 'text-sm text-ink-muted' : undefined\}\s+srOnly=\{auto\.status === 'done' && shownAuto\.length > 0\}\s*>/
+  );
 });
 
 test('329. Result card share CTA and visual summary export: non-sample DifferentialResultCard exposes onExportImage above MedicalNotice; isSummaryEligible includes user_label, shop_yahoo and shop_listing for ExportReminderDialog and 1080x1350 PNG summary while serializeRoutine, encodeShareLink and QR/iTXt stay restricted to isPersistable products', async () => {

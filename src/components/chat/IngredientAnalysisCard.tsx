@@ -29,6 +29,7 @@ import { hasKnownIngredients } from '@/lib/listed-ingredients';
 import { mildCautionNames } from '@/lib/caution-reason';
 import { makeupWordIn, productCategory } from '@/lib/analyzer/product-category';
 import { badge as badgeClass, busyLook, buttonSecondary, card, riskOf } from '../ui/design';
+import { LiveRegion } from '../ui/LiveRegion';
 
 interface IngredientAnalysisCardProps {
   analysis: ProductAnalysisResult;
@@ -172,15 +173,18 @@ export const IngredientAnalysisCard: React.FC<IngredientAnalysisCardProps> = ({
       )}
       {/* 代わりの商品が無いカードは、お店の無料の検索で自動で探して出す（PR の表示・リンクはボタンで探したときと同じカード）。
           見つからなければ何も出さず、下のボタンを残す */}
-      {auto.status !== 'idle' && (
-        <p role="status" className={auto.status === 'loading' ? 'text-sm text-ink-muted' : 'sr-only'}>
-          {auto.status === 'loading'
-            ? '同じ種類の商品をお店で探しています…'
-            : shownAuto.length > 0
-              ? `原因候補の成分を含まない商品が${shownAuto.length}件見つかりました`
-              : ''}
-        </p>
-      )}
+      <LiveRegion
+        as="p"
+        mode="polite"
+        className={auto.status === 'loading' ? 'text-sm text-ink-muted' : undefined}
+        srOnly={auto.status === 'done' && shownAuto.length > 0}
+      >
+        {auto.status === 'loading'
+          ? '同じ種類の商品をお店で探しています…'
+          : auto.status === 'done' && shownAuto.length > 0
+            ? `原因候補の成分を含まない商品が${shownAuto.length}件見つかりました`
+            : ''}
+      </LiveRegion>
       {shownAuto.length > 0 && (
         <ProductSuggestionCard
           products={shownAuto}
