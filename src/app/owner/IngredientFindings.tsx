@@ -34,7 +34,7 @@ export const IngredientFindings: React.FC = () => {
     <section className="mt-10 border-t border-sand-200 pt-6">
       <h2 className="text-lg font-bold">成分の見直し</h2>
       <p className="mt-2 text-[0.9375rem] leading-relaxed text-ink-muted">
-        保存した製品の成分の評価と説明を、Gemini が毎日少しずつ確かめ、合わないところを挙げます。Gemini も間違えるので、サイトの評価は自動では変わりません。
+        製品の成分の評価と説明を Gemini が確かめ、合わないところを挙げます。Gemini も間違えるので、サイトの評価は自動では変わりません。
       </p>
       <button
         type="button"
@@ -46,7 +46,7 @@ export const IngredientFindings: React.FC = () => {
       </button>
       <LiveRegion mode="polite" as="p" className="mt-3 text-sm">
         {reply && !reply.error
-          ? `${reply.on ? '' : '今は止まっています（INGREDIENT_AUDIT_PER_DAY が 0）。'}確かめた成分名：${reply.checked ?? 0}、確かめる指摘：${findings.length}件`
+          ? `${reply.on ? '' : '今は止まっています（設定が 0）。'}確かめた成分名：${reply.checked ?? 0}、確かめる指摘：${findings.length}件`
           : null}
       </LiveRegion>
       <LiveRegion mode="assertive" as="p" className="text-sm text-red-700">

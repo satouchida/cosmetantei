@@ -95,6 +95,7 @@ These are public settings, committed to the repo. For local runs, `.dev.vars` ca
 | `SEARCH_FILTER_MODE` | Clef search-result filter: `off`, `shadow` or `enforce` (default `off`) |
 | `TRUSTED_SITES_MODE` | Share web results only from trusted sites (`src/lib/data/site-groups.ts`, checked in `site-registry.json`; see [Trusted sites registry](#trusted-sites-registry)): `enforce` (default and production: untrusted pages stay with the requester and are read in their own batch), `shadow` (log hosts only) or `off`. Unset, empty or unknown values mean `enforce`; set `shadow` or `off` only for local checks or an emergency rollback |
 | `INGREDIENT_AUDIT_PER_DAY` | Ingredient names of saved products that Gemini checks each day (`0` = off, at most 100; see [Ingredient review](#ingredient-review)) |
+| `INGREDIENT_LOOKUP_CHECKS_PER_DAY` | Ingredient names a day that Gemini may check when someone looks up a product (`0` = off, at most 500; see [Check on a lookup](#check-on-a-lookup)) |
 | `SPEND_BUDGET_USD` | Global budget in USD as `day/month` (UTC), for Gemini, Workers AI and web search together |
 | `SPEND_PER_CLIENT_USD` | Daily budget per IP (IPv6 per /48) and per session |
 | `SPEND_PER_NEW_SESSION_USD`, `SPEND_NEW_SESSION_MINUTES` | Smaller daily budget for a Turnstile session until it is this many minutes old |
@@ -253,6 +254,20 @@ disagreements to review, 2 means some names were not checked.
 - **When Gemini is right,** fix the rule or entry. **When the site is right,** add the finding to
   `src/lib/data/ingredient-decisions.json` (`name`, `kind`, `label`, `reason`, `on`; the first three are in the
   report). It stays hidden until that label changes. A change to that file needs the `gate-reviewed` label.
+
+#### Check on a lookup
+
+When someone looks up a product, Gemini already rates the ingredients that neither the database nor the naming rules
+know. An ingredient rated from part of its name never reached Gemini, so a wrong guess stayed
+(ピロ亜硫酸Na explained as a cleanser). With `INGREDIENT_LOOKUP_CHECKS_PER_DAY` above `0` and a deploy, Gemini checks those
+guessed ingredients too (`src/lib/services/ingredient-lookup-check.ts`). It is **off** as committed.
+
+- **After the reply:** the visitor waits for nothing and sees the same ratings. Disagreements go to `/owner`.
+- **Each name once,** and again only when its rating or text changes. At most 30 names for one product at a time.
+- **Not checked:** typed or photographed labels, which the privacy policy says are not stored, and comparisons.
+- **Cost:** an estimate from the trial, not measured: about $0.02 the first time a product with 30 guessed
+  ingredients is looked up, and nothing after that. The site pays, not the visitor's daily allowance. The day limit
+  can be passed slightly when lookups overlap; `SPEND_BUDGET_USD` is the strict limit.
 - **Names** come from the ingredient data and `tests/evals/ingredient-names.txt`. Add a name there when a wrong label turns up.
 - **What it can't catch:** names nobody listed or saved, labels that visitors type or photograph (they aren't stored),
   mistakes Gemini shares, and one-step differences between mild ratings, which are left out on purpose.

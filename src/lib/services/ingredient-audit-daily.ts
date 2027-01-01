@@ -19,37 +19,14 @@ import { cacheGetJSON, cacheGetJSONStrict, cachePutJSON, cachePutJSONStrict, has
 import { utcDay } from '../server/spend-cap-core';
 import { isEvaluableIngredientName, sharedEvaluationOf } from './dynamic-ingredient-service';
 import { isGeminiConfigured } from './gemini-client';
-import { appLabel, askGemini, AUDIT_BATCH_SIZE, AUDIT_VERSION, findingsOf, IngredientLabel, labelHash, toLabel, twoRatingFindings } from './ingredient-audit';
+import { appLabel, askGemini, AUDIT_BATCH_SIZE, findingsOf, IngredientLabel, labelHash, toLabel, twoRatingFindings } from './ingredient-audit';
+import { auditPerDay, AuditState, lookupChecksPerDay, MAX_FINDINGS, STATE_KEY, STATE_TTL_SECONDS, toState } from './ingredient-audit-state';
 
-const STATE_KEY = `ingredient-audit:v${AUDIT_VERSION}`;
-const STATE_TTL_SECONDS = 180 * 24 * 60 * 60;
-/** 設定できる1日の数の上限（1回の要求の上限 SPEND_PER_REQUEST_USD と、60 秒までに始める決まりに収まる数） */
-export const MAX_AUDIT_PER_DAY = 100;
 /** 1日に評価を計算する名前の数の上限（CPU 時間の上限のため）。残りは次の日 */
 const MAX_LABELED_PER_DAY = 300;
 /** 確かめ済みの名前のうち、評価が変わっていないかを1日に見る数（古い順） */
 const RECHECKED_PER_DAY = 60;
-const MAX_FINDINGS = 300;
 const CONCURRENCY = 2;
-
-interface AuditState {
-  /** 確かめた名前 → [評価の指紋, 確かめた日（UTC）] */
-  names: Record<string, [string, string]>;
-  findings: Finding[];
-}
-
-function toState(raw: unknown): AuditState {
-  const v = raw as Partial<AuditState> | null;
-  return {
-    names: v?.names && typeof v.names === 'object' ? v.names : {},
-    findings: Array.isArray(v?.findings) ? v.findings : [],
-  };
-}
-
-export function auditPerDay(): number {
-  const raw = (process.env.INGREDIENT_AUDIT_PER_DAY || '').trim();
-  return /^\d{1,4}$/.test(raw) ? Math.min(Number(raw), MAX_AUDIT_PER_DAY) : 0;
-}
 
 /** 画面に出る評価（成分DB → ルール → ルールで未評価なら、保存済みの Gemini の評価） */
 async function siteLabel(name: string): Promise<IngredientLabel> {
@@ -150,5 +127,5 @@ export async function currentFindings(): Promise<{ on: boolean; checked: number;
   const state = toState(await cacheGetJSON<unknown>(STATE_KEY, { fresh: true }));
   const open: Finding[] = [];
   for (const f of openFindings(state.findings)) if (labelHash(await siteLabel(f.name)) === f.label) open.push(f);
-  return { on: auditPerDay() > 0, checked: Object.keys(state.names).length, findings: open };
+  return { on: auditPerDay() > 0 || lookupChecksPerDay() > 0, checked: Object.keys(state.names).length, findings: open };
 }
