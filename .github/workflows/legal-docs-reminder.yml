@@ -1,0 +1,61 @@
+name: Legal docs reminder
+
+# Non-blocking reminder when a PR edits legal constants or legal pages
+# (src/lib/site.ts, src/app/terms/page.tsx, src/app/privacy/page.tsx).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'src/lib/site.ts'
+      - 'src/app/terms/page.tsx'
+      - 'src/app/privacy/page.tsx'
+
+concurrency:
+  group: legal-docs-reminder-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Emit compliance documentation reminder
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-only "origin/${BASE_REF}...HEAD" -- \
+            src/lib/site.ts \
+            src/app/terms/page.tsx \
+            src/app/privacy/page.tsx || true)
+
+          if [ -z "$changed" ]; then
+            echo "No legal files changed in this diff."
+            exit 0
+          fi
+
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            echo "::notice file=${file},title=Sync compliance documentation::This PR modifies ${file}. Verify LEGAL_VERSION, TERMS_REVISED, and PRIVACY_REVISED in src/lib/site.ts (Terms §12(2) / Privacy §10) and sync compliance documentation after merging."
+          done <<< "$changed"
+
+          {
+            echo "## Legal & compliance documentation reminder"
+            echo ""
+            echo "This PR modifies one or more legal files:"
+            while IFS= read -r file; do
+              [ -n "$file" ] || continue
+              echo "- \`${file}\`"
+            done <<< "$changed"
+            echo ""
+            echo "### Checklist"
+            echo "- Confirm \`TERMS_REVISED\` and \`LEGAL_VERSION\` are both updated for any \`/terms\` change (Terms §12(2))."
+            echo "- Confirm \`PRIVACY_REVISED\` (and \`LEGAL_VERSION\` for material changes per Privacy §10) is updated for any \`/privacy\` change."
+            echo "- Sync the team's compliance documentation after merging so policy dates and disclosures stay aligned with live code."
+          } >> "$GITHUB_STEP_SUMMARY"
