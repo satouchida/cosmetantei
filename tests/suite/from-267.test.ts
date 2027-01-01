@@ -2312,7 +2312,10 @@ test('305. One name for the comparison drawer, one name for the price lookup, an
   const sidebar = readFileSync('src/components/routine/RoutineSidebar.tsx', 'utf8');
   assert.match(sidebar, /id="routine-drawer-title"[^>]*>\s*比較リスト\s*<\/h2>/);
   assert.ok(sidebar.includes('aria-label="比較リストを閉じる"'));
-  assert.ok(readFileSync('src/components/chat/ChatHeader.tsx', 'utf8').includes('aria-label={`比較リスト（${routineCount}点${'));
+  const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
+  assert.ok(header.includes('<span className="sr-only">比較リスト </span>'));
+  assert.ok(header.includes('<span className="sr-only">比較リスト（0点）</span>'));
+  assert.ok(header.includes('{routineCount}'));
   assert.match(readFileSync('src/components/routine/RoutineImportDialog.tsx', 'utf8'), />\s*比較リストを読み込む\s*</);
   assert.ok(IMPORT_FAILED.includes('比較リスト') && IMPORT_FAILURES.unreadable.includes('比較リスト'));
   assert.ok(readFileSync('src/components/chat/useRoutineTransfer.ts', 'utf8').includes("'比較リストを読み込みました'"));
@@ -6523,3 +6526,30 @@ test('369. The AI re-analysis of a card keeps the saved-list check and the culpr
   assert.ok(!none.includes('反映しました'));
   assert.ok(!pending.includes('AIで'));
 });
+
+test('370. ChatHeader mobile buttons derive their accessible names from DOM text and sr-only spans without conflicting aria-label overrides (WCAG 2.5.3 Label in Name)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const header = readFileSync('src/components/chat/ChatHeader.tsx', 'utf8');
+
+  const labelButton = header.match(/<button\s+ref=\{labelButtonRef\}[\s\S]*?<\/button>/)?.[0] ?? '';
+  assert.ok(labelButton.length > 0, 'Found ingredient capture button');
+  assert.doesNotMatch(labelButton, /\baria-label\s*=/);
+  assert.ok(labelButton.includes('title="パッケージの成分表示を入力・撮影"'));
+  assert.match(labelButton, /<Camera[^>]*\baria-hidden\b/);
+  assert.match(labelButton, /<FileText[^>]*\baria-hidden\b/);
+  assert.ok(labelButton.includes('>成分撮影</span>'));
+  assert.ok(labelButton.includes('>成分表示を入力</span>'));
+
+  const menuButton = header.match(/<button\s+ref=\{menuButtonRef\}[\s\S]*?<\/button>/)?.[0] ?? '';
+  assert.ok(menuButton.length > 0, 'Found mobile routine drawer button');
+  assert.doesNotMatch(menuButton, /\baria-label\s*=/);
+  assert.ok(menuButton.includes('aria-expanded={isSidebarOpen}'));
+  assert.ok(menuButton.includes('aria-controls="routine-drawer"'));
+  assert.ok(menuButton.includes('<ClipboardList className="w-[24px] h-[24px]" aria-hidden />'));
+  assert.ok(menuButton.includes('<span className="sr-only">比較リスト（0点）</span>'));
+  assert.ok(menuButton.includes('<span className="sr-only">比較リスト </span>'));
+  assert.match(menuButton, /<span\s+className=\{`[^`]*rounded-full[^`]*`\}\s*>\s*\{routineCount\}\s*<\/span>/);
+  assert.doesNotMatch(menuButton, /<span[^>]*aria-hidden[^>]*>\s*\{routineCount\}/);
+  assert.match(menuButton, /<span className="sr-only">\s*点\{staleCount > 0 \? `、\$\{STALE_AFTER_MONTHS\}か月以上前に追加したコスメが\$\{staleCount\}点` : ''\}\s*<\/span>/);
+});
+
