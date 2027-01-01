@@ -7641,9 +7641,9 @@ test('165. Alternatives evaluation script: 24 fixed cases and 17 sub-kind cases 
       'toner/body_lotion', 'toner/hand', 'foundation/cushion', 'foundation/powder', 'foundation/bb_cc',
     ]);
     assert.deepStrictEqual([...new Set(rows.map((r: { kind: string }) => r.kind))], ['cleanser', 'toner', 'serum', 'cream', 'sunscreen', 'mask', 'lip', 'foundation']);
-    // 検索語は本番と同じ決まった語（フェノキシエタノールには語が無い）
+    // 検索語は本番と同じ決まった語（フェノキシエタノールはフェノキシエタノールフリー、足りなければ防腐剤フリーで再検索）
     const toner = rows.filter((r: { kind: string; subKind: string }) => r.kind === 'toner' && !r.subKind);
-    assert.deepStrictEqual(toner.map((r: { avoid: string; terms: string[] }) => [r.avoid, r.terms]), [['香料', ['無香料']], ['エタノール', ['アルコールフリー']], ['フェノキシエタノール', []]]);
+    assert.deepStrictEqual(toner.map((r: { avoid: string; terms: string[] }) => [r.avoid, r.terms]), [['香料', ['無香料']], ['エタノール', ['アルコールフリー']], ['フェノキシエタノール', ['フェノキシエタノールフリー']]]);
     const rakutenRequests = requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp');
     // Yahoo! の JAN コードで楽天を探す回（有料の調べもの無しでも動く）は、種類の検索と分けて見る
     // （JAN コードは、ほかのテストが保存する製品に当たらないもの。当たると保存済みの製品として先に確かめる）
@@ -7651,9 +7651,9 @@ test('165. Alternatives evaluation script: 24 fixed cases and 17 sub-kind cases 
     assert.ok(janRequests.length > 0 && janRequests.every((u) => u.searchParams.get('keyword') === '4900000001651' && !u.searchParams.has('genreId')));
     assert.strictEqual(janRequests.length, rows.reduce((n: number, r: { counts: { janToRakuten: { tried: number } } }) => n + r.counts.janToRakuten.tried, 0));
     const keywords = rakutenRequests.filter((u) => !janRequests.includes(u)).map((u) => u.searchParams.get('keyword'));
-    assert.deepStrictEqual(keywords.slice(3, 6), ['化粧水 無香料', '化粧水 アルコールフリー', '化粧水']);
+    assert.deepStrictEqual(keywords.slice(4, 8), ['化粧水 無香料', '化粧水 アルコールフリー', '化粧水 フェノキシエタノールフリー', '化粧水 防腐剤フリー']);
     // メイク落としは、足りなければクレンジングジェルのジャンルでも同じ語で探す（テスト 289）
-    assert.deepStrictEqual(keywords.slice(24), [
+    assert.deepStrictEqual(keywords.slice(32), [
       'クレンジング 無香料', 'クレンジング 無香料', '乳液 無香料', 'ハンドクリーム 無香料', '日焼け止め ボディ 無香料', 'リップクリーム 無香料', 'シートマスク 無香料',
       'ボディクリーム 無香料', 'アイクリーム 無香料', 'オールインワンジェル 無香料', '保湿ジェル 無香料', 'ボディソープ 無香料', '口紅 無香料',
       'ボディローション 無香料', 'ハンドローション 無香料', 'クッションファンデーション 無香料', 'パウダーファンデーション 無香料', 'BBクリーム 無香料',

@@ -8,11 +8,11 @@ import { runWorkersAI } from '../server/workers-ai';
 import { isCosmeticTopicRelevant, isJailbreakAttempt, OFF_TOPIC_REPLY_JA } from './gemini';
 import { isGreetingOrConsultation } from './query-check';
 import { findIngredientsInText, UV_ABSORBER_LABEL } from './chat-replies';
-import { namesAvoidedIngredient, namesSpecificProduct, wantsUvAbsorberFree } from './alternatives-service';
+import { COMMON_AVOID_WORDS, namesAvoidedIngredient, namesSpecificProduct, wantsUvAbsorberFree } from './alternatives-service';
 import { resolveBrand, SEED_INDEX } from './brand-suggest';
 import { kindsInText } from '../analyzer/product-category';
 import { NEGATION_WORDS } from '../analyzer/japanese-negation';
-import { SUB_KIND_CHOICE_LABELS } from './subkind-choice';
+import { buttonIngredientName, CATEGORY_CHOICE_LABELS, SUB_KIND_CHOICE_LABELS } from './subkind-choice';
 import { ClefModel, clefModelId, clefModelSetting } from './clef-models';
 
 /**
@@ -105,14 +105,6 @@ const RETIRED_QUICK_REPLY_INTENTS: Readonly<Record<string, GateIntent>> = {
   '💡 おすすめの低刺激アイテムは？': 'find_alternative',
 };
 
-/**
- * 成分の解説のあとに出すボタンで使う成分名。最初の名前だけ
- * （「メチルイソチアゾリノン (MI/MIT)」→「メチルイソチアゾリノン」、「ツボクサエキス / マデカッソシド」→「ツボクサエキス」）
- */
-function buttonIngredientName(item: KnownIngredient): string {
-  return item.nameJa.split(/[（(/／]/)[0].trim();
-}
-
 /** 「🔍 香料が入っていないコスメを探す」。成分DBの成分ごとのボタン */
 export function alternativeButtonLabel(item: KnownIngredient): string {
   return `🔍 ${buttonIngredientName(item)}が入っていないコスメを探す`;
@@ -121,7 +113,11 @@ export function alternativeButtonLabel(item: KnownIngredient): string {
 /** 「🔍 紫外線吸収剤が入っていないコスメを探す」。1つの成分ではなく、紫外線吸収剤のまとまりを避けるボタン */
 export const UV_ABSORBER_FREE_BUTTON_LABEL = `🔍 ${UV_ABSORBER_LABEL}が入っていないコスメを探す`;
 
-const ALTERNATIVE_BUTTON = /^🔍 (.{1,40})が入っていないコスメを探す$/u;
+const ALTERNATIVE_BUTTON = new RegExp(`^🔍 (.{1,40})が入っていない(?:コスメ|${CATEGORY_CHOICE_LABELS.join('|')})を探す$`, 'u');
+
+function isKnownButtonIngredient(name: string): boolean {
+  return name === UV_ABSORBER_LABEL || KNOWN_INGREDIENTS.some((item) => buttonIngredientName(item) === name);
+}
 
 /**
  * クイック返信ボタンの意図。決まった文言の表と、成分DBの成分名・「紫外線吸収剤」が入ったボタン（名前がDBに無ければ対象外）
@@ -132,7 +128,10 @@ export function quickReplyIntent(text: string): GateIntent | undefined {
   if (text === UV_ABSORBER_FREE_BUTTON_LABEL) return 'find_alternative';
   if (Object.hasOwn(RETIRED_QUICK_REPLY_INTENTS, text)) return RETIRED_QUICK_REPLY_INTENTS[text];
   const name = ALTERNATIVE_BUTTON.exec(text)?.[1];
-  if (name && KNOWN_INGREDIENTS.some((item) => buttonIngredientName(item) === name)) return 'find_alternative';
+  if (name) {
+    // 成分DBに無い、よく使う語（「シリコン」）も、種類を選ぶボタンに入る
+    if (name.split('と').every((n) => isKnownButtonIngredient(n) || COMMON_AVOID_WORDS.has(n))) return 'find_alternative';
+  }
   return undefined;
 }
 
