@@ -60,6 +60,15 @@ export function productSourceInfo(p: Product): ProductSourceInfo | null {
 }
 
 /**
+ * 出典がアフィリエイトのリンクなら、その名前。楽天の商品説明へのリンクだけ（shop-ingredients.ts）。
+ * Yahoo! の商品説明（保存した製品）の出典は素の商品ページなので、アフィリエイトではない
+ */
+export function sponsoredSourceLabel(p: Product): string | null {
+  const source = productSourceInfo(p);
+  return p.ingredientSource === 'shop_listing' && source?.href ? source.label : null;
+}
+
+/**
  * ユーザーが入力・撮影した成分表示の製品か。この見分け方はここだけに書く：
  * 共有のキャッシュに入れない（cosmetics-db の isShareable）・ブラウザに保存しない（current-use の isPersistable）・
  * AI の評価は少ない件数だけで、結果を共有しない（ai-analysis・dynamic-ingredient-service の evaluateLabelIngredients）

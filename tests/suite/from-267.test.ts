@@ -905,7 +905,13 @@ test('279. A safe single-product analysis gets a PR section to find the product 
   assert.ok(!/valuecommerce|<img/.test(links));
   const note = (src: string) => src.match(/PR：「Amazonで詳細・価格を見る」[^<]*<br \/>\s*※[^<]*/)?.[0].replace(/\s+/g, ' ');
   assert.ok(note(links));
-  assert.strictEqual(note(links), note(read('src/components/chat/AmazonAlternativeCard.tsx')));
+  // 代わりの商品のカードの文は、出しているリンクの名前から作るので、描いて比べる
+  const { execFileSync } = await import('node:child_process');
+  const [altHtml] = JSON.parse(
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify([{ card: 'alternative', props: { products: [ihada] } }]), encoding: 'utf8' })
+  ) as string[];
+  const compact = (text: string | undefined) => text?.replace(/\s+/g, '');
+  assert.strictEqual(compact(note(links)), compact(note(altHtml.replaceAll('<br/>', '<br />'))));
   assert.ok(!links.includes('style={{'));
 
   // 見本の画面（/dev/gallery）に、刺激になりやすい成分なしの分析がある
@@ -1890,7 +1896,7 @@ test('299. @cosme SHOPPING links go through LinkShare (Link Builder deep link, i
     const src = readFileSync(file, 'utf8');
     assert.ok(src.includes('buildQoo10AffiliateUrl(') && src.includes('buildCosmeAffiliateUrl('), file);
     assert.match(src, /href=\{cosmeUrl\}\s*target="_blank"\s*rel="[^"]*\bsponsored\b[^"]*"/, `${file}: the @cosme link is rel=sponsored`);
-    assert.ok(src.includes('「@cosmeで探す」'), `${file}: the PR and search-results notes name the link`);
+    assert.match(src, /「@cosmeで探す」|cosmeUrl && '@cosmeで探す'/, `${file}: the PR and search-results notes name the link`);
   }
   // 価格のカード：@cosme の価格が並んでいれば、検索のリンクは出さない（Yahoo!ショッピングと同じ）
   assert.match(readFileSync('src/components/chat/PriceResultCard.tsx', 'utf8'), /o\.marketplace === '@cosme SHOPPING'/);

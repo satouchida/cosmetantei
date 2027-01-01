@@ -7,6 +7,8 @@ import type { Product } from '../../src/lib/types';
 const render = (requests: import('../render-cards').CardRequest[]): string[] =>
   JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'tests/render-cards.tsx'], { input: JSON.stringify(requests), encoding: 'utf8' }));
 
+const prCount = (html: string) => html.split('>PR<').length - 1;
+
 const FIND_BUTTON = '同じ種類で原因候補の成分を含まない商品を探す';
 const UV_BUTTON = '🔍 紫外線吸収剤が入っていないコスメを探す';
 
@@ -364,7 +366,11 @@ test('354. A card without alternatives searches the shops by itself: free shop A
     assert.deepStrictEqual(found.data.credits, ['rakuten']);
     // ボタンで探したときと同じカード：「PR」の表示と、sponsored のリンク
     const [html] = render([{ card: 'suggestion', props: { products: found.data.products, isAlternatives: true, credits: ['rakuten'] } }]);
-    assert.match(html, />PR</);
+    assert.strictEqual(html.split('<h2').length - 1, found.data.products.length);
+    // 見出しに1つ。カードには、楽天の商品説明への出典のリンクと、販売ページ・検索のリンクに1つずつ
+    const [heading, ...cards] = html.split('<h2');
+    assert.strictEqual(prCount(heading), 1);
+    for (const c of cards) assert.strictEqual(prCount(c), 2);
     assert.ok(html.includes('紫外線吸収剤フリー') && html.includes('hb.afl.rakuten.co.jp'));
     for (const [, rel] of html.matchAll(/<a [^>]*href="https:\/\/(?:hb\.afl|www\.amazon)[^"]*"[^>]*rel="([^"]*)"/g)) assert.ok(rel.includes('sponsored'), rel);
 
@@ -703,4 +709,87 @@ test('362. Look-alike names get the explanation of what they are: thickeners are
   // サリチル酸Na の説明は、酸の上限（0.2%）だけを書かない。英語名も同じ評価
   assert.match(rated('サリチル酸Na').sensitiveSkinAdviceJa, /塩は合計1\.0%/);
   assert.strictEqual(rated('Sodium Salicylate').id, rated('サリチル酸Na').id);
+});
+
+test('376. Every card and price row with a rel="sponsored" link has its own PR label, rows and buttons that are not sponsored are outside it, and the PR note names only the sponsored links on screen', () => {
+  const product = (id: string, name: string, extra: Partial<Product> = {}) =>
+    verifiedProduct({ id: `obf_t373_${id}`, name, brand: 'テスト', category: 'toner', ingredients: ['水', 'グリセリン'], ...extra });
+  // 検索語の作れない名前（Amazon の検索だけが出る）
+  const noSearch = product('none', '【公式】 500ml', { brand: '' });
+  const rakuten = { href: 'https://hb.afl.rakuten.co.jp/x', sponsored: true };
+  const yahooPlain = { href: 'https://store.shopping.yahoo.co.jp/x.html', sponsored: false };
+  const offer = (shop: string, sponsored: boolean, href = `https://example.com/${shop}`) =>
+    ({ shop, marketplace: '楽天市場', productName: 'テスト化粧水', priceYen: 1000, taxIncluded: true, sourceUrl: href, href, sponsored });
+  const price = (productQuery: string, amazonUrl: string, offers: ReturnType<typeof offer>[]) =>
+    ({ card: 'price' as const, props: { result: { productQuery, status: 'ok' as const, offers, checkedAt: '2026-12-21T00:00:00Z', amazonUrl, credits: [] } } });
+  const suggestion = (...products: Product[]) => ({ card: 'suggestion' as const, props: { products, isAlternatives: true } });
+
+  const fromRakutenText = product('r', 'もちもち化粧水', { ingredientSource: 'shop_listing', shopLink: rakuten });
+  const [amazon, amazonOnly, all, mixed, sameLabel, source, amazonSource, plainList, prices, plainPrices] = render([
+    { card: 'alternative', props: { products: [product('a', 'しっとり化粧水'), product('b', 'さっぱり化粧水'), noSearch] } },
+    { card: 'alternative', props: { products: [noSearch] } },
+    suggestion(product('a', 'しっとり化粧水', { shopLink: rakuten, yahooLink: { ...yahooPlain, sponsored: true } }), product('b', 'さっぱり化粧水')),
+    suggestion(product('a', 'しっとり化粧水', { shopLink: rakuten, yahooLink: yahooPlain })),
+    suggestion(product('a', 'しっとり化粧水', { shopLink: rakuten }), product('b', 'さっぱり化粧水', { shopLink: yahooPlain })),
+    suggestion(fromRakutenText),
+    { card: 'alternative', props: { products: [fromRakutenText] } },
+    { card: 'suggestion', props: { products: [product('a', 'しっとり化粧水', { shopLink: rakuten })] } },
+    price('しっとり化粧水', 'https://www.amazon.co.jp/s?k=x', [offer('one', true), offer('two', false), offer('three', true), offer('bad', true, 'javascript:0')]),
+    price('', '', [offer('two', false)]),
+  ]);
+
+  const firstSponsored = (html: string) => html.search(/<a [^>]*rel="[^"]*sponsored/);
+  // カードごとに1つ、そのカードの最初のアフィリエイトのリンクより前
+  const eachCardLabelled = (html: string, heading: string, count: number) => {
+    const cards = html.split(heading).slice(1);
+    assert.strictEqual(cards.length, count);
+    for (const c of cards) {
+      assert.strictEqual(prCount(c), 1);
+      assert.ok(firstSponsored(c) > c.indexOf('>PR<'));
+    }
+    return cards;
+  };
+  eachCardLabelled(amazon, '<h4', 3);
+  eachCardLabelled(all, '<h2', 2);
+  // 見出しの「PR」も残す
+  for (const [html, mark] of [[amazon, '<h4'], [all, '<h2']]) assert.strictEqual(prCount(html.split(mark)[0]), 1);
+  // 楽天の商品説明への出典のリンクには、そのリンクの「PR」もある
+  for (const html of [source, amazonSource]) assert.strictEqual(prCount(html), 3);
+  // アフィリエイトでない販売ページは「PR」より上
+  for (const c of [eachCardLabelled(mixed, '<h2', 1)[0], eachCardLabelled(sameLabel, '<h2', 2)[1]]) {
+    const plain = c.indexOf(yahooPlain.href);
+    assert.ok(plain > 0 && plain < c.indexOf('>PR<'));
+  }
+  assert.strictEqual(prCount(plainList), 0);
+
+  // 価格の行：アフィリエイトのリンクの行だけ。下の検索のリンクにも1つ
+  const [head, ...rows] = prices.split('<li');
+  const last = rows.pop()!.split('</ul>');
+  rows.push(last[0]);
+  assert.strictEqual(prCount(head), 1);
+  assert.deepStrictEqual(rows.map(prCount), [1, 0, 1, 0]);
+  assert.deepStrictEqual(rows.map((r) => firstSponsored(r) > 0), [true, false, true, false]);
+  assert.strictEqual(prCount(last[1]), 1);
+  assert.ok(firstSponsored(last[1]) > last[1].indexOf('>PR<'));
+  assert.strictEqual(prCount(plainPrices), 0);
+  assert.strictEqual(firstSponsored(plainPrices), -1);
+
+  // 注意書きの名前は、画面にあるアフィリエイトのリンクとちょうど同じ
+  const visibleLinks = (html: string) => [...html.matchAll(/<a [^>]*rel="([^"]*)"[^>]*>(.*?)<\/a>/g)].map(([, rel, inner]) => ({
+    sponsored: rel.includes('sponsored'),
+    label: inner.replace(/<span class="sr-only">.*?<\/span>/g, '').replace(/<[^>]+>/g, ''),
+  }));
+  const named = (html: string, mark: string) => [...new RegExp(`${mark}((?:「[^」]*」(?:（[^）]*）)?)+)`).exec(html)![1].replace(/（[^）]*）/g, '').matchAll(/「([^」]*)」/g)].map((m) => m[1]);
+  for (const html of [amazon, amazonOnly, all, mixed, sameLabel, source, amazonSource]) {
+    const links = visibleLinks(html);
+    assert.deepStrictEqual(named(html, 'PR：').sort(), [...new Set(links.filter((l) => l.sponsored).map((l) => l.label))].sort());
+    const searches = links.map((l) => l.label).filter((l) => /で探す$|^Amazonで/.test(l));
+    assert.deepStrictEqual(named(html, '※').sort(), [...new Set(searches)].sort());
+  }
+  assert.deepStrictEqual(named(amazonOnly, 'PR：'), ['Amazonで詳細・価格を見る']);
+  assert.ok(!named(mixed, 'PR：').includes('Yahoo!ショッピングで見る'));
+  // 同じ名前でアフィリエイトでないボタンもあるときは、どちらのことかを書く
+  assert.ok(sameLabel.includes('「販売ページを見る」（各商品の「PR」の印より下のボタン）'));
+  assert.ok(!all.includes('の印より下'));
+  for (const html of [source, amazonSource]) assert.ok(named(html, 'PR：').includes('楽天市場の商品説明'));
 });

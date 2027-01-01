@@ -4,6 +4,7 @@ import React from 'react';
 import { Product } from '@/lib/types';
 import { ShoppingBag, ExternalLink, ShieldCheck, JapaneseYen } from 'lucide-react';
 import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
+import { PrBadge, quotedLabels, sourceShopLinks, sponsoredLabels } from '../ui/PrBadge';
 import { badge, buttonPrimaryCompact, buttonSecondaryCompact, busyLook, innerCard, panel } from '../ui/design';
 import { kindLabel, productCategory, productSubKind } from '@/lib/analyzer/product-category';
 import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
@@ -40,6 +41,24 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
   // 香料・精油・アルコールを含む商品（避ける成分でない種類）は外さず、カードに注意を書いている
   const anyCautions = products.some((p) => (p.cautionIngredients?.length ?? 0) > 0);
 
+  // カードに出すお店のリンク。下の注意書きの名前もここから作る
+  const cards = products.map((p) => {
+    // いつもその場で作る（保存された製品のリンクには、前のタグが付いていることがある）
+    const amazonUrl = buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'));
+    const qoo10Url = buildQoo10AffiliateUrl(p.brand, p.name);
+    const cosmeUrl = buildCosmeAffiliateUrl(p.brand, p.name);
+    const yahooSearchUrl = buildYahooAffiliateUrl(p.brand, p.name);
+    const labels = [
+      'Amazonで詳細・価格を見る',
+      qoo10Url && 'Qoo10で探す',
+      cosmeUrl && '@cosmeで探す',
+      yahooSearchUrl && 'Yahoo!ショッピングで探す',
+    ].filter((label) => !!label) as string[];
+    return { p, amazonUrl, qoo10Url, cosmeUrl, yahooSearchUrl, links: labels.map((label) => ({ label, sponsored: true })) };
+  });
+  const searchLinks = cards.flatMap((c) => c.links);
+  const shownLinks = [...products.flatMap(sourceShopLinks), ...searchLinks];
+
   return (
     <section className={`my-3 space-y-3 text-ink ${panel('safe', 'roomy')}`}>
       <div className="flex items-start justify-between">
@@ -50,7 +69,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
           <div className="min-w-0">
             <h3 className="text-[0.9375rem] font-semibold flex flex-wrap items-center gap-1.5">
               <span>原因候補の成分を含まない代わりの商品</span>
-              <span className={badge('neutral')}>PR</span>
+              <PrBadge />
             </h3>
             <p className="text-xs text-ink-muted">
               {anyCautions
@@ -62,12 +81,7 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {products.map((p) => {
-          // いつもその場で作る（保存された製品のリンクには、前のタグが付いていることがある）
-          const amazonUrl = buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'));
-          const qoo10Url = buildQoo10AffiliateUrl(p.brand, p.name);
-          const cosmeUrl = buildCosmeAffiliateUrl(p.brand, p.name);
-          const yahooSearchUrl = buildYahooAffiliateUrl(p.brand, p.name);
+        {cards.map(({ p, amazonUrl, qoo10Url, cosmeUrl, yahooSearchUrl }) => {
           // お店の検索のボタンは2つずつ並べる。数が奇数なら最後のボタンを広い画面で幅いっぱいにする
           const shopSearches = [qoo10Url, cosmeUrl, yahooSearchUrl].filter(Boolean);
           const wideIfLast = (url: string) => (shopSearches.length % 2 === 1 && shopSearches.at(-1) === url ? 'sm:col-span-2' : '');
@@ -123,6 +137,10 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
               </div>
 
               <div className="mt-3 pt-3 border-t border-sand-200">
+                {/* スマホでは見出しの「PR」が画面の外に出るので、カードごとにボタンの上にも出す */}
+                <div className="mb-2 flex">
+                  <PrBadge />
+                </div>
                 <a
                   href={amazonUrl}
                   target="_blank"
@@ -194,8 +212,8 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
         })}
       </div>
       <p className="text-xs text-ink-muted">
-        PR：「Amazonで詳細・価格を見る」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />
-        ※「Amazonで詳細・価格を見る」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
+        PR：{sponsoredLabels(shownLinks)}のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />
+        ※{quotedLabels(searchLinks)}は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
       </p>
     </section>
   );

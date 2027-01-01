@@ -4,6 +4,7 @@ import React from 'react';
 import { ApiCredits } from '../ui/ApiCredits';
 import { PriceResult } from '@/lib/types';
 import { ExternalLink, Tag } from 'lucide-react';
+import { PrBadge } from '../ui/PrBadge';
 import { badge, buttonPrimary, buttonSecondaryCompact, card, innerCard } from '../ui/design';
 import { variantLabel } from '@/lib/search/listing-name';
 import { buildCosmeAffiliateUrl } from '@/lib/services/cosme-affiliate';
@@ -65,9 +66,7 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
         <div className="min-w-0">
           <h2 className="text-[0.9375rem] font-semibold">
             販売価格（{checkedAt}時点）
-            {sponsored && (
-              <span className={`ml-1.5 align-middle ${badge('neutral')}`}>PR</span>
-            )}
+            {sponsored && <PrBadge className="ml-1.5 align-middle" />}
           </h2>
           <p className="text-xs text-ink-muted">
             {result.offers.length > 0
@@ -105,16 +104,20 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
                   </div>
                 </div>
                 {href && (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel={offer.sponsored ? 'noopener noreferrer sponsored nofollow' : 'noopener noreferrer nofollow'}
-                    className={`shrink-0 w-full sm:w-auto ${buttonSecondaryCompact}`}
-                  >
-                    <span>{offer.marketplace || 'お店'}で見る</span>
-                    <ExternalLink className="w-4 h-4" aria-hidden />
-                    <span className="sr-only">（新しいタブで開く）</span>
-                  </a>
+                  <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2">
+                    {/* アフィリエイトのリンクの行だけ。見出しの「PR」が画面の外に出ても、行ごとに分かるように */}
+                    {offer.sponsored && <PrBadge className="self-start sm:self-auto" />}
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel={offer.sponsored ? 'noopener noreferrer sponsored nofollow' : 'noopener noreferrer nofollow'}
+                      className={`w-full sm:w-auto ${buttonSecondaryCompact}`}
+                    >
+                      <span>{offer.marketplace || 'お店'}で見る</span>
+                      <ExternalLink className="w-4 h-4" aria-hidden />
+                      <span className="sr-only">（新しいタブで開く）</span>
+                    </a>
+                  </div>
                 )}
               </li>
             );
@@ -122,6 +125,12 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
         </ul>
       )}
 
+      {/* 下の検索のリンク（Amazon・Qoo10・@cosme・Yahoo!ショッピング）はどれもアフィリエイト */}
+      {searchLinks && (
+        <div className="flex">
+          <PrBadge />
+        </div>
+      )}
       {amazonUrl && (
         <a
           href={amazonUrl}

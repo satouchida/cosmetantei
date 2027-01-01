@@ -3,7 +3,7 @@
 import React from 'react';
 import { ExternalLink, Globe } from 'lucide-react';
 import { Product } from '@/lib/types';
-import { isSellerTextProduct, productSourceInfo } from '@/lib/product-source';
+import { isSellerTextProduct, productSourceInfo, sponsoredSourceLabel } from '@/lib/product-source';
 import { badge } from '../ui/design';
 import { ApiCredits } from '../ui/ApiCredits';
 
@@ -12,9 +12,8 @@ export const ProductSourceLink: React.FC<{ product: Product; className?: string 
   const source = productSourceInfo(product);
   if (!source) return null;
   const translated = (product.ingredientsEn?.length ?? 0) > 0;
-  // 楽天の商品説明へのリンクはアフィリエイトのリンク（shop-ingredients.ts）。出典でも PR と見て分かるようにする（ステマ告示）。
-  // Yahoo! の商品説明（保存した製品）の出典は素の商品ページなので PR ではない
-  const sponsored = product.ingredientSource === 'shop_listing' && !!source.href;
+  // 楽天の商品説明へのリンクはアフィリエイトのリンク。出典でも PR と見て分かるようにする（ステマ告示）
+  const sponsored = sponsoredSourceLabel(product) !== null;
   const sellerText = isSellerTextProduct(product);
   return (
     <div className={className}>

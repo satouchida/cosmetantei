@@ -16,6 +16,7 @@ import { quasiDrugActives } from '@/lib/quasi-drug';
 import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
 import { CautionIngredientsNote } from './CautionIngredientsNote';
 import { SizeOptionPicker } from './SizeOptionPicker';
+import { PrBadge, quotedLabels, sourceShopLinks, sponsoredLabels } from '../ui/PrBadge';
 import {
   activesLine,
   badge,
@@ -90,6 +91,38 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
   if (!products || products.length === 0) return null;
   const anyFromWeb = products.some((p) => productSourceInfo(p)?.fromWebSearch);
 
+  // カードに出す写しとお店のリンク。下の注意書きの名前もここから作る
+  const cards = products.map((group) => {
+    // 同じ製品の容量違いは1枚のカードにまとめてあり、選んだ写しの名前・出典・JAN を出して、その写しをリストに入れる
+    const sizeOptions = [group, ...(group.sizeVariants ?? [])];
+    const p = sizeOptions[chosenSize[group.id] ?? 0] ?? group;
+    const actives = quasiDrugActives(p);
+    const shopLink = isAlternatives && showableShopLink(p.shopLink) ? p.shopLink : null;
+    const yahooLink = isAlternatives && showableShopLink(p.yahooLink) ? p.yahooLink : null;
+    // 同じ商品の Yahoo! の出品もあるときは、どちらのお店かを書く（楽天の出品のときだけ yahooLink がある）
+    const storeLinks = [
+      shopLink && { ...shopLink, label: yahooLink ? '楽天市場で見る' : '販売ページを見る' },
+      yahooLink && { ...yahooLink, label: 'Yahoo!ショッピングで見る' },
+    ].filter((l) => l !== null);
+    const qoo10Url = isAlternatives ? buildQoo10AffiliateUrl(p.brand, p.name) : null;
+    const cosmeUrl = isAlternatives ? buildCosmeAffiliateUrl(p.brand, p.name) : null;
+    const yahooSearchUrl = isAlternatives ? buildYahooAffiliateUrl(p.brand, p.name) : null;
+    // 代わりの商品はお店の商品名のことがあるので、【公式】などの飾りを外して出す（ブランドの行も飾りを外した名前から）
+    const label = isAlternatives ? listingCardLabels(p) : savedCardLabels(p);
+    // 読み上げの商品名も見えている名前から（お店の商品名の「ポイント10倍」などを読ませない）
+    const spokenName = isAlternatives ? `${label.brand} ${label.name}`.trim() : p.name;
+    const searchLabels = [
+      'Amazonで探す',
+      qoo10Url && 'Qoo10で探す',
+      cosmeUrl && '@cosmeで探す',
+      yahooSearchUrl && 'Yahoo!ショッピングで探す',
+    ].filter((l) => !!l) as string[];
+    const searchLinks = searchLabels.map((l) => ({ label: l, sponsored: true }));
+    return { group, sizeOptions, p, actives, storeLinks, qoo10Url, cosmeUrl, yahooSearchUrl, searchLinks, label, spokenName };
+  });
+  const searchLinks = cards.flatMap((c) => c.searchLinks);
+  const shownLinks = cards.flatMap((c) => [...sourceShopLinks(c.p), ...c.storeLinks, ...c.searchLinks]);
+
   return (
     <div className="my-3 space-y-2.5">
       {/* 代わりの商品は販売ページ・Amazon へのアフィリエイトのリンクを含むので、冒頭に「PR」を出す（ステマ規制の運用基準） */}
@@ -97,7 +130,7 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
         <p className="text-sm font-semibold text-ink-muted">
           {isAlternatives ? '避けたい成分を含まないコスメ:' : '該当するコスメ（タップして選択）:'}
         </p>
-        {isAlternatives && <span className={badge('neutral')}>PR</span>}
+        {isAlternatives && <PrBadge />}
       </div>
       {isAlternatives && anyFromWeb && (
         <p className="text-xs text-ink-muted leading-relaxed">
@@ -105,18 +138,20 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
         </p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {products.map((group) => {
-          // 同じ製品の容量違いは1枚のカードにまとめてあり、選んだ写しの名前・出典・JAN を出して、その写しをリストに入れる
-          const sizeOptions = [group, ...(group.sizeVariants ?? [])];
-          const p = sizeOptions[chosenSize[group.id] ?? 0] ?? group;
-          const actives = quasiDrugActives(p);
-          const qoo10Url = isAlternatives ? buildQoo10AffiliateUrl(p.brand, p.name) : null;
-          const cosmeUrl = isAlternatives ? buildCosmeAffiliateUrl(p.brand, p.name) : null;
-          const yahooSearchUrl = isAlternatives ? buildYahooAffiliateUrl(p.brand, p.name) : null;
-          // 代わりの商品はお店の商品名のことがあるので、【公式】などの飾りを外して出す（ブランドの行も飾りを外した名前から）
-          const label = isAlternatives ? listingCardLabels(p) : savedCardLabels(p);
-          // 読み上げの商品名も見えている名前から（お店の商品名の「ポイント10倍」などを読ませない）
-          const spokenName = isAlternatives ? `${label.brand} ${label.name}`.trim() : p.name;
+        {cards.map(({ group, sizeOptions, p, actives, storeLinks, qoo10Url, cosmeUrl, yahooSearchUrl, label, spokenName }) => {
+          const storeButton = (link: (typeof storeLinks)[number]) => (
+            <a
+              key={link.label}
+              href={link.href}
+              target="_blank"
+              rel={link.sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
+              className={`w-full ${buttonSecondary}`}
+            >
+              <span>{link.label}</span>
+              <ExternalLink className="w-4 h-4" aria-hidden />
+              <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+            </a>
+          );
           return (
             <div
               key={group.id}
@@ -191,31 +226,12 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
               {/* 代わりの商品：販売ページ（アフィリエイトのリンク）と Amazon の検索 */}
               {isAlternatives && (
                 <div className="mt-3 space-y-1.5">
-                  {showableShopLink(p.shopLink) && (
-                    <a
-                      href={p.shopLink.href}
-                      target="_blank"
-                      rel={p.shopLink.sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
-                      className={`w-full ${buttonSecondary}`}
-                    >
-                      {/* 同じ商品の Yahoo! の出品もあるときは、どちらのお店かを書く（楽天の出品のときだけ yahooLink がある） */}
-                      <span>{showableShopLink(p.yahooLink) ? '楽天市場で見る' : '販売ページを見る'}</span>
-                      <ExternalLink className="w-4 h-4" aria-hidden />
-                      <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                    </a>
-                  )}
-                  {showableShopLink(p.yahooLink) && (
-                    <a
-                      href={p.yahooLink.href}
-                      target="_blank"
-                      rel={p.yahooLink.sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
-                      className={`w-full ${buttonSecondary}`}
-                    >
-                      <span>Yahoo!ショッピングで見る</span>
-                      <ExternalLink className="w-4 h-4" aria-hidden />
-                      <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                    </a>
-                  )}
+                  {/* アフィリエイトでない販売ページは「PR」の上に置く。「PR」の下はどれもアフィリエイトのリンク（Amazon の検索はいつもある） */}
+                  {storeLinks.filter((l) => !l.sponsored).map(storeButton)}
+                  <div className="flex">
+                    <PrBadge />
+                  </div>
+                  {storeLinks.filter((l) => l.sponsored).map(storeButton)}
                   {/* 検索のリンクは横に並べる（狭い画面では折り返す） */}
                   <div className="flex flex-wrap gap-x-4">
                     <a
@@ -307,8 +323,8 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
       </div>
       {isAlternatives && (
         <p className="text-xs text-ink-muted">
-          PR：「販売ページを見る」「楽天市場で見る」「Yahoo!ショッピングで見る」「Amazonで探す」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。価格は検索した時点のものです。<br />
-          ※「Amazonで探す」「Qoo10で探す」「@cosmeで探す」「Yahoo!ショッピングで探す」は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
+          PR：{sponsoredLabels(shownLinks)}のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。価格は検索した時点のものです。<br />
+          ※{quotedLabels(searchLinks)}は商品名での検索結果のページを開きます。別の商品や、成分の違う並行輸入品などが含まれることがあるため、購入前に販売ページ・パッケージの全成分表示をご確認ください。
         </p>
       )}
       <ApiCredits credits={credits} />
