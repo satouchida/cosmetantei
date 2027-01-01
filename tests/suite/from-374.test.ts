@@ -4,7 +4,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import './helpers';
 
-test('373. BarcodeScannerModal: the viewfinder guide is static and is hidden when the camera fails (WCAG 2.2 SC 2.2.2)', () => {
+test('374. BarcodeScannerModal: the viewfinder guide is static and is hidden when the camera fails (WCAG 2.2 SC 2.2.2)', () => {
   const scanner = readFileSync('src/components/scanner/BarcodeScannerModal.tsx', 'utf8');
 
   // 点滅する線は5秒を超えて続き、止められない（F112）。止まった線は目印として残す
@@ -24,7 +24,7 @@ test('373. BarcodeScannerModal: the viewfinder guide is static and is hidden whe
   assert.ok(!overlay[2].includes('readerElementId'));
 });
 
-test('374. useBarcodeScanner: a photo upload restarts a working camera even when an unrelated error is showing', () => {
+test('375. useBarcodeScanner: a photo upload restarts a working camera even when an unrelated error is showing', () => {
   const hook = readFileSync('src/components/scanner/useBarcodeScanner.ts', 'utf8');
   // errorMsg は番号の誤りでも出るので、カメラが失敗したかどうかの判定に使わない（使うと止まった映像に枠だけが残る）
   const condition = hook.match(/const cameraWasRunning = ([^;]+);/);
