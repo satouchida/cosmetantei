@@ -913,7 +913,7 @@ test('279. A safe single-product analysis gets a PR section to find the product 
   assert.match(read('src/app/dev/gallery/Gallery.tsx'), /analysis=\{r\.analysisSafe\}[\s\S]{0,200}onPriceLookup=\{noop\}/);
 });
 
-test('373. A safe-rated product that matches a routine culprit, or is registered as bad, gets no shop links: it gets culprit-free alternatives of its kind, the shop search when there are none, and the label quick reply; without a conflict nothing changes', async () => {
+test('377. A safe-rated product that matches a routine culprit, or is registered as bad, gets no shop links: it gets culprit-free alternatives of its kind, the shop search when there are none, and the label quick reply; without a conflict nothing changes', async () => {
   const { showsShopLinks } = await import('../../src/lib/analysis-shop-links');
   const { analyzeWithRoutine } = await import('../../src/lib/analyzer/routine-analysis');
   const { wantsAutoAlternatives } = await import('../../src/lib/client/auto-alternatives');
