@@ -433,6 +433,8 @@ const SHOP_TERM_ORDER: readonly ShopSearchPriority[] = ['common', 'preservative'
 
 /**
  * お店の検索語に足す決まった語（成分DBの shopSearch。多すぎると結果が減るので2つまで）。
+ * 防腐剤の語があれば、商品名にあまり書かれない語（narrow）は足さない。足すと1回目がほとんど見つからず、1回だけの探し直しを
+ * その語を外すことに使うので、「パラベンフリー」だけの検索か「防腐剤フリー」への広げ直しのどちらかができなくなる
  * scripts/eval-alternatives.mts も、本番と同じ語で測るためにこれを使う
  */
 export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid' | 'category'>): string[] {
@@ -444,7 +446,9 @@ export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'
     // 語を足さないときも、紫外線吸収剤を含む商品は成分の確認で外す
     .filter((k) => !(skipNonChemical && k.category === 'uv_filter'))
     .flatMap((k) => k.shopSearch ?? []);
-  const known = SHOP_TERM_ORDER.flatMap((priority) => searched.filter((s) => s.priority === priority).map((s) => s.term));
+  const hasPreservative = searched.some((s) => s.priority === 'preservative');
+  const order = hasPreservative ? SHOP_TERM_ORDER.filter((priority) => priority !== 'narrow') : SHOP_TERM_ORDER;
+  const known = order.flatMap((priority) => searched.filter((s) => s.priority === priority).map((s) => s.term));
   return [...new Set([...unknown, ...known])].slice(0, 2);
 }
 

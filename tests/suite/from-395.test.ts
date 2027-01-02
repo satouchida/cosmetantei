@@ -94,7 +94,7 @@ const known = async (...ids: string[]) => {
   });
 };
 
-test('390. Shop search terms: every ingredient in the database has one, including all 8 moisturizers and niacinamide', async () => {
+test('395. Shop search terms: every ingredient in the database has one, including all 8 moisturizers and niacinamide', async () => {
   const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
   const { shopTerms } = await import('../../src/lib/services/alternatives-service');
 
@@ -123,13 +123,18 @@ test('390. Shop search terms: every ingredient in the database has one, includin
   for (const term of broader.values()) if (term) assert.ok(broader.has(term), term);
 });
 
-test('391. Shop search terms: two at most, common words first, then preservatives, then narrow words, whatever order the ingredients come in', async () => {
+test('396. Shop search terms: two at most, common words first, then preservatives, then narrow words (never next to a preservative), whatever order the ingredients come in', async () => {
   const { alternativeRequestFromText, shopTerms } = await import('../../src/lib/services/alternatives-service');
 
   const all = await known('butylene_glycol', 'parabens', 'ethanol', 'fragrance');
   assert.deepStrictEqual(shopTerms({ known: all }), ['アルコールフリー', '無香料']);
   assert.deepStrictEqual(shopTerms({ known: await known('butylene_glycol', 'fragrance') }), ['無香料', 'BGフリー']);
-  assert.deepStrictEqual(shopTerms({ known: await known('glycerin', 'parabens') }), ['パラベンフリー', 'グリセリンフリー']);
+  // 防腐剤の語があれば、narrow の語は足さない（1回だけの探し直しを、防腐剤フリーへの広げ直しに使う）
+  for (const narrow of ['propylene_glycol', 'butylene_glycol', 'glycerin', 'niacinamide']) {
+    assert.deepStrictEqual(shopTerms({ known: await known(narrow, 'parabens') }), ['パラベンフリー'], narrow);
+    assert.deepStrictEqual(shopTerms({ known: await known(narrow, 'phenoxyethanol') }), ['フェノキシエタノールフリー'], narrow);
+  }
+  assert.deepStrictEqual(shopTerms({ known: await known('butylene_glycol', 'parabens', 'fragrance') }), ['無香料', 'パラベンフリー']);
   assert.deepStrictEqual(shopTerms({ known: await known('glycerin', 'butylene_glycol', 'niacinamide') }), ['グリセリンフリー', 'BGフリー']);
   // 成分DBに無い語は、書かれた語を先に
   assert.deepStrictEqual(shopTerms({ known: await known('butylene_glycol', 'fragrance'), unknownAvoid: ['シリコン'] }), ['シリコンフリー', '無香料']);
@@ -150,7 +155,7 @@ test('391. Shop search terms: two at most, common words first, then preservative
 
 const TONER = { category: 'toner' as const, exclude: [], limit: 3, allowPaidLookups: true, shopCallIntervalMs: 0 };
 
-test('392. Narrow shop terms: one broader free search before any paid lookup, without duplicates, with the counts of both searches', async () => {
+test('397. Narrow shop terms: one broader free search before any paid lookup, without duplicates, with the counts of both searches', async () => {
   const { findShopAlternatives } = await import('../../src/lib/services/shop-alternatives');
   const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
 
@@ -208,7 +213,7 @@ test('392. Narrow shop terms: one broader free search before any paid lookup, wi
   assertCountsAddUp(short.counts, 'BG still short');
 });
 
-test('393. Broader search keeps the other words, and is skipped when the first search is enough, in the background, or when Rakuten fails', async () => {
+test('398. Broader search keeps the other words, and is skipped when the first search is enough, in the background, or when Rakuten fails', async () => {
   const { findShopAlternatives } = await import('../../src/lib/services/shop-alternatives');
   const avoid = [{ nameJa: 'BG（1,3-ブチレングリコール）', nameEn: 'Butylene Glycol' }];
   const search = async (terms: string[], options: { background?: boolean; limit?: number } = {}) => {
@@ -220,7 +225,6 @@ test('393. Broader search keeps the other words, and is skipped when the first s
   assert.deepStrictEqual(await search(['無香料', 'BGフリー']), ['化粧水 無香料 BGフリー', '化粧水 無香料']);
   assert.deepStrictEqual(await search(['シリコンフリー', 'BGフリー']), ['化粧水 シリコンフリー BGフリー', '化粧水 シリコンフリー']);
   // 広げられる語はまとめて広げる（1回だけ）
-  assert.deepStrictEqual(await search(['パラベンフリー', 'BGフリー']), ['化粧水 パラベンフリー BGフリー', '化粧水 防腐剤フリー']);
   assert.deepStrictEqual(await search(['グリセリンフリー', 'BGフリー']), ['化粧水 グリセリンフリー BGフリー', '化粧水']);
   // よく書かれる語・成分DBに無い語だけなら広げない
   for (const term of ['無香料', 'アルコールフリー', 'ノンケミカル', '鉱物油フリー', 'シリコンフリー']) {
@@ -234,7 +238,7 @@ test('393. Broader search keeps the other words, and is skipped when the first s
   assert.deepStrictEqual(await search(['BGフリー']), ['化粧水 BGフリー']);
 });
 
-test('394. Background search leaves out narrow words (it never searches again), and a pressed search uses them', async () => {
+test('399. Background search leaves out narrow words (it never searches again), and a pressed search uses them', async () => {
   const { findAlternatives } = await import('../../src/lib/services/alternatives-service');
   const [pg, fragrance] = await known('propylene_glycol', 'fragrance');
   // 保存済みの製品で足りると、お店に聞かない。多めに頼んで、必ずお店に聞かせる
@@ -253,9 +257,14 @@ test('394. Background search leaves out narrow words (it never searches again), 
   assert.strictEqual(await first([pg], true), '化粧水');
   assert.strictEqual(await first([pg, fragrance], true), '化粧水 無香料');
   assert.strictEqual(await first([pg], false), '化粧水 PGフリー');
+
+  // 防腐剤と narrow の成分を両方避けるとき：「パラベンフリー」で探し、足りなければ「防腐剤フリー」（防腐剤だけのときと同じ検索）
+  const [parabens] = await known('parabens');
+  await first([parabens, pg], false);
+  assert.deepStrictEqual(rakutenKeywords(), ['化粧水 パラベンフリー', '化粧水 防腐剤フリー']);
 });
 
-test('395. Alternatives evaluation script: --campaign checks BG, glycerin, PG and niacinamide in every category', async () => {
+test('400. Alternatives evaluation script: --campaign checks BG, glycerin, PG and niacinamide in every category', async () => {
   const scriptPath = '../../scripts/eval-alternatives.mts';
   const { CAMPAIGN_SUSPECTS, evaluate } = await import(scriptPath);
   const rows: { kind: string; subKind: string; avoid: string; terms: string[] }[] = await evaluate({ intervalMs: 0, campaign: true });
