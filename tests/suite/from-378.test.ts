@@ -209,7 +209,47 @@ test('381. Install banner: only after a comparison or an added product, never in
   assert.strictEqual(install.hasComparedOwnProducts([result([...SAMPLE_BAD])]), false, 'Samples compared from the list button');
   assert.strictEqual(install.hasComparedOwnProducts([result([own])]), true);
   assert.match(chat, /if \(result === 'added' && !isSampleProduct\(product\)\) setHasAddedProduct\(true\);/);
-  assert.match(chat, /<InstallBanner reached=\{hasCompared \|\| hasAddedProduct\}/);
+  assert.match(
+    chat,
+    /<InstallBanner[\s\S]*?reached=\{hasCompared \|\| hasAddedProduct\}[\s\S]*?snapshot=\{handoffSnapshot\}[\s\S]*?onOpenExport=\{handleExportImage\}/
+  );
+
+  // iPhone の Safari：保存済みのコスメが無いとき・empty は移す操作を出さず、link / non_catalog_only / image で適切な操作を出す
+  assert.doesNotMatch(pages().html['banner-ios'], /控えの|画像で保存・共有/);
+  assert.doesNotMatch(pages().html['banner-ios-empty'], /控えの|画像で保存・共有/);
+  const iosLink = pages().html['banner-ios-link'];
+  // 主な操作は画像（リンクはホーム画面から開いた画面に貼り付けられない）。リンクは控えで、送らないよう注意を書く
+  assert.match(iosLink, /「読み込み用のデータ」を入れた画像を保存[\s\S]*「保存した画像から読み込む」で読み込んでください[\s\S]*画像で保存・共有[\s\S]*控えの<wbr\/>リンクをコピー/);
+  const [imageButton, linkButton] = iosLink.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*(?:画像で保存・共有|リンクをコピー)/g)!;
+  assert.match(imageButton, /bg-primary/);
+  assert.doesNotMatch(linkButton, /bg-primary/);
+  assert.match(iosLink, /控えのリンクは、Safari で開いたときだけ使えます/);
+  // 小さい画面で会話を隠さないよう、移す方法は開くまで隠す
+  assert.match(iosLink, /aria-expanded="false"[^>]*>リストを移す方法<\/button><div id="[^"]+" hidden=""/);
+  // 注意は、実際に入る名前に合わせる
+  assert.match(iosLink, /登録したコスメの名前が入るので、ほかの人には送らないでください/);
+  assert.match(pages().html['banner-ios-link-bad'], /肌荒れしたコスメの名前も入るので、ほかの人には送らないでください/);
+  assert.match(iosLink, /role="status"/);
+  assert.match(iosLink, /（1点）は移せません/);
+  const iosNonCatalog = pages().html['banner-ios-non-catalog'];
+  assert.doesNotMatch(iosNonCatalog, /控えの/);
+  assert.match(iosNonCatalog, /リンクで移せるコスメがありません/);
+  assert.match(iosNonCatalog, /画像で保存・共有/);
+  assert.match(iosNonCatalog, /（2点）は移せません/);
+  const iosImage = pages().html['banner-ios-image'];
+  assert.doesNotMatch(iosImage, /控えの/);
+  assert.match(iosImage, /リストが多く、リンクに入りきりません/);
+  assert.match(iosImage, /「読み込み用のデータ」を入れた画像を保存[\s\S]*ほかの人には送らないでください/);
+  assert.match(iosImage, /画像で保存・共有/);
+  assert.match(iosImage, /（1点）は移せません/);
+
+  // useEffect で先に routineHandoff を作り、コピー失敗時は ManualCopyField を出し、snapshot が変わったら古いコピー状態を消す
+  const installBanner = read('src/components/chat/InstallBanner.tsx');
+  assert.match(installBanner, /useEffect\(\(\) => \{[\s\S]*?routineHandoff\(snapshot\)/);
+  assert.match(installBanner, /copyText\(url\)/);
+  assert.match(installBanner, /copied && copied\.snapshot === snapshot && copied\.url === handoff\.url/);
+  assert.match(installBanner, /linkCopy\?\.ok === false && <ManualCopyField value=\{handoff\.url\}/);
+
   // 端末に保存する設定は、プライバシーポリシーに書く
   assert.ok(read('src/app/privacy/page.tsx').includes(install.INSTALL_BANNER_STORAGE_KEY));
 });

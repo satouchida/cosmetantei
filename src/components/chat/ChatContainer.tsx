@@ -402,7 +402,13 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult, over
       />
 
       {/* 比較の結果・コスメの登録のあとだけ：ホーム画面への追加の案内（アプリ内ブラウザでは出ない） */}
-      <InstallBanner reached={hasCompared || hasAddedProduct} onClosed={focusAfterClosing} inert={isDrawerModal} />
+      <InstallBanner
+        reached={hasCompared || hasAddedProduct}
+        snapshot={handoffSnapshot}
+        onOpenExport={handleExportImage}
+        onClosed={focusAfterClosing}
+        inert={isDrawerModal}
+      />
 
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden">
