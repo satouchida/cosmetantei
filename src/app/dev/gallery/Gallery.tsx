@@ -436,7 +436,7 @@ function screens(r: GalleryResults): { id: string; title: string; layout?: 'chat
       render: () => (
         <div className="max-w-[720px] mx-auto flex flex-col gap-4">
           <InstallBanner reached forceMethod="prompt" />
-          <InstallBanner reached forceMethod="ios-safari" />
+          <InstallBanner reached forceMethod="ios-safari" snapshot={HANDOFF_LINK} onOpenExport={noop} />
         </div>
       ),
     },

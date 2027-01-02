@@ -209,7 +209,37 @@ test('381. Install banner: only after a comparison or an added product, never in
   assert.strictEqual(install.hasComparedOwnProducts([result([...SAMPLE_BAD])]), false, 'Samples compared from the list button');
   assert.strictEqual(install.hasComparedOwnProducts([result([own])]), true);
   assert.match(chat, /if \(result === 'added' && !isSampleProduct\(product\)\) setHasAddedProduct\(true\);/);
-  assert.match(chat, /<InstallBanner reached=\{hasCompared \|\| hasAddedProduct\}/);
+  assert.match(
+    chat,
+    /<InstallBanner[\s\S]*?reached=\{hasCompared \|\| hasAddedProduct\}[\s\S]*?snapshot=\{handoffSnapshot\}[\s\S]*?onOpenExport=\{handleExportImage\}/
+  );
+
+  // iPhone の Safari：保存済みのコスメが無いとき・empty は移す操作を出さず、link / non_catalog_only / image で適切な操作を出す
+  assert.doesNotMatch(pages().html['banner-ios'], /リストを移す|画像で保存・共有/);
+  assert.doesNotMatch(pages().html['banner-ios-empty'], /リストを移す|画像で保存・共有/);
+  const iosLink = pages().html['banner-ios-link'];
+  assert.match(iosLink, /リストを移す<wbr\/>リンクをコピー/);
+  assert.match(iosLink, /画像で保存・共有/);
+  assert.match(iosLink, /role="status"/);
+  assert.match(iosLink, /（1点）は移せません/);
+  const iosNonCatalog = pages().html['banner-ios-non-catalog'];
+  assert.doesNotMatch(iosNonCatalog, /リストを移す/);
+  assert.match(iosNonCatalog, /リンクで移せるコスメがありません/);
+  assert.match(iosNonCatalog, /画像で保存・共有/);
+  assert.match(iosNonCatalog, /（2点）は移せません/);
+  const iosImage = pages().html['banner-ios-image'];
+  assert.doesNotMatch(iosImage, /リストを移す/);
+  assert.match(iosImage, /リストが多く、リンクに入りきりません/);
+  assert.match(iosImage, /画像で保存・共有/);
+  assert.match(iosImage, /（1点）は移せません/);
+
+  // useEffect で先に routineHandoff を作り、コピー失敗時は ManualCopyField を出し、snapshot が変わったら古いコピー状態を消す
+  const installBanner = read('src/components/chat/InstallBanner.tsx');
+  assert.match(installBanner, /useEffect\(\(\) => \{[\s\S]*?routineHandoff\(snapshot\)/);
+  assert.match(installBanner, /copyText\(url\)/);
+  assert.match(installBanner, /copied && copied\.snapshot === snapshot && copied\.url === handoff\.url/);
+  assert.match(installBanner, /linkCopy\?\.ok === false && <ManualCopyField value=\{handoff\.url\}/);
+
   // 端末に保存する設定は、プライバシーポリシーに書く
   assert.ok(read('src/app/privacy/page.tsx').includes(install.INSTALL_BANNER_STORAGE_KEY));
 });

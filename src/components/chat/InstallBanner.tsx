@@ -1,7 +1,10 @@
 'use client';
 
-import React, { useSyncExternalStore } from 'react';
-import { Smartphone } from 'lucide-react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { Copy, Image as ImageIcon, Smartphone } from 'lucide-react';
+import { buttonSecondaryCompact } from '../ui/design';
+import { ManualCopyField } from '../ui/ManualCopyField';
+import { copyText } from '@/lib/client/clipboard';
 import { currentUserAgent } from '@/lib/client/in-app-browser';
 import {
   getInstallBannerOffServerSnapshot,
@@ -13,25 +16,65 @@ import {
   subscribeInstallMethod,
   turnOffInstallBanner,
 } from '@/lib/client/install-prompt';
+import { routineHandoff, type RoutineHandoff } from '@/lib/routine-handoff';
+import type { RoutineSnapshot } from '@/lib/routine-share';
 
 interface InstallBannerProps {
   /** 比較の結果が出た・コスメを登録した（それまでは出さない） */
   reached: boolean;
+  /** 書き出す2つのリスト（exportableSnapshot。iPhone の Safari からホーム画面へ移すとき） */
+  snapshot?: RoutineSnapshot;
+  /** 「画像で保存・共有」を開く */
+  onOpenExport?: () => void;
   /** 閉じたあとのフォーカスの戻り先 */
   onClosed?: () => void;
   inert?: boolean;
   /** 見本の画面（/dev/gallery）で、追加できないブラウザでも出す */
   forceMethod?: InstallMethod;
+  /** テスト用：routineHandoff の結果を固定して描画する */
+  forceHandoff?: RoutineHandoff;
 }
 
 /** ホーム画面への追加の案内。上のバーの下の小さな帯（会話を隠さない）。出す条件は src/lib/client/install-prompt.ts */
-export const InstallBanner: React.FC<InstallBannerProps> = ({ reached, onClosed, inert, forceMethod }) => {
+export const InstallBanner: React.FC<InstallBannerProps> = ({
+  reached,
+  snapshot,
+  onOpenExport,
+  onClosed,
+  inert,
+  forceMethod,
+  forceHandoff,
+}) => {
   const detected = useSyncExternalStore(subscribeInstallMethod, installMethod, () => null);
   const off = useSyncExternalStore(subscribeInstallBannerOff, isInstallBannerOff, getInstallBannerOffServerSnapshot);
   const method = forceMethod ?? detected;
-  if (!reached || !method || (off && !forceMethod)) return null;
+  const visible = reached && !!method && (!off || !!forceMethod);
+  const hasProducts = !!snapshot && (snapshot.badProducts.length > 0 || snapshot.usable.length > 0);
+  // 作ったリンクと、そのときのリスト（リストが変わったら作り直す。前のリストのリンク・コピー状態は出さない）
+  const [made, setMade] = useState<{ snapshot: RoutineSnapshot; handoff: RoutineHandoff } | null>(null);
+  const [copied, setCopied] = useState<{ snapshot: RoutineSnapshot | undefined; url: string; ok: boolean } | null>(null);
+
+  // 表示中にあらかじめ作っておく（押してから作ると、iOS Safari でコピーの許可が切れることがある）
+  useEffect(() => {
+    if (!visible || method !== 'ios-safari' || forceHandoff || !snapshot || !hasProducts) return;
+    let cancelled = false;
+    void routineHandoff(snapshot).then((handoff) => {
+      if (!cancelled) setMade({ snapshot, handoff });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, method, forceHandoff, snapshot, hasProducts]);
+
+  if (!visible) return null;
 
   const isPhone = method === 'ios-safari' || /\bAndroid\b/.test(currentUserAgent());
+  const handoff = forceHandoff ?? (snapshot && made?.snapshot === snapshot ? made.handoff : null);
+  const linkCopy = handoff?.kind === 'link' && copied && copied.snapshot === snapshot && copied.url === handoff.url ? copied : null;
+
+  const copyLink = async (url: string) => {
+    setCopied({ snapshot, url, ok: await copyText(url) });
+  };
 
   return (
     <section
@@ -67,14 +110,71 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({ reached, onClosed,
         </div>
       </div>
       {method === 'ios-safari' && (
-        <div className="pb-2 leading-snug">
+        <div className="pb-2.5 space-y-2 leading-snug">
           <ol className="list-decimal pl-5">
             <li>共有ボタン（無いときは「…」の中の「共有」）を押す</li>
             <li>「ホーム画面に追加」を選ぶ</li>
           </ol>
-          <p className="mt-1 text-xs">いまのリストは、ホーム画面から開いたときに引き継がれないことがあります。</p>
+          <p className="text-xs">いまのリストは、ホーム画面から開いたときに引き継がれないことがあります。</p>
+          {handoff && handoff.kind !== 'empty' && (
+            <div className="space-y-2">
+              {handoff.kind === 'link' ? (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => void copyLink(handoff.url)} className={buttonSecondaryCompact}>
+                      <Copy className="w-5 h-5" aria-hidden />
+                      <span>リストを移す<wbr />リンクをコピー</span>
+                    </button>
+                    {onOpenExport && <ExportButton onClick={onOpenExport} />}
+                  </div>
+                  <p role="status" className={linkCopy ? 'text-xs' : 'sr-only'}>
+                    {linkCopy?.ok === true
+                      ? 'コピーしました。リンクを控えておくか、画像で保存しておくと、あとからリストを読み込めます。'
+                      : linkCopy?.ok === false
+                        ? 'コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。'
+                        : null}
+                  </p>
+                  {linkCopy?.ok === false && <ManualCopyField value={handoff.url} label="リストを移すリンク" />}
+                </>
+              ) : handoff.kind === 'non_catalog_only' ? (
+                <>
+                  <p className="text-xs">
+                    いまのリストには、リンクで移せるコスメがありません。画像からもリストは読み込めないので、必要なら画像で残してから、ホーム画面から開いたあともう一度登録してください。
+                  </p>
+                  {onOpenExport && <ExportButton onClick={onOpenExport} />}
+                </>
+              ) : (
+                <>
+                  <p className="text-xs">
+                    {handoff.tooLarge ? 'リストが多く、リンクに入りきりません。' : 'このブラウザでは、リストを移すリンクを作れません。'}
+                    画像で保存してから、ホーム画面から開いた比較リストの「保存した画像から読み込む」で読み込んでください。
+                  </p>
+                  {onOpenExport && <ExportButton onClick={onOpenExport} />}
+                </>
+              )}
+              <Excluded count={handoff.excluded} />
+            </div>
+          )}
         </div>
       )}
     </section>
   );
 };
+
+function ExportButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={buttonSecondaryCompact}>
+      <ImageIcon className="w-5 h-5" aria-hidden />
+      <span>画像で保存・共有</span>
+    </button>
+  );
+}
+
+function Excluded({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p className="text-xs">
+      入力・撮影した成分表示の商品と、お店の商品説明から成分を読んだ商品（{count}点）は移せません。
+    </p>
+  );
+}

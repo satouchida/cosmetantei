@@ -29,6 +29,23 @@ async function main() {
     '/ingredients': renderToStaticMarkup(<IngredientsPage />),
     'banner-before': renderToStaticMarkup(<InstallBanner reached={false} forceMethod="prompt" />),
     'banner-ios': renderToStaticMarkup(<InstallBanner reached forceMethod="ios-safari" />),
+    'banner-ios-empty': renderToStaticMarkup(
+      <InstallBanner reached forceMethod="ios-safari" snapshot={{ badProducts: [], usable: [] }} onOpenExport={() => {}} forceHandoff={{ kind: 'empty' }} />
+    ),
+    'banner-ios-link': renderToStaticMarkup(
+      <InstallBanner
+        reached
+        forceMethod="ios-safari"
+        onOpenExport={() => {}}
+        forceHandoff={{ kind: 'link', url: 'https://cosmetantei.app/#r=test', excluded: 1 }}
+      />
+    ),
+    'banner-ios-non-catalog': renderToStaticMarkup(
+      <InstallBanner reached forceMethod="ios-safari" onOpenExport={() => {}} forceHandoff={{ kind: 'non_catalog_only', excluded: 2 }} />
+    ),
+    'banner-ios-image': renderToStaticMarkup(
+      <InstallBanner reached forceMethod="ios-safari" onOpenExport={() => {}} forceHandoff={{ kind: 'image', tooLarge: true, excluded: 1 }} />
+    ),
   };
   const metadata: RenderedPages['metadata'] = {};
   for (const { id } of ingredient.generateStaticParams()) {
