@@ -4,7 +4,7 @@ import React from 'react';
 import { ExternalLink, Globe } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { isSellerTextProduct, productSourceInfo, sponsoredSourceLabel } from '@/lib/product-source';
-import { badge } from '../ui/design';
+import { badge, cardMetaRow, cardText } from '../ui/design';
 import { ApiCredits } from '../ui/ApiCredits';
 
 /** 製品の成分表示の出典（「出典: kao-kirei.com」）。出典が無い製品では何も出さない */
@@ -17,25 +17,25 @@ export const ProductSourceLink: React.FC<{ product: Product; className?: string 
   const sellerText = isSellerTextProduct(product);
   return (
     <div className={className}>
-      <div className="flex items-center gap-1 text-xs text-ink-muted min-w-0">
-        <span className="shrink-0">出典:</span>
-        {source.href ? (
-          <a
-            href={source.href}
-            target="_blank"
-            rel={sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
-            title={source.label}
-            className="flex items-center gap-0.5 min-w-0 min-h-12 -my-2 text-sage-700 hover:text-sage-900 underline underline-offset-2"
-          >
-            <span className="truncate">{source.label}</span>
-            <span className="sr-only">（新しいタブで開く）</span>
-            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-          </a>
-        ) : (
-          <span className="truncate" title={source.label}>
-            {source.label}
-          </span>
-        )}
+      <div className={`${cardMetaRow} text-xs text-ink-muted`}>
+        <span className="flex items-baseline gap-1 min-w-0">
+          <span className="shrink-0">出典:</span>
+          {source.href ? (
+            <a
+              href={source.href}
+              target="_blank"
+              rel={sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
+              // py-2 は -my-2 の分：出典が何行になっても、文字が上下の行に重ならない
+              className="flex items-center gap-0.5 min-w-0 min-h-12 py-2 -my-2 text-sage-700 hover:text-sage-900 underline underline-offset-2"
+            >
+              <span className={cardText}>{source.label}</span>
+              <span className="sr-only">（新しいタブで開く）</span>
+              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+            </a>
+          ) : (
+            <span className={cardText}>{source.label}</span>
+          )}
+        </span>
         {sponsored && <span className={`shrink-0 ${badge('neutral')}`}>PR</span>}
       </div>
       {translated && <p className="text-xs text-ink-muted">英語の成分表示を、AIで日本語の成分名に置き換えています。</p>}

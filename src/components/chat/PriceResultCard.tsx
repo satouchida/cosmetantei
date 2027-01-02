@@ -5,7 +5,19 @@ import { ApiCredits } from '../ui/ApiCredits';
 import { PriceResult } from '@/lib/types';
 import { ExternalLink, Tag } from 'lucide-react';
 import { PrBadge } from '../ui/PrBadge';
-import { badge, buttonPrimary, buttonSecondaryCompact, card, innerCard } from '../ui/design';
+import {
+  badge,
+  buttonPrimary,
+  buttonSecondaryCompact,
+  card,
+  cardText,
+  cardTitleText,
+  innerCard,
+  offerActions,
+  offerButtonWidth,
+  offerList,
+  offerRow,
+} from '../ui/design';
 import { variantLabel } from '@/lib/search/listing-name';
 import { buildCosmeAffiliateUrl } from '@/lib/services/cosme-affiliate';
 import { buildQoo10AffiliateUrl } from '@/lib/services/qoo10-affiliate';
@@ -77,13 +89,13 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
       </div>
 
       {result.offers.length > 0 && (
-        <ul role="list" className="space-y-2">
+        <ul role="list" className={offerList}>
           {result.offers.map((offer, i) => {
             const href = safeHref(offer.href ?? offer.sourceUrl);
             return (
               <li
                 key={`${offer.sourceUrl}-${i}`}
-                className={`${innerCard} p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                className={`${innerCard} p-3 ${offerRow}`}
               >
                 <div className="min-w-0">
                   <div className="text-base font-semibold">
@@ -96,22 +108,22 @@ export const PriceResultCard: React.FC<PriceResultCardProps> = ({ result }) => {
                       <span className={`ml-1.5 align-middle font-normal ${badge(offer.variant.oldFormula ? 'caution' : 'neutral')}`}>{variantLabel(offer.variant)}</span>
                     )}
                   </div>
-                  <div className="text-xs text-ink truncate">{offer.productName}</div>
-                  <div className="text-xs text-ink-muted truncate">
+                  <div className={`text-xs text-ink ${cardTitleText}`}>{offer.productName}</div>
+                  <div className={`text-xs text-ink-muted ${cardText}`}>
                     {offer.marketplace && offer.marketplace !== offer.shop
                       ? `${offer.marketplace}・${offer.shop}`
                       : offer.shop}
                   </div>
                 </div>
                 {href && (
-                  <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <div className={offerActions}>
                     {/* アフィリエイトのリンクの行だけ。見出しの「PR」が画面の外に出ても、行ごとに分かるように */}
-                    {offer.sponsored && <PrBadge className="self-start sm:self-auto" />}
+                    {offer.sponsored && <PrBadge />}
                     <a
                       href={href}
                       target="_blank"
                       rel={offer.sponsored ? 'noopener noreferrer sponsored nofollow' : 'noopener noreferrer nofollow'}
-                      className={`w-full sm:w-auto ${buttonSecondaryCompact}`}
+                      className={`${offerButtonWidth} ${buttonSecondaryCompact}`}
                     >
                       <span>{offer.marketplace || 'お店'}で見る</span>
                       <ExternalLink className="w-4 h-4" aria-hidden />

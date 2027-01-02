@@ -23,6 +23,11 @@ import {
   busyLook,
   buttonPrimary,
   buttonSecondary,
+  cardGrid,
+  cardGridBox,
+  cardMetaRow,
+  cardText,
+  cardTitleText,
   innerCard,
   routineAction,
   routineActionCompact,
@@ -137,189 +142,192 @@ export const ProductSuggestionCard: React.FC<ProductSuggestionCardProps> = ({
           「Web検索」の商品は、Web検索で見つけたページの全成分表示を読み取り、アプリで成分を確かめたものです。出典のページと、購入時のパッケージの表示もご確認ください。
         </p>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {cards.map(({ group, sizeOptions, p, actives, storeLinks, qoo10Url, cosmeUrl, yahooSearchUrl, label, spokenName }) => {
-          const storeButton = (link: (typeof storeLinks)[number]) => (
-            <a
-              key={link.label}
-              href={link.href}
-              target="_blank"
-              rel={link.sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
-              className={`w-full ${buttonSecondary}`}
-            >
-              <span>{link.label}</span>
-              <ExternalLink className="w-4 h-4" aria-hidden />
-              <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-            </a>
-          );
-          return (
-            <div
-              key={group.id}
-              className={`${innerCard} p-3.5 shadow-xs flex flex-col justify-between text-ink`}
-            >
-              <div>
-                <div className="flex items-start gap-2.5">
-                  {isAlternatives && p.imageUrl && <ShopPhoto src={p.imageUrl} />}
-                  <div className="min-w-0">
-                    {label.brand && <div className="text-xs font-semibold text-sage-700">{label.brand}</div>}
-                    <h2 className="text-[0.9375rem] font-semibold line-clamp-2 mt-0.5 leading-snug break-keep [overflow-wrap:anywhere]">
-                      {label.name}
-                    </h2>
-                    {isAlternatives && p.shopPrice && (
-                      <p className="text-sm font-semibold text-ink mt-0.5">
-                        ¥{p.shopPrice.yen.toLocaleString('ja-JP')}
-                        <span className="ml-1 text-xs font-normal text-ink-muted">
-                          （{[p.shopPrice.taxIncluded === true ? '税込' : p.shopPrice.taxIncluded === false ? '税別' : null, '検索時点']
-                            .filter(Boolean)
-                            .join('・')}）
-                        </span>
-                        {shopPriceVariantLabel(p.shopPrice.variant) && (
-                          <span className={`ml-1.5 align-middle font-normal ${badge('neutral')}`}>{shopPriceVariantLabel(p.shopPrice.variant)}</span>
-                        )}
-                      </p>
+      <div className={cardGridBox}>
+        <div className={cardGrid}>
+          {cards.map(({ group, sizeOptions, p, actives, storeLinks, qoo10Url, cosmeUrl, yahooSearchUrl, label, spokenName }) => {
+            const storeButton = (link: (typeof storeLinks)[number]) => (
+              <a
+                key={link.label}
+                href={link.href}
+                target="_blank"
+                rel={link.sponsored ? 'sponsored noopener noreferrer nofollow' : 'noopener noreferrer nofollow'}
+                className={`w-full ${buttonSecondary}`}
+              >
+                <span>{link.label}</span>
+                <ExternalLink className="w-4 h-4" aria-hidden />
+                <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+              </a>
+            );
+            return (
+              <div
+                key={group.id}
+                className={`${innerCard} p-3.5 shadow-xs flex flex-col justify-between text-ink`}
+              >
+                <div>
+                  {/* 文字を大きくして写真の横が 6rem より狭くなるときは、名前を写真の下へ送る */}
+                  <div className="flex flex-wrap items-start gap-2.5">
+                    {isAlternatives && p.imageUrl && <ShopPhoto src={p.imageUrl} />}
+                    <div className="min-w-0 grow basis-[6rem]">
+                      {label.brand && <div className={`text-xs font-semibold text-sage-700 ${cardText}`}>{label.brand}</div>}
+                      <h2 className={`text-[0.9375rem] font-semibold mt-0.5 leading-snug ${cardTitleText}`}>
+                        {label.name}
+                      </h2>
+                      {isAlternatives && p.shopPrice && (
+                        <p className="text-sm font-semibold text-ink mt-0.5">
+                          ¥{p.shopPrice.yen.toLocaleString('ja-JP')}
+                          <span className="ml-1 text-xs font-normal text-ink-muted">
+                            （{[p.shopPrice.taxIncluded === true ? '税込' : p.shopPrice.taxIncluded === false ? '税別' : null, '検索時点']
+                              .filter(Boolean)
+                              .join('・')}）
+                          </span>
+                          {shopPriceVariantLabel(p.shopPrice.variant) && (
+                            <span className={`ml-1.5 align-middle font-normal ${badge('neutral')}`}>{shopPriceVariantLabel(p.shopPrice.variant)}</span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <ProductSourceLink product={p} className="mt-1" />
+
+                  {/* バッジは名前の下にまとめる（上に置くと、バッジのないカードと隣どうしでブランド名の高さがずれる） */}
+                  <div className={`mt-1.5 ${cardMetaRow} empty:hidden`}>
+                    <WebSearchBadge product={p} />
+                    {p.isQuasiDrug && (
+                      <span className={badge('brand')}>医薬部外品</span>
+                    )}
+                    {p.fragranceFree && (
+                      <span className={badge('neutral')}>無香料</span>
+                    )}
+                    {p.alcoholFree && (
+                      <span className={badge('neutral')}>アルコールフリー</span>
+                    )}
+                    {p.uvAbsorberFree && (
+                      <span className={badge('neutral')}>紫外線吸収剤フリー</span>
                     )}
                   </div>
+
+                  {sizeOptions.length > 1 && (
+                    <SizeOptionPicker
+                      options={sizeOptions}
+                      selected={sizeOptions.indexOf(p)}
+                      onSelect={(i) => setChosenSize((prev) => ({ ...prev, [group.id]: i }))}
+                      spokenName={spokenName}
+                    />
+                  )}
+
+                  {isAlternatives && <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />}
+
+                  {actives.length > 0 && (
+                    <div className={`mt-1.5 ${activesLine}`}>
+                      <span className="font-semibold">有効成分:</span> {actives.join(', ')}
+                    </div>
+                  )}
+
+                  {p.barcode && (
+                    <div className="mt-2 text-xs text-ink-muted font-mono">
+                      JAN:{p.barcode}
+                    </div>
+                  )}
                 </div>
-                <ProductSourceLink product={p} className="mt-1" />
 
-                {/* バッジは名前の下にまとめる（上に置くと、バッジのないカードと隣どうしでブランド名の高さがずれる） */}
-                <div className="mt-1.5 flex flex-wrap items-center gap-1 empty:hidden">
-                  <WebSearchBadge product={p} />
-                  {p.isQuasiDrug && (
-                    <span className={badge('brand')}>医薬部外品</span>
-                  )}
-                  {p.fragranceFree && (
-                    <span className={badge('neutral')}>無香料</span>
-                  )}
-                  {p.alcoholFree && (
-                    <span className={badge('neutral')}>アルコールフリー</span>
-                  )}
-                  {p.uvAbsorberFree && (
-                    <span className={badge('neutral')}>紫外線吸収剤フリー</span>
-                  )}
-                </div>
-
-                {sizeOptions.length > 1 && (
-                  <SizeOptionPicker
-                    options={sizeOptions}
-                    selected={sizeOptions.indexOf(p)}
-                    onSelect={(i) => setChosenSize((prev) => ({ ...prev, [group.id]: i }))}
-                    spokenName={spokenName}
-                  />
-                )}
-
-                {isAlternatives && <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />}
-
-                {actives.length > 0 && (
-                  <div className={`mt-1.5 ${activesLine}`}>
-                    <span className="font-semibold">有効成分:</span> {actives.join(', ')}
+                {/* 代わりの商品：販売ページ（アフィリエイトのリンク）と Amazon の検索 */}
+                {isAlternatives && (
+                  <div className="mt-3 space-y-1.5">
+                    {/* アフィリエイトでない販売ページは「PR」の上に置く。「PR」の下はどれもアフィリエイトのリンク（Amazon の検索はいつもある） */}
+                    {storeLinks.filter((l) => !l.sponsored).map(storeButton)}
+                    <div className="flex">
+                      <PrBadge />
+                    </div>
+                    {storeLinks.filter((l) => l.sponsored).map(storeButton)}
+                    {/* 検索のリンクは横に並べる（狭い画面では折り返す） */}
+                    <div className="flex flex-wrap gap-x-4">
+                      <a
+                        href={buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'))}
+                        target="_blank"
+                        rel="sponsored noopener noreferrer nofollow"
+                        className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
+                      >
+                        Amazonで探す
+                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                      </a>
+                      {qoo10Url && (
+                        <a
+                          href={qoo10Url}
+                          target="_blank"
+                          rel="sponsored noopener noreferrer nofollow"
+                          className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
+                        >
+                          Qoo10で探す
+                          <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                        </a>
+                      )}
+                      {cosmeUrl && (
+                        <a
+                          href={cosmeUrl}
+                          target="_blank"
+                          rel="sponsored noopener noreferrer nofollow"
+                          className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
+                        >
+                          @cosmeで探す
+                          <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                        </a>
+                      )}
+                      {yahooSearchUrl && (
+                        <a
+                          href={yahooSearchUrl}
+                          target="_blank"
+                          rel="sponsored noopener noreferrer nofollow"
+                          className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
+                        >
+                          Yahoo!ショッピングで探す
+                          <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                        </a>
+                      )}
+                    </div>
                   </div>
                 )}
 
-                {p.barcode && (
-                  <div className="mt-2 text-xs text-ink-muted font-mono">
-                    JAN:{p.barcode}
-                  </div>
-                )}
+                {/* Action Buttons */}
+                <div className={`mt-3.5 ${cardActionsBox}`}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectToAnalyze(p)}
+                    // 同じ文のボタンが並ぶので、読み上げでは商品名を足す（見えている文は先頭に残す）
+                    aria-label={`成分を詳しくチェック（${spokenName}）`}
+                    aria-disabled={busy || undefined}
+                    className={`w-full ${buttonPrimary} ${busyLook}`}
+                  >
+                    <Search className="w-4 h-4" aria-hidden />
+                    <span>成分を<wbr />詳しく<wbr />チェック</span>
+                  </button>
+                  {/* 成分の分からない製品はリストに入れない（比較・組み合わせのチェックに使えない） */}
+                  {hasKnownIngredients(p) && (
+                    <div className={routineActionGrid}>
+                      <button
+                        type="button"
+                        onClick={() => onAddToBad(p)}
+                        aria-label={`肌荒れした（${spokenName}）`}
+                        className={`${routineActionCompact} ${routineAction.bad}`}
+                      >
+                        <AlertTriangle className="w-4 h-4" aria-hidden />
+                        <span>肌荒れ<wbr />した</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddToUsable(p)}
+                        aria-label={`使えている（${spokenName}）`}
+                        className={`${routineActionCompact} ${routineAction.safe}`}
+                      >
+                        <ShieldCheck className="w-4 h-4" aria-hidden />
+                        <span>使えて<wbr />いる</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
-
-              {/* 代わりの商品：販売ページ（アフィリエイトのリンク）と Amazon の検索 */}
-              {isAlternatives && (
-                <div className="mt-3 space-y-1.5">
-                  {/* アフィリエイトでない販売ページは「PR」の上に置く。「PR」の下はどれもアフィリエイトのリンク（Amazon の検索はいつもある） */}
-                  {storeLinks.filter((l) => !l.sponsored).map(storeButton)}
-                  <div className="flex">
-                    <PrBadge />
-                  </div>
-                  {storeLinks.filter((l) => l.sponsored).map(storeButton)}
-                  {/* 検索のリンクは横に並べる（狭い画面では折り返す） */}
-                  <div className="flex flex-wrap gap-x-4">
-                    <a
-                      href={buildAmazonAffiliateUrl(p.brand, p.name, amazonTagFor('alt'))}
-                      target="_blank"
-                      rel="sponsored noopener noreferrer nofollow"
-                      className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
-                    >
-                      Amazonで探す
-                      <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                    </a>
-                    {qoo10Url && (
-                      <a
-                        href={qoo10Url}
-                        target="_blank"
-                        rel="sponsored noopener noreferrer nofollow"
-                        className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
-                      >
-                        Qoo10で探す
-                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                      </a>
-                    )}
-                    {cosmeUrl && (
-                      <a
-                        href={cosmeUrl}
-                        target="_blank"
-                        rel="sponsored noopener noreferrer nofollow"
-                        className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
-                      >
-                        @cosmeで探す
-                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                      </a>
-                    )}
-                    {yahooSearchUrl && (
-                      <a
-                        href={yahooSearchUrl}
-                        target="_blank"
-                        rel="sponsored noopener noreferrer nofollow"
-                        className={`inline-flex min-h-12 items-center gap-1 text-sm ${textLink}`}
-                      >
-                        Yahoo!ショッピングで探す
-                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className={`mt-3.5 ${cardActionsBox}`}>
-                <button
-                  type="button"
-                  onClick={() => onSelectToAnalyze(p)}
-                  // 同じ文のボタンが並ぶので、読み上げでは商品名を足す（見えている文は先頭に残す）
-                  aria-label={`成分を詳しくチェック（${spokenName}）`}
-                  aria-disabled={busy || undefined}
-                  className={`w-full ${buttonPrimary} ${busyLook}`}
-                >
-                  <Search className="w-4 h-4" aria-hidden />
-                  <span>成分を<wbr />詳しく<wbr />チェック</span>
-                </button>
-                {/* 成分の分からない製品はリストに入れない（比較・組み合わせのチェックに使えない） */}
-                {hasKnownIngredients(p) && (
-                  <div className={routineActionGrid}>
-                    <button
-                      type="button"
-                      onClick={() => onAddToBad(p)}
-                      aria-label={`肌荒れした（${spokenName}）`}
-                      className={`${routineActionCompact} ${routineAction.bad}`}
-                    >
-                      <AlertTriangle className="w-4 h-4" aria-hidden />
-                      <span>肌荒れ<wbr />した</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onAddToUsable(p)}
-                      aria-label={`使えている（${spokenName}）`}
-                      className={`${routineActionCompact} ${routineAction.safe}`}
-                    >
-                      <ShieldCheck className="w-4 h-4" aria-hidden />
-                      <span>使えて<wbr />いる</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
       {isAlternatives && (
         <p className="text-xs text-ink-muted">
