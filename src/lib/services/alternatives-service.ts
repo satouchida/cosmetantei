@@ -1,6 +1,6 @@
 import 'server-only';
 import { splitCulprits } from '../culprit-groups';
-import { CulpritIngredient, KnownIngredient, PriceApiCredit, Product, UserRoutineState } from '../types';
+import { CulpritIngredient, KnownIngredient, PriceApiCredit, Product, ShopSearchPriority, UserRoutineState } from '../types';
 import { NEGATION_WORDS } from '../analyzer/japanese-negation';
 import { analyzeProduct } from '../analyzer/ingredient-analyzer';
 import { findMatchingKnownIngredient, labelIngredients } from '../analyzer/ingredient-match';
@@ -26,7 +26,7 @@ import { coversUvAbsorbers, UV_ABSORBERS } from '../analyzer/uv-absorber';
 import { freeOfFlags } from '../analyzer/free-of';
 import { FORM_LABELS_JA, formFromText, FormProfile, formProfile, mostCommonForm, ProductForm, withoutFormWords } from '../analyzer/product-form';
 import { normalizeIngredientName } from '../utils/ingredient-name';
-import { findShopAlternatives, shopFormWord, shopSearchLabel, ShopAlternativeResult, ShopSearchCounts } from './shop-alternatives';
+import { fillsFormGenre, findShopAlternatives, shopFormWord, shopSearchLabel, ShopAlternativeResult, ShopSearchCounts } from './shop-alternatives';
 import { coveredIngredientGroups, findIngredientsInText, inIngredientGroup, INGREDIENT_GROUP_WORDS, standaloneGroupWord } from './chat-replies';
 import { researchAlternativeCandidates } from './web-research';
 import { mineralOilJudge } from './mineral-oil-judge';
@@ -428,42 +428,39 @@ function nonChemicalFindsNothing(category: AlternativeCategory | undefined, avoi
   return category === 'mask' || (category === 'lip' && avoidsFragrance);
 }
 
+/** 検索語を並べる順。2つまでなので、よく書かれる語（「無香料」）を、防腐剤の語や「BGフリー」が押し出さない */
+const SHOP_TERM_ORDER: readonly ShopSearchPriority[] = ['common', 'preservative', 'narrow'];
+
 /**
- * お店の検索語に足す決まった語（お店の商品名によく書かれる語だけ。多すぎると結果が減る）。
+ * お店の検索語に足す決まった語（成分DBの shopSearch。多すぎると結果が減るので2つまで）。
+ * 防腐剤の語があれば、商品名にあまり書かれない語（narrow）は足さない。足すと1回目がほとんど見つからず、1回だけの探し直しを
+ * その語を外すことに使うので、「パラベンフリー」だけの検索か「防腐剤フリー」への広げ直しのどちらかができなくなる
  * scripts/eval-alternatives.mts も、本番と同じ語で測るためにこれを使う
  */
 export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid' | 'category'>): string[] {
-  const terms = new Set<string>();
-  // 防腐剤の語は最後（2つまでなので、「無香料」「アルコールフリー」を押し出さない）
-  const preservativeTerms = new Set<string>();
   // 成分DBに無い語（「シリコン」）は、書かれた語に「フリー」（お店の商品名に多い言い方）。書かれた語を先に
-  for (const word of req.unknownAvoid ?? []) terms.add(`${word}フリー`);
+  const unknown = (req.unknownAvoid ?? []).map((word) => `${word}フリー`);
   const isFragrance = (k: KnownIngredient) => k.category === 'fragrance' || k.category === 'essential_oil';
   const skipNonChemical = nonChemicalFindsNothing(req.category, req.known.some(isFragrance));
-  for (const k of req.known) {
-    if (isFragrance(k)) terms.add('無香料');
-    else if (k.id === 'ethanol' || k.category === 'drying_alcohol') terms.add('アルコールフリー');
-    // 酸化亜鉛・酸化チタンを避けるときも「ノンケミカル」。外すとエタノールの多いスプレーばかりになり、確かめられる商品が減った
-    // （docs/plans/mineral-filter-terms-and-list-dedupe.md「Step 3」）
+  const searched = req.known
     // 語を足さないときも、紫外線吸収剤を含む商品は成分の確認で外す
-    else if (k.category === 'uv_filter') {
-      if (!skipNonChemical) terms.add('ノンケミカル');
-    }
-    // お店の商品名に多い言い方（docs/plans/mineral-oil-avoid-request.md「Step 2」）
-    else if (k.id === 'mineral_oil') terms.add('鉱物油フリー');
-    else if (k.id === 'parabens') preservativeTerms.add('パラベンフリー');
-    else if (k.id === 'phenoxyethanol') preservativeTerms.add('フェノキシエタノールフリー');
-    else if (k.category === 'preservative') preservativeTerms.add('防腐剤フリー');
-  }
-  return [...new Set([...terms, ...preservativeTerms])].slice(0, 2);
+    .filter((k) => !(skipNonChemical && k.category === 'uv_filter'))
+    .flatMap((k) => k.shopSearch ?? []);
+  const hasPreservative = searched.some((s) => s.priority === 'preservative');
+  const order = hasPreservative ? SHOP_TERM_ORDER.filter((priority) => priority !== 'narrow') : SHOP_TERM_ORDER;
+  const known = order.flatMap((priority) => searched.filter((s) => s.priority === priority).map((s) => s.term));
+  return [...new Set([...unknown, ...known])].slice(0, 2);
 }
 
 /**
  * お店に送る決まった語。成分の語（shopTerms）と、形の語（日焼け止め・洗顔料・クリームで、検索の名前に形が無いとき）。
- * 合わせて2つまでで、形の語は成分の語の2つ目と入れ替える
+ * 合わせて2つまでで、形の語は成分の語の2つ目と入れ替える。
+ * 商品名にあまり書かれない語（narrow）は、足りないときに語を外して探し直せるときだけ使う。background の検索は探し直さず、
+ * クレンジング（ジェルと分かっているものを除く）は、1回だけの探し直しをジェルのジャンルに使う（ふつうのジャンルを語なしで探せなくなる）
  */
-function shopWordsFor(req: AlternativeRequest): string[] {
-  const terms = shopTerms(req);
+function shopWordsFor(req: AlternativeRequest, background: boolean): string[] {
+  const noNarrow = background || (!!req.category && fillsFormGenre(req.category, req.subKind, req.profile?.form));
+  const terms = shopTerms(noNarrow ? { ...req, known: req.known.filter((k) => k.shopSearch?.priority !== 'narrow') } : req);
   const form = req.category && shopFormWord(req.category, req.subKind, req.profile?.form);
   return form ? [...terms.slice(0, 1), form] : terms;
 }
@@ -592,7 +589,7 @@ export async function findAlternatives(
   limit = DEFAULT_LIMIT,
   { background = false }: { background?: boolean } = {}
 ): Promise<AlternativeResult> {
-  const terms = shopWordsFor(req);
+  const terms = shopWordsFor(req, background);
   // アプリの種類に無い種類の語（「下地」）は、商品ごとに AI がその種類かを判定する（判定が「当たる」商品だけを出す）
   const kindWord = background ? undefined : req.kindWord;
   let saved = 0;
