@@ -23,7 +23,7 @@ async function listedGroups() {
   return ingredientGroups().map((g) => ({ ...g, ingredients: g.ingredients.map((i) => ({ ...i, aliases: labelNames(i) })) }));
 }
 
-test('390. Ingredient page CTAs: every page opens / with its own ingredient in the composer, in a form the chat reads as that ingredient, or with the sample', async () => {
+test('391. Ingredient page CTAs: every page opens / with its own ingredient in the composer, in a form the chat reads as that ingredient, or with the sample', async () => {
   const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
   const { readCampaignLink, ingredientQueryPath, MAX_CAMPAIGN_QUERY_LENGTH } = await import('../../src/lib/campaign-link');
   const { askedIngredients } = await import('../../src/lib/services/chat-replies');
@@ -33,7 +33,7 @@ test('390. Ingredient page CTAs: every page opens / with its own ingredient in t
     assert.strictEqual(links.length, 2, id);
     const [primary, sample] = links;
     assert.ok(primary.query && !primary.sample, id);
-    assert.deepStrictEqual(sample, { sample: true, query: null }, id);
+    assert.deepStrictEqual(sample, { sample: true, label: false, query: null }, id);
     // 案内の文は、入力欄に入る名前と同じ
     assert.ok(visibleText(pages().html[`/ingredients/${id}`]).replaceAll('\n', '').includes(`「${primary.query}」を入力欄に入れて`), id);
     // 送信したとき、その成分の質問として答える（「ナイアシンアミド（ビタミンB3）」のままだと商品を探す）
@@ -48,7 +48,7 @@ test('390. Ingredient page CTAs: every page opens / with its own ingredient in t
   for (const path of ['/ingredients', '/about']) assert.deepStrictEqual(campaignHrefs(pages().html[path]), [], path);
 });
 
-test('391. Ingredient index: search input, label names in visible text and all ingredients in the static HTML', async () => {
+test('392. Ingredient index: search input, label names in visible text and all ingredients in the static HTML', async () => {
   const { KNOWN_INGREDIENTS } = await import('../../src/lib/data/ingredients-db');
   const html = pages().html['/ingredients'];
   assert.match(html, /<label for="ingredient-search"[^>]*>成分を検索<\/label>/);
@@ -59,7 +59,7 @@ test('391. Ingredient index: search input, label names in visible text and all i
   assert.strictEqual([...html.matchAll(/<h2 id="category-/g)].length, 11);
 });
 
-test('392. Ingredient search: Japanese, English and label names match across kana, width and case; clearing restores everything', async () => {
+test('393. Ingredient search: Japanese, English and label names match across kana, width and case; clearing restores everything', async () => {
   const { filterIngredientGroups, listedAliases, withoutPendingRomaji, MAX_LISTED_ALIASES } = await import('../../src/lib/ingredient-search');
   const groups = await listedGroups();
   const found = (query: string) => filterIngredientGroups(groups, query).flatMap((g) => g.ingredients);
@@ -88,7 +88,7 @@ test('392. Ingredient search: Japanese, English and label names match across kan
   assert.strictEqual(withoutPendingRomaji('phenoxy'), 'phenoxy');
 });
 
-test('393. Profile links in results: only ingredients in the database link to their page, in a new tab', async () => {
+test('394. Profile links in results: only ingredients in the database link to their page, in a new tab', async () => {
   const { performDifferentialAnalysis } = await import('../../src/lib/analyzer/differential-analysis');
   const { analyzeProduct } = await import('../../src/lib/analyzer/ingredient-analyzer');
   const bad: Product = {
