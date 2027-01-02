@@ -69,6 +69,35 @@ export const wrapBarText = 'min-w-0 break-keep text-balance [overflow-wrap:anywh
 /** タップ領域の最小：文字の大きさによらず 48px */
 export const touchTarget = 'min-h-[48px] min-w-[48px]';
 
+// チャットのカードの文字（商品名・お店の名前・説明・出典）：文字を 200% にしても省略記号や行数の制限で切らずに、
+// 全文を折り返す（WCAG 1.4.4。容量・詰替用・セット数が名前の最後にあることが多い）
+/** カードの文字：全文を折り返す。長い英数字も箱の中で切れる */
+export const cardText = 'min-w-0 [overflow-wrap:anywhere]';
+/** カードの商品名：語の途中では切らず、空白・句読点の位置で折り返す（入らない幅のときだけ文字の間で切れる） */
+export const cardTitleText = `${cardText} break-keep`;
+/** ブランド名・出典とバッジの行：1行に入らなければ、バッジを次の行へ送る（文字をつぶさない） */
+export const cardMetaRow = 'flex flex-wrap items-center gap-1';
+
+// 商品のカードと価格の行の並べ方は、画面ではなく入れ物の幅を rem で測って決める（文字を大きくすると自動で縦に積む）。
+// 入れ物（…Box・offerList）と中身（cardGrid・offerRow…）は必ず組で使う（入れ物が無いと、いつも縦に積む）
+/** cardGrid の入れ物 */
+export const cardGridBox = '@container/cards';
+/** 商品のカードを並べる枠：入れ物が 30rem 以上なら2列、狭ければ1列。cardGridBox の中に置くこと */
+export const cardGrid = 'grid grid-cols-1 @min-[30rem]/cards:grid-cols-2 gap-3';
+/** 価格の一覧（offerRow の入れ物） */
+export const offerList = '@container/offers space-y-2';
+/**
+ * 価格の1件。offerList の中に置くこと。28rem 以上なら文字の右に「PR」とボタン、狭ければ縦に積む。
+ * 広くても、長い商品名が1行に入らない行だけは「PR」とボタンを次の行へ送る（文字を細い列に押し込まない）
+ */
+export const offerRow =
+  'flex flex-col justify-between gap-3 @min-[28rem]/offers:flex-row @min-[28rem]/offers:flex-wrap @min-[28rem]/offers:items-center';
+/** offerRow の「PR」とボタン。横に並べるときは、どの行でも右にそろえる */
+export const offerActions =
+  'flex flex-col items-start gap-2 @min-[28rem]/offers:flex-row @min-[28rem]/offers:items-center @min-[28rem]/offers:ml-auto';
+/** offerActions のボタンの幅：縦に積むときは幅いっぱい */
+export const offerButtonWidth = 'w-full @min-[28rem]/offers:w-auto';
+
 /** 文中のリンク */
 export const textLink = 'underline underline-offset-2 text-sage-700 hover:text-sage-900';
 
