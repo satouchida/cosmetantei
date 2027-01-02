@@ -8,6 +8,7 @@ import { shownProductLabel } from '@/lib/display-brand';
 import { AmazonAlternativeCard } from './AmazonAlternativeCard';
 import { PairFindingList } from './PairFindingList';
 import { MedicalNotice } from './MedicalNotice';
+import { IngredientProfileLink } from './IngredientProfileLink';
 import { badge, buttonPrimary, card, panel, riskBadge, riskOf } from '../ui/design';
 import { isSampleProduct, SAMPLE_NOTE } from '@/lib/sample-routine';
 
@@ -69,6 +70,7 @@ function CulpritItem({ culprit: c, rank }: { culprit: CulpritIngredient; rank?: 
       <p className="text-xs text-ink-muted bg-surface-container-low px-2 py-1.5 rounded-lg">
         <span className="font-semibold text-ink">含まれる肌荒れ製品:</span> {c.foundInProducts.join(', ')}
       </p>
+      {c.ingredientId && <IngredientProfileLink id={c.ingredientId} name={c.nameJa} />}
     </li>
   );
 }

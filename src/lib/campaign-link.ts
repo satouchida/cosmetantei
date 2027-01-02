@@ -10,6 +10,21 @@
 /** 入力欄に入れる語の上限（商品名・成分の話題が入る長さ。長いリンクの文をそのまま送らせない） */
 export const MAX_CAMPAIGN_QUERY_LENGTH = 100;
 
+/** サンプルの比較をすぐに出すリンク */
+export const SAMPLE_PATH = '/?sample=1';
+
+/**
+ * 成分のページのリンクで入力欄に入れる、成分の名前。かっこの中の別名は除く
+ * （「ナイアシンアミド（ビタミンB3）」のまま送ると、チャットが成分の名前と分からず商品を探すことがある）
+ */
+export function ingredientQueryName(ingredientName: string): string {
+  const name = ingredientName.replace(/\s*（[^（）]*）|\s+\([^()]*\)/g, '').trim() || ingredientName;
+  return [...name].slice(0, MAX_CAMPAIGN_QUERY_LENGTH).join('');
+}
+
+/** その成分の名前を入力欄に入れてトップ画面を開くリンク */
+export const ingredientQueryPath = (ingredientName: string): string => `/?q=${encodeURIComponent(ingredientQueryName(ingredientName))}`;
+
 /** 読んだらアドレスから消すパラメーター */
 export const CAMPAIGN_PARAMS = ['sample', 'q'] as const;
 

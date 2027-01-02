@@ -92,7 +92,7 @@ export default async function IngredientPage({ params }: Props) {
           </section>
         )}
         <NonMedicalNotice />
-        <CompareCallToAction />
+        <CompareCallToAction ingredientName={ingredient.nameJa} />
         <section>
           <h2>出典</h2>
           <ul className="list-none text-sm [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center [&_a]:py-1.5 [&_a]:text-primary [&_a]:underline [&_a]:[overflow-wrap:anywhere]">
