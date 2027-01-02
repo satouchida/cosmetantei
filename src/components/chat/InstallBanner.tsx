@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { Copy, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { buttonPrimaryCompact, buttonSecondaryCompact } from '../ui/design';
 import { ManualCopyField } from '../ui/ManualCopyField';
@@ -18,6 +18,7 @@ import {
 } from '@/lib/client/install-prompt';
 import { routineHandoff, type RoutineHandoff } from '@/lib/routine-handoff';
 import type { RoutineSnapshot } from '@/lib/routine-share';
+import { isPersistable } from '@/lib/usable-products';
 
 interface InstallBannerProps {
   /** 比較の結果が出た・コスメを登録した（それまでは出さない） */
@@ -50,6 +51,11 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({
   const method = forceMethod ?? detected;
   const visible = reached && !!method && (!off || !!forceMethod);
   const hasProducts = !!snapshot && (snapshot.badProducts.length > 0 || snapshot.usable.length > 0);
+  const hasBad = !!snapshot && snapshot.badProducts.length > 0;
+  /** 画像とリンクに、肌荒れしたコスメの名前が入る（入力・撮影した商品などは入らない） */
+  const movesBad = !!snapshot && snapshot.badProducts.some(isPersistable);
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
   // 作ったリンクと、そのときのリスト（リストが変わったら作り直す。前のリストのリンク・コピー状態は出さない）
   const [made, setMade] = useState<{ snapshot: RoutineSnapshot; handoff: RoutineHandoff } | null>(null);
   const [copied, setCopied] = useState<{ snapshot: RoutineSnapshot | undefined; url: string; ok: boolean } | null>(null);
@@ -117,48 +123,62 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({
           </ol>
           <p className="text-xs">いまのリストは、ホーム画面から開いたときに引き継がれないことがあります。</p>
           {handoff && handoff.kind !== 'empty' && (
-            <div className="space-y-2">
-              {handoff.kind === 'link' ? (
-                <>
-                  {/* ホーム画面から開いた画面にはアドレス欄が無く、リンクを貼り付けられない。移すのは画像、リンクは Safari で開く控え */}
-                  <p className="text-xs">
-                    移すには、「読み込み用のデータ」を入れた画像を保存し、ホーム画面から開いた比較リストの「保存した画像から読み込む」で読み込んでください。
-                  </p>
-                  {onOpenExport && <ExportButton onClick={onOpenExport} primary />}
-                  <p className="text-xs">
-                    控えのリンクは Safari で開くと読み込めますが、ホーム画面から開いた画面では使えません。画像とリンクには肌荒れしたコスメの名前も入るので、ほかの人には送らないでください。
-                  </p>
-                  <button type="button" onClick={() => void copyLink(handoff.url)} className={buttonSecondaryCompact}>
-                    <Copy className="w-5 h-5" aria-hidden />
-                    <span>控えの<wbr />リンクをコピー</span>
-                  </button>
-                  <p role="status" className={linkCopy ? 'text-xs' : 'sr-only'}>
-                    {linkCopy?.ok === true
-                      ? 'コピーしました。メモなどに控えておくと、あとから Safari で開いてリストを読み込めます。'
-                      : linkCopy?.ok === false
-                        ? 'コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。'
-                        : null}
-                  </p>
-                  {linkCopy?.ok === false && <ManualCopyField value={handoff.url} label="控えのリンク" />}
-                </>
-              ) : handoff.kind === 'non_catalog_only' ? (
-                <>
-                  <p className="text-xs">
-                    いまのリストには、リンクで移せるコスメがありません。画像からもリストは読み込めないので、必要なら画像で残してから、ホーム画面から開いたあともう一度登録してください。
-                  </p>
-                  {onOpenExport && <ExportButton onClick={onOpenExport} />}
-                </>
-              ) : (
-                <>
-                  <p className="text-xs">
-                    {handoff.tooLarge ? 'リストが多く、リンクに入りきりません。' : 'このブラウザでは、リストを移すリンクを作れません。'}
-                    画像で保存してから、ホーム画面から開いた比較リストの「保存した画像から読み込む」で読み込んでください。
-                  </p>
-                  {onOpenExport && <ExportButton onClick={onOpenExport} primary />}
-                </>
-              )}
-              <Excluded count={handoff.excluded} />
-            </div>
+            <>
+              {/* 開くまで隠す（小さい画面で会話を隠さない） */}
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={panelId}
+                onClick={() => setOpen((o) => !o)}
+                className="min-h-11 rounded-lg font-semibold text-sage-800 underline underline-offset-2 hover:bg-emerald-100"
+              >
+                {handoff.kind === 'non_catalog_only' ? 'リストについて' : 'リストを移す方法'}
+              </button>
+              <div id={panelId} hidden={!open} className="space-y-2 max-h-[45dvh] overflow-y-auto">
+                {handoff.kind === 'non_catalog_only' ? (
+                  <>
+                    <p className="text-xs">
+                      いまのリストには、リンクで移せるコスメがありません。画像からもリストは読み込めないので、ホーム画面から開いたあともう一度登録してください。
+                      {hasBad && '肌荒れしたコスメの名前は画像にも残らないので、必要ならメモしておいてください。'}
+                    </p>
+                    {onOpenExport && <ExportButton onClick={onOpenExport} />}
+                  </>
+                ) : (
+                  <>
+                    {/* ホーム画面から開いた画面にはアドレス欄が無く、リンクを貼り付けられない。移すのは画像、リンクは Safari で開く控え */}
+                    <p className="text-xs">
+                      {handoff.kind === 'image' &&
+                        (handoff.tooLarge ? 'リストが多く、リンクに入りきりません。' : 'このブラウザでは、リストを移すリンクを作れません。')}
+                      「読み込み用のデータ」を入れた画像を保存し、ホーム画面から開いた比較リストの「保存した画像から読み込む」で読み込んでください。
+                      {handoff.kind === 'link' && '控えのリンクは、Safari で開いたときだけ使えます。'}
+                    </p>
+                    <p className="text-xs">
+                      {movesBad ? '肌荒れしたコスメの名前も入るので' : '登録したコスメの名前が入るので'}、ほかの人には送らないでください。
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {onOpenExport && <ExportButton onClick={onOpenExport} primary />}
+                      {handoff.kind === 'link' && (
+                        <button type="button" onClick={() => void copyLink(handoff.url)} className={buttonSecondaryCompact}>
+                          <Copy className="w-5 h-5" aria-hidden />
+                          <span>控えの<wbr />リンクをコピー</span>
+                        </button>
+                      )}
+                    </div>
+                    {handoff.kind === 'link' && (
+                      <p role="status" className={linkCopy ? 'text-xs' : 'sr-only'}>
+                        {linkCopy?.ok === true
+                          ? 'コピーしました。メモなどに控えておくと、あとから Safari で開いてリストを読み込めます。'
+                          : linkCopy?.ok === false
+                            ? 'コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。'
+                            : null}
+                      </p>
+                    )}
+                    {handoff.kind === 'link' && linkCopy?.ok === false && <ManualCopyField value={handoff.url} label="控えのリンク" />}
+                  </>
+                )}
+                <Excluded count={handoff.excluded} />
+              </div>
+            </>
           )}
         </div>
       )}

@@ -219,12 +219,16 @@ test('381. Install banner: only after a comparison or an added product, never in
   assert.doesNotMatch(pages().html['banner-ios-empty'], /控えの|画像で保存・共有/);
   const iosLink = pages().html['banner-ios-link'];
   // 主な操作は画像（リンクはホーム画面から開いた画面に貼り付けられない）。リンクは控えで、送らないよう注意を書く
-  assert.match(iosLink, /「保存した画像から読み込む」で読み込んでください[\s\S]*画像で保存・共有[\s\S]*控えの<wbr\/>リンクをコピー/);
+  assert.match(iosLink, /「読み込み用のデータ」を入れた画像を保存[\s\S]*「保存した画像から読み込む」で読み込んでください[\s\S]*画像で保存・共有[\s\S]*控えの<wbr\/>リンクをコピー/);
   const [imageButton, linkButton] = iosLink.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*(?:画像で保存・共有|リンクをコピー)/g)!;
   assert.match(imageButton, /bg-primary/);
   assert.doesNotMatch(linkButton, /bg-primary/);
-  assert.match(iosLink, /ホーム画面から開いた画面では使えません/);
-  assert.match(iosLink, /肌荒れしたコスメの名前も入るので、ほかの人には送らないでください/);
+  assert.match(iosLink, /控えのリンクは、Safari で開いたときだけ使えます/);
+  // 小さい画面で会話を隠さないよう、移す方法は開くまで隠す
+  assert.match(iosLink, /aria-expanded="false"[^>]*>リストを移す方法<\/button><div id="[^"]+" hidden=""/);
+  // 注意は、実際に入る名前に合わせる
+  assert.match(iosLink, /登録したコスメの名前が入るので、ほかの人には送らないでください/);
+  assert.match(pages().html['banner-ios-link-bad'], /肌荒れしたコスメの名前も入るので、ほかの人には送らないでください/);
   assert.match(iosLink, /role="status"/);
   assert.match(iosLink, /（1点）は移せません/);
   const iosNonCatalog = pages().html['banner-ios-non-catalog'];
@@ -235,6 +239,7 @@ test('381. Install banner: only after a comparison or an added product, never in
   const iosImage = pages().html['banner-ios-image'];
   assert.doesNotMatch(iosImage, /控えの/);
   assert.match(iosImage, /リストが多く、リンクに入りきりません/);
+  assert.match(iosImage, /「読み込み用のデータ」を入れた画像を保存[\s\S]*ほかの人には送らないでください/);
   assert.match(iosImage, /画像で保存・共有/);
   assert.match(iosImage, /（1点）は移せません/);
 

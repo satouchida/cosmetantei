@@ -22,6 +22,7 @@ async function main() {
   const { default: IngredientsPage } = await import('../src/app/ingredients/page');
   const ingredient = await import('../src/app/ingredients/[id]/page');
   const { InstallBanner } = await import('../src/components/chat/InstallBanner');
+  const { SAMPLE_BAD } = await import('../src/lib/sample-routine');
 
   const html: Record<string, string> = {
     '/': renderToStaticMarkup(<HomePage />),
@@ -38,6 +39,15 @@ async function main() {
         forceMethod="ios-safari"
         onOpenExport={() => {}}
         forceHandoff={{ kind: 'link', url: 'https://cosmetantei.app/#r=test', excluded: 1 }}
+      />
+    ),
+    'banner-ios-link-bad': renderToStaticMarkup(
+      <InstallBanner
+        reached
+        forceMethod="ios-safari"
+        snapshot={{ badProducts: [{ ...SAMPLE_BAD[0], id: 'obf_own' }], usable: [] }}
+        onOpenExport={() => {}}
+        forceHandoff={{ kind: 'link', url: 'https://cosmetantei.app/#r=test', excluded: 0 }}
       />
     ),
     'banner-ios-non-catalog': renderToStaticMarkup(
