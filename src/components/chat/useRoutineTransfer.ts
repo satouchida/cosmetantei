@@ -217,12 +217,15 @@ export function useRoutineTransfer({
   // 下の effect が使う、最初の描画の showToast（ChatContainer にあったときと同じ。state の setter と ref だけを使うので、
   // どの描画のものでも同じ働き）。引数で受け取ると eslint には変わりうる値に見えるので、ref に入れて渡す
   const firstShowToastRef = useRef(showToast);
+  // 共有のリンクで開いたか（下の effect が # の後ろをアドレスから消すので、ChatContainer の effect はアドレスでは分からない）
+  const openedFromShareLinkRef = useRef(false);
   // 共有のリンク（https://cosmetantei.app/#r=...）で開いたら、読み込むか確かめる。リンクの部分はアドレスから消す。
   // 開いているページでリンクを押したとき（# の後ろだけが変わり、読み込み直さない）も同じ
   useEffect(() => {
     const onHash = () => {
       const fragment = shareFragment(window.location.hash);
       if (!fragment) return;
+      openedFromShareLinkRef.current = true;
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
       void decodeShareFragment(fragment, currentTime()).then((snapshot) => {
         if (snapshot && !isEmptySnapshot(snapshot)) setRoutineImport({ snapshot, namesOnly: true });
@@ -246,5 +249,6 @@ export function useRoutineTransfer({
     handleImportImage,
     importFromFragment,
     applyImport,
+    openedFromShareLinkRef,
   };
 }
