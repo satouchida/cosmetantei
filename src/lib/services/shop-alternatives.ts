@@ -1,6 +1,7 @@
 import 'server-only';
 import { CulpritIngredient, PriceApiCredit, Product } from '../types';
 import { COSMETICS_DATABASE, isShareable } from '../data/cosmetics-db';
+import { KNOWN_INGREDIENTS } from '../data/ingredients-db';
 import { AlternativeGateReason, alternativeCautions, alternativeGateReason, withAlternativeCautions } from '../analyzer/alternative-gate';
 import { AlternativeCategory, CATEGORY_LABELS_JA, candidateSubKind, categoryFromText, SubKind, subKindFit, subKindFromText } from '../analyzer/product-category';
 import { bestFormSimilarity, FORM_LABELS_JA, FormProfile, formFromText, formProfile, formSimilarity, hasFormProfile, ProductForm } from '../analyzer/product-form';
@@ -767,23 +768,23 @@ function addCounts<T>(a: T, b: T): T {
   return Object.fromEntries(Object.entries(a as object).map(([k, v]) => [k, addCounts(v, (b as Record<string, unknown>)[k])])) as T;
 }
 
-/** 防腐剤の検索語を1段広くした語（フェノキシエタノールフリー・パラベンフリー → 防腐剤フリー、防腐剤フリー → 語を外す）。無ければ null */
-const SPECIFIC_PRESERVATIVE_TERMS = new Set(['フェノキシエタノールフリー', 'パラベンフリー']);
-const BROAD_PRESERVATIVE_TERM = '防腐剤フリー';
+/** 検索語 → 足りないときの1段広い語（成分DBの shopSearch。null は語を外す）。広げない語は入れない */
+const BROADER_TERMS = new Map<string, string | null>(
+  KNOWN_INGREDIENTS.flatMap(({ shopSearch: { term, broaderTerm } }) => (broaderTerm === undefined ? [] : [[term, broaderTerm] as const]))
+);
 
-function preservativeFallbackTerms(terms: readonly string[]): string[] | null {
-  if (terms.some((t) => SPECIFIC_PRESERVATIVE_TERMS.has(t))) {
-    return [...new Set(terms.map((t) => (SPECIFIC_PRESERVATIVE_TERMS.has(t) ? BROAD_PRESERVATIVE_TERM : t)))];
-  }
-  if (terms.includes(BROAD_PRESERVATIVE_TERM)) {
-    return terms.filter((t) => t !== BROAD_PRESERVATIVE_TERM);
-  }
-  return null;
+/**
+ * 検索語を1段広くした語（フェノキシエタノールフリー・パラベンフリー → 防腐剤フリー、防腐剤フリー・BGフリー → 語を外す）。
+ * 広げられる語はまとめて広げ、ほかの語（「無香料」・形の語・成分DBに無い語）は残す。広げられる語が無ければ null
+ */
+function broaderShopTerms(terms: readonly string[]): string[] | null {
+  if (!terms.some((t) => BROADER_TERMS.has(t))) return null;
+  return [...new Set(terms.flatMap((t) => (BROADER_TERMS.has(t) ? (BROADER_TERMS.get(t) ?? []) : t)))];
 }
 
 /**
  * お店の代わりの商品を探す。
- * - 防腐剤の検索語があり、注意の無い商品が limit 件に足りなければ、1段広い語（防腐剤フリー、または種類だけ）で
+ * - 広げられる検索語（防腐剤・BGフリー等）があり、注意の無い商品が limit 件に足りなければ、1段広い語（防腐剤フリー、または種類だけ）で
  *   もう1回だけ無料のお店検索を試し、それでも足りない分だけ、1回目の候補の有料の JAN コード調べへ進む
  * - 形のジャンル（formGenres）があれば：
  *   - 形の分かる製品は、その形のジャンルがあれば、楽天はそこだけで探す
@@ -797,16 +798,17 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   const form = input.profile?.form;
   const formGenre = form ? search?.formGenres?.[form] : undefined;
   const fillGenre = search?.fillForm ? search.formGenres?.[search.fillForm] : undefined;
-  const fallbackTerms = preservativeFallbackTerms(input.terms);
-  const canPreservativeFallback = !input.background && fallbackTerms !== null && isRakutenApiConfigured();
+  const fallbackTerms = broaderShopTerms(input.terms);
+  const canBroaden = !input.background && fallbackTerms !== null && isRakutenApiConfigured();
   // 1段広い語の無料の検索。1回目の有料の調べものの前に行い、足りない分だけを調べる（1回目の候補の調べものをなくさない）
   const extra: { round?: Awaited<ReturnType<typeof searchShops>> } = {};
+  const checkedListings = new Set<string>();
   const searchBroader = async (shown: Product[], missing: number): Promise<Product[]> => {
     await wait(input.shopCallIntervalMs ?? API_INTERVAL_MS);
     const result = await searchShops(
       { ...input, terms: fallbackTerms ?? [], limit: missing, allowPaidLookups: false },
       // 形の分からない製品で形のジャンル（fillForm）があれば、足す検索と同じにそこを探す（検索は合わせて1回だけ）
-      { rakuten: formGenre ?? fillGenre ?? search?.genre?.rakuten, yahoo: search?.genre?.yahoo, shown }
+      { rakuten: formGenre ?? fillGenre ?? search?.genre?.rakuten, yahoo: search?.genre?.yahoo, shown, checkedListings }
     );
     extra.round = result;
     return result.products;
@@ -814,7 +816,7 @@ export async function findShopAlternatives(input: ShopAlternativeInput): Promise
   const { yahooItems, rakutenFailed, ...first } = await searchShops(input, {
     rakuten: formGenre ?? search?.genre?.rakuten,
     yahoo: search?.genre?.yahoo,
-    ...(canPreservativeFallback && { beforePaid: searchBroader }),
+    ...(canBroaden && { beforePaid: searchBroader, checkedListings }),
   });
   const broader = extra.round;
   if (broader) {
@@ -865,11 +867,19 @@ interface ShopRound {
   /** もう出すと決めた商品（1回目の検索の結果）。同じ出品・同じ名前・同じ全成分の候補は重複として外す */
   shown?: Product[];
   /**
+   * この依頼で確かめた出品（listingId）。広い語の検索は1回目と同じ出品を返すことが多いので、確かめ直さず、数にも入れない
+   * （返答の「〇件を確かめました」が多くならないように）
+   */
+  checkedListings?: Set<string>;
+  /**
    * 有料の調べものの前に、無料でもう1回探す。渡すのは、ここまでに見つけた商品と足りない数。返すのは、その検索で出す商品
    * （同じ製品は調べず、その分だけ調べる数を減らす）。足りているとき・楽天の検索が失敗したときは呼ばない
    */
   beforePaid?: (shown: Product[], missing: number) => Promise<Product[]>;
 }
+
+/** 出品を見分ける値（お店と商品コード） */
+const listingId = (item: ShopItem) => `${item.shopId}:${item.code}`;
 
 /** 1回の検索。yahooItems：Yahoo! が返した商品（足す検索のリンクに使う） / rakutenFailed：楽天の検索が失敗した（続けて呼ばない） */
 async function searchShops(
@@ -882,15 +892,23 @@ async function searchShops(
   const keyword = [label, ...input.terms].join(' ');
   // 楽天を続けて呼ぶとき（下の 2b）に、前の呼び出しから間をあけるため
   let rakutenCalledAt = Date.now();
-  const [rakuten, yahoo] = await Promise.all([
+  const [rakutenAll, yahooAll] = await Promise.all([
     // 終わった時刻から数える（429 で一度やり直したときも、次の呼び出しを続けて送らない）
     rakutenItemSearch(keyword, { caption: true, genreId: round.rakuten, background: input.background }).finally(() => {
       rakutenCalledAt = Date.now();
     }),
     round.yahooItems ? undefined : yahooItemSearch(keyword, { genreCategoryId: round.yahoo, background: input.background }),
   ]);
+  const checkedBefore = new Set(round.checkedListings);
+  const unseen = (list: ShopItem[] | null | undefined) => list && list.filter((item) => !checkedBefore.has(listingId(item)));
+  const rakuten = unseen(rakutenAll);
+  const yahoo = unseen(yahooAll);
+  const markChecked = (item: ShopItem) => {
+    counts.checked++;
+    round.checkedListings?.add(listingId(item));
+  };
   counts.fetched = { rakuten: rakuten?.length ?? 0, yahoo: yahoo?.length ?? 0 };
-  const yahooItems = round.yahooItems ?? yahoo ?? [];
+  const yahooItems = round.yahooItems ?? yahooAll ?? [];
   const rakutenFailed = rakuten === null;
   if (!rakuten && !yahoo) return { status: 'unavailable', products: [], credits: [], counts, yahooItems, rakutenFailed };
   const drop = (reason: ShopDropReason, item: ShopItem) => {
@@ -1086,7 +1104,7 @@ async function searchShops(
     await input.prepareCheck?.(read.flatMap(({ product }) => (product && worthJudging(product) ? [product] : [])));
     for (const { item, product } of read) {
       if (enough()) break;
-      counts.checked++;
+      markChecked(item);
       if (product) consider(product, item);
       // 説明に全成分が無い楽天の商品は、JAN コードがあれば後で調べる
       else if (!savedFor.has(item) && item.janCode) unchecked.push(item);
@@ -1097,7 +1115,7 @@ async function searchShops(
   // 無料の確かめの上限とは別に数えるので、上の確かめで上限まで使っても、Yahoo! の JAN コードの商品は有料の調べものに届く
   if (!enough()) {
     for (const item of rest) {
-      counts.checked++;
+      markChecked(item);
       if (item.janCode) unchecked.push(item);
       else drop('noList', item);
     }

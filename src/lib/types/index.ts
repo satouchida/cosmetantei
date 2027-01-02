@@ -30,6 +30,25 @@ export type IngredientCategory =
   | 'moisturizer'        // 保湿成分（ヒアルロン酸、グリセリン等）
   | 'other';
 
+/**
+ * お店の検索語に足す「〇〇フリー」の語の並べる順（検索語は2つまでなので、先のものが残る）
+ * - common: お店の商品名によく書かれる語（無香料・アルコールフリー等）
+ * - preservative: 防腐剤の語（common を押し出さない）
+ * - narrow: 商品名にあまり書かれない語（BGフリー等。ほかの語を押し出さない）
+ */
+export type ShopSearchPriority = 'common' | 'preservative' | 'narrow';
+
+/** その成分を避けるときの、お店の検索語 */
+export interface ShopSearchTerm {
+  term: string;
+  priority: ShopSearchPriority;
+  /**
+   * 注意の無い商品が足りないとき、1回だけ代わりに使う広い語。null は語を外す（種類だけで探す）。
+   * 無ければ広げない（よく書かれる語）。同じ term の項目は、同じ値にする
+   */
+  broaderTerm?: string | null;
+}
+
 export interface KnownIngredient {
   id: string;
   nameJa: string;
@@ -45,6 +64,8 @@ export interface KnownIngredient {
   reviewedAt?: string;
   /** AI の評価・解説の根拠の種類（AI が書いたもの。id が ai_ の項目だけ） */
   evidenceJa?: string;
+  /** お店の検索語。成分DBの項目では必須 */
+  shopSearch?: ShopSearchTerm;
 }
 
 export interface ReferenceLink {
