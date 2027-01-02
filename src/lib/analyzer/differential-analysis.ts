@@ -165,6 +165,7 @@ function culpritsOf(candidateMap: Map<string, CulpritCandidate>, safeProducts: P
     // 既知DBに無い成分もルール推論で評価し、単品分析と同じリスク度（未評価を含む）を使う
     const resolved = matched ?? getOrGenerateIngredientExplanation(c.nameJa);
     return {
+      ...(matched && { ingredientId: matched.id }),
       nameJa: c.nameJa,
       nameEn: c.nameEn,
       riskLevel: resolved.riskLevel,

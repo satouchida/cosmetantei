@@ -157,7 +157,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult, over
     isConsentOpen,
     ensureConsent,
   });
-  const { offerExportAfterResult, handleExportImage, handleImportImage, importFromFragment } = transfer;
+  const { offerExportAfterResult, handleExportImage, handleImportImage, importFromFragment, openedFromShareLinkRef } = transfer;
 
   // サーバーに頼む操作とクイック返信ボタン（useChatRequests.ts）
   /** サンプルの製品をリストに入れる。使えるコスメの分は保存しない（sessionOnly。利用者の保存したリストを書き換えない） */
@@ -241,9 +241,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult, over
     ensureConsent,
   });
 
-  // SNS の投稿のリンク（?sample=1・?q=…。src/lib/campaign-link.ts）。開いたときに1回だけ読み、アドレスから消す
+  // SNS の投稿のリンク（?sample=1・?label=1・?q=…。src/lib/campaign-link.ts）。開いたときに1回だけ読み、アドレスから消す
   // （# の後ろ（共有のリンク #r=…）は残す。読み込むかどうかは useRoutineTransfer が確かめる）。
-  // sample=1 は通信しないサンプルの比較をすぐ出す。q は入力欄に入れて案内を出すだけで送らない（同意済みなら候補を出す）
+  // sample=1 は通信しないサンプルの比較をすぐ出す。label=1 は成分表示の入力の画面を開くだけ（何も送らない）。q は入力欄に入れて案内を出すだけで送らない（同意済みなら候補を出す）
   const campaignHandledRef = useRef(false);
   useEffect(() => {
     if (campaignHandledRef.current) return;
@@ -263,6 +263,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ sampleResult, over
         inputRef.current?.focus();
       }
     }
+    // 共有のリンク（#r=…）でもあるときは、読み込みの確認を優先して開かない（2つの画面を重ねない）。
+    // # の後ろは先に動く useRoutineTransfer の effect が消しているので、上の hash では確かめられない
+    if (link.label && !openedFromShareLinkRef.current) setIsLabelInputOpen(true);
     // 開いたときだけ（このときの関数で動けばよい）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

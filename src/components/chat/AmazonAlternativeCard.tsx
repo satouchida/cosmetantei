@@ -5,7 +5,19 @@ import { Product } from '@/lib/types';
 import { ShoppingBag, ExternalLink, ShieldCheck, JapaneseYen } from 'lucide-react';
 import { ProductSourceLink, WebSearchBadge } from './ProductSourceLink';
 import { PrBadge, quotedLabels, sourceShopLinks, sponsoredLabels } from '../ui/PrBadge';
-import { badge, buttonPrimaryCompact, buttonSecondaryCompact, busyLook, innerCard, panel } from '../ui/design';
+import {
+  badge,
+  buttonPrimaryCompact,
+  buttonSecondaryCompact,
+  busyLook,
+  cardGrid,
+  cardGridBox,
+  cardMetaRow,
+  cardText,
+  cardTitleText,
+  innerCard,
+  panel,
+} from '../ui/design';
 import { kindLabel, productCategory, productSubKind } from '@/lib/analyzer/product-category';
 import { amazonTagFor, buildAmazonAffiliateUrl } from '@/lib/services/amazon-affiliate';
 import { buildCosmeAffiliateUrl } from '@/lib/services/cosme-affiliate';
@@ -80,136 +92,138 @@ export const AmazonAlternativeCard: React.FC<AmazonAlternativeCardProps> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {cards.map(({ p, amazonUrl, qoo10Url, cosmeUrl, yahooSearchUrl }) => {
-          // お店の検索のボタンは2つずつ並べる。数が奇数なら最後のボタンを広い画面で幅いっぱいにする
-          const shopSearches = [qoo10Url, cosmeUrl, yahooSearchUrl].filter(Boolean);
-          const wideIfLast = (url: string) => (shopSearches.length % 2 === 1 && shopSearches.at(-1) === url ? 'sm:col-span-2' : '');
-          // サーバーが持っている製品だけ（入力した成分表示・お店の説明から読んだ製品は、サーバーが価格を調べない）
-          const canPrice = !!onPriceLookup && isPersistable(p);
-          // ブランドの行と名前は、代わりの商品のカードと同じ（会社名の brand 欄なら商品名の中のブランド。名前は【公式】などを外す）
-          const label = listingCardLabels(p);
-          // 読み上げはブランドの行と飾り（【送料無料】など）を外した名前（AnalyzedProductShopLinks と同じ）
-          const spokenName = `${label.brand} ${label.name}`.trim();
+      <div className={cardGridBox}>
+        <div className={cardGrid}>
+          {cards.map(({ p, amazonUrl, qoo10Url, cosmeUrl, yahooSearchUrl }) => {
+            // お店の検索のボタンは2つずつ並べる。数が奇数なら最後のボタンを広い画面で幅いっぱいにする
+            const shopSearches = [qoo10Url, cosmeUrl, yahooSearchUrl].filter(Boolean);
+            const wideIfLast = (url: string) => (shopSearches.length % 2 === 1 && shopSearches.at(-1) === url ? 'sm:col-span-2' : '');
+            // サーバーが持っている製品だけ（入力した成分表示・お店の説明から読んだ製品は、サーバーが価格を調べない）
+            const canPrice = !!onPriceLookup && isPersistable(p);
+            // ブランドの行と名前は、代わりの商品のカードと同じ（会社名の brand 欄なら商品名の中のブランド。名前は【公式】などを外す）
+            const label = listingCardLabels(p);
+            // 読み上げはブランドの行と飾り（【送料無料】など）を外した名前（AnalyzedProductShopLinks と同じ）
+            const spokenName = `${label.brand} ${label.name}`.trim();
 
-          return (
-            <div
-              key={p.id}
-              className={`${innerCard} p-3.5 shadow-xs flex flex-col justify-between`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-1 text-xs mb-1">
-                  <span className="font-semibold text-sage-700 min-w-0 truncate">{label.brand}</span>
-                  <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
-                    <WebSearchBadge product={p} />
-                    {p.isQuasiDrug && (
-                      <span className={badge('brand')}>医薬部外品</span>
+            return (
+              <div
+                key={p.id}
+                className={`${innerCard} p-3.5 shadow-xs flex flex-col justify-between`}
+              >
+                <div>
+                  <div className={`${cardMetaRow} justify-between text-xs mb-1`}>
+                    <span className={`font-semibold text-sage-700 ${cardText}`}>{label.brand}</span>
+                    <div className={cardMetaRow}>
+                      <WebSearchBadge product={p} />
+                      {p.isQuasiDrug && (
+                        <span className={badge('brand')}>医薬部外品</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <h4 className={`text-[0.9375rem] font-semibold leading-snug ${cardTitleText}`}>
+                    {/* お店の商品名のことがあるので、【公式】などの飾りを外して出す（リンクと読み上げは元の名前） */}
+                    {label.name}
+                  </h4>
+                  <ProductSourceLink product={p} className="mt-1" />
+
+                  <p className={`text-xs text-ink-muted mt-1 leading-relaxed ${cardText}`}>
+                    {p.descriptionJa}
+                  </p>
+
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <span className={badge('safe')}>
+                      <ShieldCheck className="w-3 h-3" aria-hidden />
+                      <span>原因候補の成分を含まない</span>
+                    </span>
+                    {p.fragranceFree && (
+                      <span className={badge('neutral')}>無香料</span>
+                    )}
+                    {p.alcoholFree && (
+                      <span className={badge('neutral')}>アルコールフリー</span>
+                    )}
+                    {p.uvAbsorberFree && (
+                      <span className={badge('neutral')}>紫外線吸収剤フリー</span>
                     )}
                   </div>
+                  <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />
                 </div>
 
-                <h4 className="text-[0.9375rem] font-semibold line-clamp-2 leading-snug break-keep [overflow-wrap:anywhere]">
-                  {/* お店の商品名のことがあるので、【公式】などの飾りを外して出す（リンクと読み上げは元の名前） */}
-                  {label.name}
-                </h4>
-                <ProductSourceLink product={p} className="mt-1" />
-
-                <p className="text-xs text-ink-muted line-clamp-2 mt-1 leading-relaxed">
-                  {p.descriptionJa}
-                </p>
-
-                <div className="mt-2 flex flex-wrap gap-1">
-                  <span className={badge('safe')}>
-                    <ShieldCheck className="w-3 h-3" aria-hidden />
-                    <span>原因候補の成分を含まない</span>
-                  </span>
-                  {p.fragranceFree && (
-                    <span className={badge('neutral')}>無香料</span>
-                  )}
-                  {p.alcoholFree && (
-                    <span className={badge('neutral')}>アルコールフリー</span>
-                  )}
-                  {p.uvAbsorberFree && (
-                    <span className={badge('neutral')}>紫外線吸収剤フリー</span>
-                  )}
-                </div>
-                <CautionIngredientsNote names={p.cautionIngredients} className="mt-2" />
-              </div>
-
-              <div className="mt-3 pt-3 border-t border-sand-200">
-                {/* スマホでは見出しの「PR」が画面の外に出るので、カードごとにボタンの上にも出す */}
-                <div className="mb-2 flex">
-                  <PrBadge />
-                </div>
-                <a
-                  href={amazonUrl}
-                  target="_blank"
-                  rel="noopener noreferrer sponsored nofollow"
-                  // 2列のカードの中なので左右の余白の小さいボタン（文字を大きくした画面でも入るように）
-                  className={`w-full ${buttonPrimaryCompact}`}
-                >
-                  <span>Amazonで<wbr />詳細・価格を<wbr />見る</span>
-                  <ExternalLink className="w-4 h-4" aria-hidden />
-                  <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                </a>
-                {(canPrice || shopSearches.length > 0) && (
-                  // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では1つのボタンが5行になる）。広い画面では
-                  // 価格のボタンを上の段に幅いっぱい、Qoo10・@cosme・Yahoo!ショッピングをその下に2つずつ並べる
-                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {canPrice && (
-                      <button
-                        type="button"
-                        onClick={() => onPriceLookup(p)}
-                        aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}
-                        aria-disabled={busy || undefined}
-                        className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}
-                      >
-                        <JapaneseYen className="w-4 h-4 shrink-0" aria-hidden />
-                        <span>楽天・Yahoo!の<wbr />価格一覧を見る</span>
-                      </button>
-                    )}
-                    {qoo10Url && (
-                      <a
-                        href={qoo10Url}
-                        target="_blank"
-                        rel="noopener noreferrer sponsored nofollow"
-                        className={`${wideIfLast(qoo10Url)} ${buttonSecondaryCompact}`}
-                      >
-                        <span>Qoo10で<wbr />探す</span>
-                        <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
-                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                      </a>
-                    )}
-                    {cosmeUrl && (
-                      <a
-                        href={cosmeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer sponsored nofollow"
-                        className={`${wideIfLast(cosmeUrl)} ${buttonSecondaryCompact}`}
-                      >
-                        <span>@cosmeで<wbr />探す</span>
-                        <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
-                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                      </a>
-                    )}
-                    {yahooSearchUrl && (
-                      <a
-                        href={yahooSearchUrl}
-                        target="_blank"
-                        rel="noopener noreferrer sponsored nofollow"
-                        className={`${wideIfLast(yahooSearchUrl)} ${buttonSecondaryCompact}`}
-                      >
-                        <span>Yahoo!ショッピングで<wbr />探す</span>
-                        <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
-                        <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
-                      </a>
-                    )}
+                <div className="mt-3 pt-3 border-t border-sand-200">
+                  {/* スマホでは見出しの「PR」が画面の外に出るので、カードごとにボタンの上にも出す */}
+                  <div className="mb-2 flex">
+                    <PrBadge />
                   </div>
-                )}
+                  <a
+                    href={amazonUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored nofollow"
+                    // 2列のカードの中なので左右の余白の小さいボタン（文字を大きくした画面でも入るように）
+                    className={`w-full ${buttonPrimaryCompact}`}
+                  >
+                    <span>Amazonで<wbr />詳細・価格を<wbr />見る</span>
+                    <ExternalLink className="w-4 h-4" aria-hidden />
+                    <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                  </a>
+                  {(canPrice || shopSearches.length > 0) && (
+                    // 補助の操作は枠線のボタン。スマホでは縦に1つずつ（半分の幅では1つのボタンが5行になる）。広い画面では
+                    // 価格のボタンを上の段に幅いっぱい、Qoo10・@cosme・Yahoo!ショッピングをその下に2つずつ並べる
+                    <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {canPrice && (
+                        <button
+                          type="button"
+                          onClick={() => onPriceLookup(p)}
+                          aria-label={`楽天・Yahoo!の価格一覧を見る（${spokenName}）`}
+                          aria-disabled={busy || undefined}
+                          className={`sm:col-span-2 ${buttonSecondaryCompact} ${busyLook}`}
+                        >
+                          <JapaneseYen className="w-4 h-4 shrink-0" aria-hidden />
+                          <span>楽天・Yahoo!の<wbr />価格一覧を見る</span>
+                        </button>
+                      )}
+                      {qoo10Url && (
+                        <a
+                          href={qoo10Url}
+                          target="_blank"
+                          rel="noopener noreferrer sponsored nofollow"
+                          className={`${wideIfLast(qoo10Url)} ${buttonSecondaryCompact}`}
+                        >
+                          <span>Qoo10で<wbr />探す</span>
+                          <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+                          <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                        </a>
+                      )}
+                      {cosmeUrl && (
+                        <a
+                          href={cosmeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer sponsored nofollow"
+                          className={`${wideIfLast(cosmeUrl)} ${buttonSecondaryCompact}`}
+                        >
+                          <span>@cosmeで<wbr />探す</span>
+                          <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+                          <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                        </a>
+                      )}
+                      {yahooSearchUrl && (
+                        <a
+                          href={yahooSearchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer sponsored nofollow"
+                          className={`${wideIfLast(yahooSearchUrl)} ${buttonSecondaryCompact}`}
+                        >
+                          <span>Yahoo!ショッピングで<wbr />探す</span>
+                          <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+                          <span className="sr-only">（{spokenName}、新しいタブで開く）</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
       <p className="text-xs text-ink-muted">
         PR：{sponsoredLabels(shownLinks)}のリンクから購入されると、コスメ探偵が紹介料を受け取ることがあります。<br />

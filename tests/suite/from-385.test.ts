@@ -440,3 +440,28 @@ test('389. Every ingredient in a long list is avoided; preservative words never 
   const mixed = alternativeRequest('フェノキシエタノールが入っていないコスメを探す', { badProducts: [wash, remover], safeProducts: [], currentlyUsing: [] });
   assert.deepStrictEqual([mixed?.category, mixed?.categoryChoice], [undefined, true]);
 });
+
+test('390. product cards show full names, shops and sources at 200% text size: no truncate / line-clamp / title tooltips, and every rem container query has its container (WCAG 1.4.4)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const design = await import('../../src/components/ui/design');
+  for (const c of [design.cardText, design.cardTitleText]) assert.match(c, /\[overflow-wrap:anywhere\]/);
+  assert.match(design.cardMetaRow, /\bflex-wrap\b/);
+  // 入れ物の名前と、中身の container query の名前が同じ（違うと、いつも縦に積む）
+  assert.match(design.cardGridBox, /@container\/cards\b/);
+  assert.match(design.cardGrid, /^grid grid-cols-1 @min-\[\d+rem\]\/cards:grid-cols-2 /);
+  assert.match(design.offerList, /@container\/offers\b/);
+  for (const c of [design.offerRow, design.offerActions, design.offerButtonWidth]) assert.match(c, /@min-\[28rem\]\/offers:/);
+
+  const read = (f: string) => readFileSync(`src/components/chat/${f}.tsx`, 'utf8');
+  for (const f of ['PriceResultCard', 'AmazonAlternativeCard', 'ProductSuggestionCard', 'ProductSourceLink']) {
+    assert.doesNotMatch(read(f), /\btruncate\b|line-clamp-/, f);
+    assert.ok(read(f).includes('cardText'), f);
+  }
+  for (const f of ['AmazonAlternativeCard', 'ProductSuggestionCard']) {
+    assert.match(read(f), /<div className=\{cardGridBox\}>\s*<div className=\{cardGrid\}>/, f);
+  }
+  const price = read('PriceResultCard');
+  assert.match(price, /<ul role="list" className=\{offerList\}>[\s\S]*\$\{offerRow\}[\s\S]*\{offerActions\}[\s\S]*offer\.sponsored && <PrBadge \/>[\s\S]*\$\{offerButtonWidth\}/);
+  // マウスでしか読めない title は使わない（出典の全文がいつも見えている）
+  assert.doesNotMatch(read('ProductSourceLink'), /\btitle=/);
+});
