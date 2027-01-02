@@ -4024,20 +4024,27 @@ test('316. Just-in-time consent: the top page and the offline sample work before
 
   // (1) SNS のリンク：sample は "1" だけ、q は制御文字を除いて上限まで。チャットには送らない（入力欄に入れるだけ。同意済みなら候補は探す）
   const { readCampaignLink, withoutCampaignParams, MAX_CAMPAIGN_QUERY_LENGTH } = await import('../../src/lib/campaign-link');
-  assert.deepStrictEqual(readCampaignLink('?sample=1'), { sample: true, query: null });
+  assert.deepStrictEqual(readCampaignLink('?sample=1'), { sample: true, label: false, query: null });
   for (const search of ['', '?sample=true', '?sample=0', '?sample=', '?q=', '?q=%20%20']) {
-    assert.deepStrictEqual(readCampaignLink(search), { sample: false, query: null }, search);
+    assert.deepStrictEqual(readCampaignLink(search), { sample: false, label: false, query: null }, search);
   }
-  assert.deepStrictEqual(readCampaignLink('?q=%E9%A6%99%E6%96%99%20%E7%B2%BE%E6%B2%B9'), { sample: false, query: '香料 精油' });
+  assert.deepStrictEqual(readCampaignLink('?q=%E9%A6%99%E6%96%99%20%E7%B2%BE%E6%B2%B9'), { sample: false, label: false, query: '香料 精油' });
   assert.strictEqual(readCampaignLink('?q=a%0A%0Db%E2%80%8Bc%00d').query, 'a b c d', 'Control and format characters become spaces');
   const long = readCampaignLink(`?q=${encodeURIComponent('成'.repeat(500))}`).query!;
   assert.strictEqual([...long].length, MAX_CAMPAIGN_QUERY_LENGTH);
   assert.strictEqual([...readCampaignLink(`?q=${encodeURIComponent('😀'.repeat(150))}`).query!].length, MAX_CAMPAIGN_QUERY_LENGTH, 'Counted in characters');
-  assert.deepStrictEqual(readCampaignLink('?sample=1&q=%E3%82%AD%E3%83%A5%E3%83%AC%E3%83%AB'), { sample: true, query: 'キュレル' });
+  assert.deepStrictEqual(readCampaignLink('?sample=1&q=%E3%82%AD%E3%83%A5%E3%83%AC%E3%83%AB'), { sample: true, label: false, query: 'キュレル' });
+  // label=1：成分表示の入力の画面を開く（"1" だけ）
+  assert.deepStrictEqual(readCampaignLink('?utm_source=threads&label=1'), { sample: false, label: true, query: null });
+  for (const search of ['?label=0', '?label=true', '?label=', '?label', '?label=11', '?LABEL=1']) {
+    assert.strictEqual(readCampaignLink(search).label, false, search);
+  }
   // 読んだら消す（ほかのパラメーター・共有のリンク #r=… は残す）。消すものが無ければ書き換えない
   assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?sample=1', hash: '' }), '/');
   assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?utm_source=ig&q=x&sample=1', hash: '#r=abc' }), '/?utm_source=ig#r=abc');
   assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?utm_source=a%20b', hash: '#r=abc' }), null);
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?label=1', hash: '' }), '/');
+  assert.strictEqual(withoutCampaignParams({ pathname: '/', search: '?label=0&utm_source=ig', hash: '#r=abc' }), '/?utm_source=ig#r=abc');
   // トップページは静的なまま（searchParams を読むと、開くたびにサーバーで描いて比較を作り直す）。アドレスはブラウザで読む
   const page = read('src/app/page.tsx');
   assert.ok(!page.includes('searchParams'));
@@ -4046,6 +4053,14 @@ test('316. Just-in-time consent: the top page and the offline sample work before
   assert.match(chat, /if \(cleaned !== null\) window\.history\.replaceState\(window\.history\.state, '', cleaned\);/);
   assert.match(chat, /if \(link\.sample\) handleRunSample\(RUN_SAMPLE_LABEL\);/);
   assert.match(chat, /if \(link\.query\) \{\s*(?:\/\/[^\n]*\n\s*)*setInput\(link\.query\);\s*setCampaignQuery\(link\.query\);/);
+  // label=1 は画面を開くだけ。共有のリンク（#r=…）なら開かない。# の後ろは useRoutineTransfer の effect が先に消すので ref で見る
+  assert.match(chat, /if \(link\.label && !openedFromShareLinkRef\.current\) setIsLabelInputOpen\(true\);/);
+  assert.ok(chat.indexOf('= useRoutineTransfer({') < chat.indexOf('readCampaignLink(search)'), 'The share-link effect runs before the campaign effect');
+  assert.match(
+    read('src/components/chat/useRoutineTransfer.ts'),
+    /openedFromShareLinkRef\.current = true;\s*window\.history\.replaceState/,
+    'The flag is set before the fragment is removed from the address'
+  );
   assert.ok(!/skipSearchFor\(link\.query\)/.test(chat), 'returning consented visitors get typeahead suggestions for ?q=');
   assert.ok(!/handleSendMessage\(link/.test(chat), 'q is never sent on load');
   // サンプルは、開いた直後でも保存された「使えるコスメ」を見て、利用者のリストを変えない
