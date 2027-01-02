@@ -2,6 +2,8 @@ import 'server-only';
 import { KNOWN_INGREDIENTS } from './data/ingredients-db';
 import type { IngredientCategory, KnownIngredient } from './types';
 
+export { ingredientPath } from './ingredient-path';
+
 /**
  * 成分図鑑（/ingredients・/ingredients/[id]）と sitemap の元。公開するページは、出典と照合した成分DB（ingredients-db.ts）だけから作る。
  * Exa・楽天・Yahoo!・Open Beauty Facts から取得して保存した製品の成分からは作らない（各社の規約・ODbL。cosmetantei-docs の kb/decisions.md）
@@ -44,8 +46,6 @@ export function categoryHeading(category: IngredientCategory): string {
 export function ingredientById(id: string): KnownIngredient | undefined {
   return KNOWN_INGREDIENTS.find((i) => i.id === id);
 }
-
-export const ingredientPath = (id: string): string => `/ingredients/${id}`;
 
 /** 成分表示での名前。見出しの日本語名・英語名と同じもの（大文字・小文字の違いだけのものも）は除く */
 export function labelNames({ nameJa, nameEn, aliases }: KnownIngredient): string[] {

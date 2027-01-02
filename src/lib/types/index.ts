@@ -219,6 +219,8 @@ export interface RoutineCheckResult {
 }
 
 export interface CulpritIngredient {
+  /** 成分DBの id（成分DBの成分だけ。成分図鑑のページへのリンクに使う） */
+  ingredientId?: string;
   nameJa: string;
   nameEn: string;
   riskLevel: IngredientRiskLevel;
