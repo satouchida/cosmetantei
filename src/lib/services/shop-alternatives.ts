@@ -150,6 +150,11 @@ export function shopSearchLabel(category: AlternativeCategory, subKind: SubKind 
   return shopSearchFor(category, subKind).label;
 }
 
+/** 形の分からない製品で、足りないときの探し直しを形のジャンル（fillForm）に使うか（クレンジング） */
+export function fillsFormGenre(category: AlternativeCategory, subKind: SubKind | undefined, form: ProductForm | undefined): boolean {
+  return !form && !!shopSearchFor(category, subKind).fillForm;
+}
+
 /** お店で探す語とジャンル。下位の種類の決まった検索語があればそれ、無ければ種類の名前とジャンル */
 function shopSearchFor(category: AlternativeCategory, subKind: SubKind | undefined): ShopSearch {
   const bySubKind = subKind && SUB_KIND_SEARCH[category]?.[subKind];

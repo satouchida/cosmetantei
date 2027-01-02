@@ -26,7 +26,7 @@ import { coversUvAbsorbers, UV_ABSORBERS } from '../analyzer/uv-absorber';
 import { freeOfFlags } from '../analyzer/free-of';
 import { FORM_LABELS_JA, formFromText, FormProfile, formProfile, mostCommonForm, ProductForm, withoutFormWords } from '../analyzer/product-form';
 import { normalizeIngredientName } from '../utils/ingredient-name';
-import { findShopAlternatives, shopFormWord, shopSearchLabel, ShopAlternativeResult, ShopSearchCounts } from './shop-alternatives';
+import { fillsFormGenre, findShopAlternatives, shopFormWord, shopSearchLabel, ShopAlternativeResult, ShopSearchCounts } from './shop-alternatives';
 import { coveredIngredientGroups, findIngredientsInText, inIngredientGroup, INGREDIENT_GROUP_WORDS, standaloneGroupWord } from './chat-replies';
 import { researchAlternativeCandidates } from './web-research';
 import { mineralOilJudge } from './mineral-oil-judge';
@@ -455,10 +455,12 @@ export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'
 /**
  * お店に送る決まった語。成分の語（shopTerms）と、形の語（日焼け止め・洗顔料・クリームで、検索の名前に形が無いとき）。
  * 合わせて2つまでで、形の語は成分の語の2つ目と入れ替える。
- * background の検索は足りなくても探し直さないので、商品名にあまり書かれない語（narrow）は使わない
+ * 商品名にあまり書かれない語（narrow）は、足りないときに語を外して探し直せるときだけ使う。background の検索は探し直さず、
+ * 形の分からないクレンジングは、1回だけの探し直しをジェルのジャンルに使う（ふつうのジャンルを語なしで探せなくなる）
  */
 function shopWordsFor(req: AlternativeRequest, background: boolean): string[] {
-  const terms = shopTerms(background ? { ...req, known: req.known.filter((k) => k.shopSearch?.priority !== 'narrow') } : req);
+  const noNarrow = background || (!!req.category && fillsFormGenre(req.category, req.subKind, req.profile?.form));
+  const terms = shopTerms(noNarrow ? { ...req, known: req.known.filter((k) => k.shopSearch?.priority !== 'narrow') } : req);
   const form = req.category && shopFormWord(req.category, req.subKind, req.profile?.form);
   return form ? [...terms.slice(0, 1), form] : terms;
 }
