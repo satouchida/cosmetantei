@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Copy, Image as ImageIcon, Smartphone } from 'lucide-react';
-import { buttonSecondaryCompact } from '../ui/design';
+import { buttonPrimaryCompact, buttonSecondaryCompact } from '../ui/design';
 import { ManualCopyField } from '../ui/ManualCopyField';
 import { copyText } from '@/lib/client/clipboard';
 import { currentUserAgent } from '@/lib/client/in-app-browser';
@@ -120,21 +120,26 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({
             <div className="space-y-2">
               {handoff.kind === 'link' ? (
                 <>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => void copyLink(handoff.url)} className={buttonSecondaryCompact}>
-                      <Copy className="w-5 h-5" aria-hidden />
-                      <span>リストを移す<wbr />リンクをコピー</span>
-                    </button>
-                    {onOpenExport && <ExportButton onClick={onOpenExport} />}
-                  </div>
+                  {/* ホーム画面から開いた画面にはアドレス欄が無く、リンクを貼り付けられない。移すのは画像、リンクは Safari で開く控え */}
+                  <p className="text-xs">
+                    移すには、「読み込み用のデータ」を入れた画像を保存し、ホーム画面から開いた比較リストの「保存した画像から読み込む」で読み込んでください。
+                  </p>
+                  {onOpenExport && <ExportButton onClick={onOpenExport} primary />}
+                  <p className="text-xs">
+                    控えのリンクは Safari で開くと読み込めますが、ホーム画面から開いた画面では使えません。画像とリンクには肌荒れしたコスメの名前も入るので、ほかの人には送らないでください。
+                  </p>
+                  <button type="button" onClick={() => void copyLink(handoff.url)} className={buttonSecondaryCompact}>
+                    <Copy className="w-5 h-5" aria-hidden />
+                    <span>控えの<wbr />リンクをコピー</span>
+                  </button>
                   <p role="status" className={linkCopy ? 'text-xs' : 'sr-only'}>
                     {linkCopy?.ok === true
-                      ? 'コピーしました。リンクを控えておくか、画像で保存しておくと、あとからリストを読み込めます。'
+                      ? 'コピーしました。メモなどに控えておくと、あとから Safari で開いてリストを読み込めます。'
                       : linkCopy?.ok === false
                         ? 'コピーできませんでした。下のリンクを長押しして、すべて選択してからコピーしてください。'
                         : null}
                   </p>
-                  {linkCopy?.ok === false && <ManualCopyField value={handoff.url} label="リストを移すリンク" />}
+                  {linkCopy?.ok === false && <ManualCopyField value={handoff.url} label="控えのリンク" />}
                 </>
               ) : handoff.kind === 'non_catalog_only' ? (
                 <>
@@ -149,7 +154,7 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({
                     {handoff.tooLarge ? 'リストが多く、リンクに入りきりません。' : 'このブラウザでは、リストを移すリンクを作れません。'}
                     画像で保存してから、ホーム画面から開いた比較リストの「保存した画像から読み込む」で読み込んでください。
                   </p>
-                  {onOpenExport && <ExportButton onClick={onOpenExport} />}
+                  {onOpenExport && <ExportButton onClick={onOpenExport} primary />}
                 </>
               )}
               <Excluded count={handoff.excluded} />
@@ -161,9 +166,10 @@ export const InstallBanner: React.FC<InstallBannerProps> = ({
   );
 };
 
-function ExportButton({ onClick }: { onClick: () => void }) {
+/** primary：画像でリストを移せるとき（移せないときは、見た目を残すだけなので控えめに） */
+function ExportButton({ onClick, primary }: { onClick: () => void; primary?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className={buttonSecondaryCompact}>
+    <button type="button" onClick={onClick} className={primary ? buttonPrimaryCompact : buttonSecondaryCompact}>
       <ImageIcon className="w-5 h-5" aria-hidden />
       <span>画像で保存・共有</span>
     </button>

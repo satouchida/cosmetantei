@@ -215,20 +215,25 @@ test('381. Install banner: only after a comparison or an added product, never in
   );
 
   // iPhone の Safari：保存済みのコスメが無いとき・empty は移す操作を出さず、link / non_catalog_only / image で適切な操作を出す
-  assert.doesNotMatch(pages().html['banner-ios'], /リストを移す|画像で保存・共有/);
-  assert.doesNotMatch(pages().html['banner-ios-empty'], /リストを移す|画像で保存・共有/);
+  assert.doesNotMatch(pages().html['banner-ios'], /控えの|画像で保存・共有/);
+  assert.doesNotMatch(pages().html['banner-ios-empty'], /控えの|画像で保存・共有/);
   const iosLink = pages().html['banner-ios-link'];
-  assert.match(iosLink, /リストを移す<wbr\/>リンクをコピー/);
-  assert.match(iosLink, /画像で保存・共有/);
+  // 主な操作は画像（リンクはホーム画面から開いた画面に貼り付けられない）。リンクは控えで、送らないよう注意を書く
+  assert.match(iosLink, /「保存した画像から読み込む」で読み込んでください[\s\S]*画像で保存・共有[\s\S]*控えの<wbr\/>リンクをコピー/);
+  const [imageButton, linkButton] = iosLink.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*(?:画像で保存・共有|リンクをコピー)/g)!;
+  assert.match(imageButton, /bg-primary/);
+  assert.doesNotMatch(linkButton, /bg-primary/);
+  assert.match(iosLink, /ホーム画面から開いた画面では使えません/);
+  assert.match(iosLink, /肌荒れしたコスメの名前も入るので、ほかの人には送らないでください/);
   assert.match(iosLink, /role="status"/);
   assert.match(iosLink, /（1点）は移せません/);
   const iosNonCatalog = pages().html['banner-ios-non-catalog'];
-  assert.doesNotMatch(iosNonCatalog, /リストを移す/);
+  assert.doesNotMatch(iosNonCatalog, /控えの/);
   assert.match(iosNonCatalog, /リンクで移せるコスメがありません/);
   assert.match(iosNonCatalog, /画像で保存・共有/);
   assert.match(iosNonCatalog, /（2点）は移せません/);
   const iosImage = pages().html['banner-ios-image'];
-  assert.doesNotMatch(iosImage, /リストを移す/);
+  assert.doesNotMatch(iosImage, /控えの/);
   assert.match(iosImage, /リストが多く、リンクに入りきりません/);
   assert.match(iosImage, /画像で保存・共有/);
   assert.match(iosImage, /（1点）は移せません/);
