@@ -263,16 +263,16 @@ test('399. Background search leaves out narrow words (it never searches again), 
   await first([parabens, pg], false);
   assert.deepStrictEqual(rakutenKeywords(), ['化粧水 パラベンフリー', '化粧水 防腐剤フリー']);
 
-  // 形の分からないクレンジング：探し直しはジェルのジャンルに使うので、1回目のふつうのジャンルには narrow の語を足さない
-  requests.length = 0;
-  await findAlternatives({ ...request(pg), category: 'cleanser', subKind: 'makeup_remover' }, 500, { background: false });
-  assert.deepStrictEqual(
-    requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => [u.searchParams.get('keyword'), u.searchParams.get('genreId')]),
-    [
-      ['クレンジング', '210450'],
-      ['クレンジング', '405100'],
-    ]
-  );
+  // クレンジング（形が分からない・バーム）：探し直しはジェルのジャンルに使うので、1回目のふつうのジャンルには narrow の語を足さない
+  const cleansers = async (profile?: { form: 'balm' | 'gel' }) => {
+    requests.length = 0;
+    await findAlternatives({ ...request(pg), category: 'cleanser', subKind: 'makeup_remover', ...(profile && { profile }) }, 500, { background: false });
+    return requests.filter((u) => u.hostname === 'openapi.rakuten.co.jp').map((u) => `${u.searchParams.get('keyword')} ${u.searchParams.get('genreId')}`);
+  };
+  assert.deepStrictEqual(await cleansers(), ['クレンジング 210450', 'クレンジング 405100']);
+  assert.strictEqual((await cleansers({ form: 'balm' }))[0], 'クレンジング バーム 210450');
+  // ジェルは2回とも同じジャンルなので、narrow の語を使い、足りなければ外す
+  assert.deepStrictEqual(await cleansers({ form: 'gel' }), ['クレンジング PGフリー ジェル 405100', 'クレンジング ジェル 405100']);
 });
 
 test('400. Alternatives evaluation script: --campaign checks BG, glycerin, PG and niacinamide in every category', async () => {

@@ -456,7 +456,7 @@ export function shopTerms(req: Pick<AlternativeRequest, 'known' | 'unknownAvoid'
  * お店に送る決まった語。成分の語（shopTerms）と、形の語（日焼け止め・洗顔料・クリームで、検索の名前に形が無いとき）。
  * 合わせて2つまでで、形の語は成分の語の2つ目と入れ替える。
  * 商品名にあまり書かれない語（narrow）は、足りないときに語を外して探し直せるときだけ使う。background の検索は探し直さず、
- * 形の分からないクレンジングは、1回だけの探し直しをジェルのジャンルに使う（ふつうのジャンルを語なしで探せなくなる）
+ * クレンジング（ジェルと分かっているものを除く）は、1回だけの探し直しをジェルのジャンルに使う（ふつうのジャンルを語なしで探せなくなる）
  */
 function shopWordsFor(req: AlternativeRequest, background: boolean): string[] {
   const noNarrow = background || (!!req.category && fillsFormGenre(req.category, req.subKind, req.profile?.form));

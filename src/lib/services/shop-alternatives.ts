@@ -150,9 +150,10 @@ export function shopSearchLabel(category: AlternativeCategory, subKind: SubKind 
   return shopSearchFor(category, subKind).label;
 }
 
-/** 形の分からない製品で、足りないときの探し直しを形のジャンル（fillForm）に使うか（クレンジング） */
+/** 足りないときの探し直しが、1回目と違う形のジャンル（fillForm）に行くか（クレンジングで、形が分からないか、その形のジャンルが無いとき） */
 export function fillsFormGenre(category: AlternativeCategory, subKind: SubKind | undefined, form: ProductForm | undefined): boolean {
-  return !form && !!shopSearchFor(category, subKind).fillForm;
+  const search = shopSearchFor(category, subKind);
+  return !!search.fillForm && !(form && search.formGenres?.[form]);
 }
 
 /** お店で探す語とジャンル。下位の種類の決まった検索語があればそれ、無ければ種類の名前とジャンル */
