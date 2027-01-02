@@ -2,7 +2,8 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { LegalLinks } from '@/components/legal/LegalPage';
-import { buttonPrimary, panel, textLink } from '@/components/ui/design';
+import { buttonPrimary, buttonSecondary, panel, textLink } from '@/components/ui/design';
+import { ingredientQueryName, ingredientQueryPath, SAMPLE_PATH } from '@/lib/campaign-link';
 import { breadcrumbJsonLd, type Crumb } from '@/lib/structured-data';
 import { InstallPromptCapture } from './InstallPromptCapture';
 import { JsonLd } from './JsonLd';
@@ -71,16 +72,33 @@ export const NonMedicalNotice: React.FC = () => (
   </p>
 );
 
-/** トップ画面の比較へ誘う囲み */
-export const CompareCallToAction: React.FC = () => (
+/**
+ * トップ画面の比較へ誘う囲み。成分のページでは ingredientName を渡し、その成分を入力欄に入れて開くリンク（送信はしない）と、
+ * 同意の前でも見られるサンプルの比較へのリンクを出す
+ */
+export const CompareCallToAction: React.FC<{ ingredientName?: string }> = ({ ingredientName }) => (
   <section aria-labelledby="compare-heading" className={panel('safe', 'roomy')}>
     <h2 id="compare-heading" className="text-base font-bold">
       手持ちのコスメの成分を比べる
     </h2>
     <p className="mt-1">肌荒れしたコスメと、問題なく使えているコスメの全成分を比べて、原因になりうる成分の候補を調べられます。無料・登録不要です。</p>
-    <Link href="/" prefetch={false} className={`mt-3 ${buttonPrimary}`}>
-      成分を比べてみる
-    </Link>
+    {ingredientName ? (
+      <>
+        <p className="mt-1">「{ingredientQueryName(ingredientName)}」を入力欄に入れて調べるか、サンプルの比較結果を見られます。</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link href={ingredientQueryPath(ingredientName)} prefetch={false} className={buttonPrimary}>
+            この成分を調べる
+          </Link>
+          <Link href={SAMPLE_PATH} prefetch={false} className={buttonSecondary}>
+            サンプルの比較を見る
+          </Link>
+        </div>
+      </>
+    ) : (
+      <Link href="/" prefetch={false} className={`mt-3 ${buttonPrimary}`}>
+        成分を比べてみる
+      </Link>
+    )}
   </section>
 );
 

@@ -1,13 +1,19 @@
-import Link from 'next/link';
 import { ContentPage, CompareCallToAction, NonMedicalNotice, PageLink } from '@/components/content/ContentPage';
 import { JsonLd } from '@/components/content/JsonLd';
-import { riskBadge, riskOf } from '@/components/ui/design';
-import { ingredientGroups, ingredientPath } from '@/lib/ingredient-pages';
+import { IngredientSearchList } from '@/components/content/IngredientSearchList';
+import { ingredientGroups, labelNames } from '@/lib/ingredient-pages';
+import type { ListedGroup } from '@/lib/ingredient-search';
 import { pageMetadata } from '@/lib/page-metadata';
 import { ingredientSetJsonLd } from '@/lib/structured-data';
 
 const groups = ingredientGroups();
 const all = groups.flatMap((g) => g.ingredients);
+/** 検索の部品（ブラウザ）に渡す項目。表示と検索に使うものだけ（説明・出典は渡さない） */
+const listed: ListedGroup[] = groups.map(({ category, heading, ingredients }) => ({
+  category,
+  heading,
+  ingredients: ingredients.map((i) => ({ id: i.id, nameJa: i.nameJa, nameEn: i.nameEn, riskLevel: i.riskLevel, aliases: labelNames(i) })),
+}));
 
 export const metadata = pageMetadata({
   title: '化粧品成分図鑑',
@@ -32,35 +38,7 @@ export default function IngredientsPage() {
         </p>
         <NonMedicalNotice />
       </div>
-      {groups.map(({ category, heading, ingredients }) => (
-        <section key={category} aria-labelledby={`category-${category}`} className="mt-8">
-          <h2 id={`category-${category}`} className="text-lg font-bold text-ink">
-            {heading}
-          </h2>
-          <ul className="mt-2 divide-y divide-sand-200 rounded-2xl border border-sand-200 bg-white">
-            {ingredients.map((i) => (
-              <li key={i.id}>
-                <Link
-                  href={ingredientPath(i.id)}
-                  prefetch={false}
-                  className="min-h-12 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-surface-container-low"
-                >
-                  <span className="min-w-0">
-                    <span className="block font-semibold text-ink">{i.nameJa}</span>
-                    <span lang="en" className="block text-xs text-ink-muted">
-                      {i.nameEn}
-                    </span>
-                  </span>
-                  <span className={riskBadge(i.riskLevel)}>
-                    <span className="sr-only">刺激の目安：</span>
-                    {riskOf(i.riskLevel).label}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      <IngredientSearchList groups={listed} />
       <div className="mt-10">
         <CompareCallToAction />
       </div>

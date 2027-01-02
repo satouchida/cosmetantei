@@ -5,6 +5,7 @@ import { AnalyzedIngredient } from '@/lib/types';
 import { Sparkles, X, Loader2 } from 'lucide-react';
 import { outsideStandard, riskLabelFor } from './ingredient-marks';
 import { isDatabaseRated } from './useIngredientExplanation';
+import { IngredientProfileLink } from './IngredientProfileLink';
 import { badge as badgeClass, buttonSecondary, panel, riskBadge, textLink } from '../ui/design';
 
 /** 成分の解説のアドバイス。化粧品基準の外 → 表示指定成分で引き上げた → 成分DB・ルールの文（無ければ定型文）の順 */
@@ -127,6 +128,12 @@ export const IngredientDetailPanel: React.FC<IngredientDetailPanelProps> = ({
     {selectedIngredient.matchedKnown?.evidenceJa && (
       <p className="text-xs leading-relaxed text-ink-muted">
         <span aria-hidden>📚 </span>根拠（AIによる）: {selectedIngredient.matchedKnown.evidenceJa}
+      </p>
+    )}
+    {/* 成分DBの成分だけ（ルールの推論 dyn_・AI の ai_ には図鑑のページが無い） */}
+    {selectedIngredient.matchedKnown && isDatabaseRated(selectedIngredient) && (
+      <p>
+        <IngredientProfileLink id={selectedIngredient.matchedKnown.id} name={selectedIngredient.normalizedJa || selectedIngredient.rawName} />
       </p>
     )}
     {selectedIngredient.aiEvaluated ? (
